@@ -1,0 +1,128 @@
+/**
+ * Тонкий клиент FastAPI. Next.js не обращается к БД: единственный источник
+ * данных — HTTP API. Типы берутся из сгенерированного контракта OpenAPI
+ * (`src/api/generated/openapi.d.ts`), который нельзя редактировать вручную.
+ */
+
+import type { components, paths } from "@/api/generated/openapi";
+
+export type IssueListItem = components["schemas"]["IssueListItem"];
+export type IssueListResponse = components["schemas"]["IssueListResponse"];
+export type IssueFiltersResponse = components["schemas"]["IssueFiltersResponse"];
+export type IssuerCardResponse = components["schemas"]["IssuerCardResponse"];
+export type IssuerOption = components["schemas"]["IssuerOption"];
+export type IssuerFinancialItem = components["schemas"]["IssuerFinancialItem"];
+export type MoexBondItem = components["schemas"]["MoexBondItem"];
+export type RiskFactor = components["schemas"]["RiskFactor"];
+export type RiskAssessment = components["schemas"]["RiskAssessmentSchema"];
+export type CouponType = components["schemas"]["CouponType"];
+export type RiskLevel = components["schemas"]["RiskLevel"];
+export type PremiumClass = components["schemas"]["PremiumClass"];
+export type ValidationStatus = components["schemas"]["ValidationStatus"];
+
+type IssueQueryParamsGenerated = NonNullable<
+  paths["/api/v1/issues"]["get"]["parameters"]["query"]
+>;
+export type SortField = NonNullable<IssueQueryParamsGenerated["sort_by"]>;
+export type SortOrder = NonNullable<IssueQueryParamsGenerated["sort_order"]>;
+
+/** Адрес API для браузера (публичный) и для SSR (может быть внутренним в Docker). */
+const PUBLIC_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+const SERVER_BASE_URL = process.env.API_BASE_URL ?? PUBLIC_BASE_URL;
+
+export function apiBaseUrl(): string {
+  return typeof window === "undefined" ? SERVER_BASE_URL : PUBLIC_BASE_URL;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    // Скринер всегда показывает актуальные данные: кэш отключён.
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    ...init,
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, `Запрос ${path} завершился с кодом ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+export interface IssuesQuery {
+  oisName?: string;
+  couponType?: CouponType;
+  riskLevel?: RiskLevel;
+  availableToNonQualified?: boolean;
+  search?: string;
+  sortBy?: SortField;
+  sortOrder?: SortOrder;
+  limit?: number;
+  offset?: number;
+}
+
+/** Собрать query string из человекочитаемых параметров. */
+export function buildIssuesQuery(query: IssuesQuery): string {
+  const search = new URLSearchParams();
+  if (query.oisName) {
+    search.set("ois_name", query.oisName);
+  }
+  if (query.couponType) {
+    search.set("coupon_type", query.couponType);
+  }
+  if (query.riskLevel) {
+    search.set("risk_level", query.riskLevel);
+  }
+  if (query.availableToNonQualified !== undefined) {
+    search.set("available_to_non_qualified", String(query.availableToNonQualified));
+  }
+  if (query.search) {
+    search.set("search", query.search);
+  }
+  if (query.sortBy) {
+    search.set("sort_by", query.sortBy);
+  }
+  if (query.sortOrder) {
+    search.set("sort_order", query.sortOrder);
+  }
+  if (query.limit !== undefined) {
+    search.set("limit", String(query.limit));
+  }
+  if (query.offset !== undefined) {
+    search.set("offset", String(query.offset));
+  }
+  const asString = search.toString();
+  return asString ? `?${asString}` : "";
+}
+
+export async function fetchIssues(query: IssuesQuery = {}): Promise<IssueListResponse> {
+  return requestJson<IssueListResponse>(`/api/v1/issues${buildIssuesQuery(query)}`);
+}
+
+export async function fetchFilters(): Promise<IssueFiltersResponse> {
+  return requestJson<IssueFiltersResponse>("/api/v1/meta/filters");
+}
+
+/**
+ * Карточка эмитента. `null` — эмитент не найден или ИНН некорректен
+ * (404/422 от API): для пользователя это одинаково «нет такого эмитента»,
+ * страница отдаст 404 через `notFound()`.
+ */
+export async function fetchIssuer(inn: string): Promise<IssuerCardResponse | null> {
+  try {
+    return await requestJson<IssuerCardResponse>(`/api/v1/issuers/${encodeURIComponent(inn)}`);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 422)) {
+      return null;
+    }
+    throw error;
+  }
+}

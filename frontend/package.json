@@ -1,0 +1,34 @@
+{
+  "name": "dfa-analyzer-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DFA Analyzer — тонкий SSR/presentation-слой (Next.js) для API анализатора рынка ЦФА",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "gen:api": "openapi-typescript ../backend/openapi.json -o src/api/generated/openapi.d.ts",
+    "ui:check": "node scripts/ui-check.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.90.2",
+    "@tanstack/react-table": "^8.21.3",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.5.1",
+    "openapi-typescript": "^7.7.0",
+    "playwright": "^1.65.2",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}

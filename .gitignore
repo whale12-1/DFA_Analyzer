@@ -1,0 +1,46 @@
+# ---------------------------------------------------------------------------
+# DFA Analyzer
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# --- Python / uv / pytest --------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# --- Данные и артефакты рантайма ------------------------------------------
+# Локальное файловое хранилище (абстракция FileStorage, dev-режим)
+storage/
+!storage/.gitkeep
+backend/storage/
+*.log
+logs/
+
+# --- Frontend / Next.js ----------------------------------------------------
+node_modules/
+.next/
+out/
+.turbo/
+next-env.d.ts
+.eslintcache
+*.tsbuildinfo
+
+# --- IDE / OS --------------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store

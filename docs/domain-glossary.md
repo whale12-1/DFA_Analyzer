@@ -1,0 +1,240 @@
+# Глоссарий предметной области ЦФА
+
+Термины рынка цифровых финансовых активов (ЦФА) РФ и то, как они отражены в коде.
+Слева — понятие и «человеческое» определение, справа — где искать в реализации.
+
+---
+
+## Участники и документы
+
+### ОИС — оператор информационной системы
+Платформа, в которой выпускаются и учитываются ЦФА (Атомайз, Мастерчейн, Сбер ЦФА,
+Лайтхаус и др.). Один и тот же эмитент может выпускать ЦФА в разных ОИС, поэтому
+идентификатор выпуска уникален только внутри ОИС.
+
+- Поле: `dfa_issues.ois_name` (VARCHAR(128))
+- Ключ: (`ois_name`, `external_id`) — уникальное ограничение `uq_dfa_issues_ois_name_external_id`
+- В API: `IssueListItem.ois_name`
+- Код: `db/models/issue.py`, `api/schemas/issues.py`
+
+### Решение о выпуске
+Документ ОИС, определяющий параметры выпуска: эмитент, номинал, объём, ставку/формулу
+купона, даты размещения и погашения, наличие call-опциона, круг инвесторов.
+
+- Сырой снимок: `raw_documents` с `source = ois_*`, `raw_payload.decision{...}`
+- Нормализация: `dfa_issues`
+- Код: `scripts/seed_data.py` (примеры payload'ов), `db/models/raw.py`
+
+### Эмитент
+Юридическое лицо, выпускающее ЦФА. Ключ — ИНН (10 цифр для организаций, 12 — для
+ИП/физлиц), проверяется контрольная сумма.
+
+- Поля: `issuers.inn`, `name`, `short_name`, `ogrn`, `credit_rating`
+- Валидатор: `domain/inn.py` (`validate_inn`, `is_valid_inn`, `format_inn`)
+- Код: `db/models/issuer.py`
+
+### Неквалифицированный инвестор
+Физлицо без статуса квалифицированного инвестора. Ряд выпусков ЦФА доступен только
+квалам — для неквалов это ограничение доступности.
+
+- Поле: `dfa_issues.is_qualified_only` (BOOL)
+- В API: `IssueListItem.is_qualified_only`, фильтр `available_to_non_qualified`
+- Логика фильтра: `services/issues.py` (`IssueFilters.available_to_non_qualified`)
+- UI: чекбокс «Доступно неквалам» (`components/screener.tsx`)
+
+---
+
+## Параметры выпуска
+
+### Номинал
+Сумма, возвращаемая при погашении одной единицы выпуска.
+
+- Поле: `dfa_issues.nominal` (NUMERIC(20,2), ₽)
+- Домен: `domain/schedule.py` (`nominal` параметр графиков)
+
+### Объём выпуска
+Совокупная сумма выпуска. Используется как прокси ликвидности в скоринге.
+
+- Поле: `dfa_issues.issue_volume` (NUMERIC(20,2), ₽)
+- Пороги риска: `domain/scoring.py` — `ISSUE_VOLUME_LOW` (300 млн), `ISSUE_VOLUME_MODERATE` (1 млрд)
+
+### Softcap / Hardcap
+**Softcap** — минимальный объём, при котором выпуск считается состоявшимся; при
+недоборе средства возвращаются. **Hardcap** — максимальный объём размещения.
+На этапе 1 в схеме не хранятся: ЦФА на российских ОИС размещаются по фиксированной
+программе без публичной подписки, поэтому вводятся вместе с реальными скраперами.
+
+- Планируемые поля: `dfa_issues.softcap_amount`, `dfa_issues.hardcap_amount`
+- Статус: **этап 2** (см. `docs/project-status.md`)
+
+### Фиксированный купон (фикс)
+Ставка задана на весь срок: купон = номинал × ставка × дни периода / 365.
+
+- `coupon_type = 'fixed'`, поле `dfa_issues.coupon_rate` (% годовых)
+- График: `domain/schedule.py::build_coupon_schedule`
+- UI: `format.couponDescription`, `CouponBadge`
+
+### Флоатер (плавающий купон)
+Ставка пересчитывается по формуле, обычно «ключевая ставка ЦБ + спред».
+
+- `coupon_type = 'floater'`, поля `dfa_issues.floater_spread` (п.п.) и
+  `dfa_issues.assumed_key_rate` (допущение по ключевой ставке, % годовых)
+- Расчёт ставки: `domain/schedule.py::floater_rate_percent`
+- Ограничение: форвардная доходность считается по текущему допущению о ставке;
+  сценарии ЦБ появятся на следующем этапе
+
+### Дисконтный выпуск (дисконт)
+Купонов нет: бумага продаётся ниже номинала, доход = номинал − цена покупки.
+
+- `coupon_type = 'discount'`, поле `dfa_issues.placement_price_percent` (< 100)
+- График: `domain/schedule.py::build_discount_schedule` (одно погашение)
+- Величина дисконта: `domain/schedule.py::discount_rate_percent`
+
+### Цена размещения
+Цена приобретения в % от номинала. Критична для корректного XIRR: от неё зависит
+отток на покупку. 100 — по номиналу, < 100 — дисконт.
+
+- Поле: `dfa_issues.placement_price_percent` (NUMERIC(10,6))
+- Расчёт вложения: `domain/schedule.py::placement_investment`
+- Использование: `services/metrics.py::build_position`
+
+### Call-опцион (досрочный выкуп)
+Право эмитента погасить выпуск досрочно. Ограничивает потенциальную доходность и
+повышает риск для инвестора.
+
+- Поле: `dfa_issues.has_call_option` (BOOL)
+- Модель расчёта: график обрезается предполагаемой датой исполнения
+  (`IssueSeed.call_date` в `scripts/seed_data.py`)
+- Риск: `domain/scoring.py` (+10 баллов)
+
+---
+
+## Метрики доходности
+
+### Эффективная доходность (XIRR)
+Годовая эффективная ставка, при которой NPV всех денежных потоков равна нулю.
+Учитывает цену покупки, срок, промежуточные купоны и реинвестирование.
+
+- Реализация: `domain/xirr.py::xirr` — полностью в `Decimal` (бисекция + `ln/exp`)
+- Конвенция: ACT/365, приведение к дате приобретения
+- В API: `IssueListItem.yield_gross_percent`
+- Тесты: `tests/unit/test_xirr.py`
+
+### YTM (доходность к погашению)
+Доходность облигации из котировок Мосбиржи. Публикуется **до** НДФЛ, поэтому
+сравнение с ЦФА корректно делать по доходности «до налога».
+
+- Поле: `moex_bonds.ytm` (% годовых)
+- В API: `IssueListItem.benchmark_ytm_percent`
+- Использование: `services/metrics.py::compute_metrics`
+
+### НДФЛ с дохода по ЦФА
+13% с дохода до 5 млн ₽ в год, 15% — с превышения (прогрессия с 2025 года).
+Купоны облагаются полностью; при погашении налоговой базой является только доход
+(номинал минус вложенная сумма), а не весь номинал.
+
+- Реализация: `domain/tax.py` (`ndfl_amount`, `ndfl_rate_for_income`, `net_position`)
+- Порог: `NDFL_PROGRESSIVE_THRESHOLD` = 5 000 000 ₽
+- В API: `IssueListItem.yield_net_percent`, `YieldSummary.tax_amount`
+- Тесты: `tests/unit/test_tax.py`
+
+### Премия за неликвидность к ОФЗ / облигациям Мосбиржи
+Разница между доходностью ЦФА и доходностью облигации **того же эмитента** на
+Мосбирже, в базисных пунктах (1 б.п. = 0.01 п.п.). Показывает, сколько рынок платит
+за неликвидность ЦФА и кредитный риск платформы.
+
+- Расчёт: `domain/returns.py::spread_to_benchmark_bps`
+- Выбор бенчмарка: `services/metrics.py::select_benchmark` — облигация с ближайшей
+  датой погашения, при равенстве — более ликвидная
+- Классификация: `domain/returns.py::classify_premium` →
+  `negative_premium` (< −50 б.п.), `in_line` (< 150), `moderate_premium` (< 400),
+  `high_premium` (< 800), `critical_premium` (≥ 800)
+- В API: `IssueListItem.spread_to_benchmark_bps`, `benchmark_secid`, `premium_class`
+- Тесты: `tests/unit/test_returns.py`
+
+### Индикативная ставка / ключевая ставка ЦБ
+База для флоатеров. Хранится как допущение (`assumed_key_rate`), пока нет
+интеграции с API ЦБ.
+
+- Поле: `dfa_issues.assumed_key_rate`
+- Настройка по умолчанию: `Settings.assumed_key_rate_percent` (16.50%)
+
+---
+
+## Риск и данные эмитента
+
+### Кредитный рейтинг
+Оценка кредитоспособности от АКРА / Эксперт РА (`ruAAA`, `ruAA+`, `ruBBB-`...).
+В скоринге переводится в базовый балл.
+
+- Поле: `issuers.credit_rating`
+- Маппинг: `domain/scoring.py::RATING_SCORES`, `rating_base_score`, `normalize_rating`
+
+### Уровень риска («светофор»)
+Итог объяснимого скоринга: `low` / `medium` / `high` (порог 25 и 55 баллов).
+
+- Поля: `issuers.risk_level`, `issuers.risk_reasons` (JSONB)
+- Расчёт: `domain/scoring.py::assess_risk` / `assess_issuer_risk`
+- В API: `risk_level`, `risk_factors`, `risk_assessment{level,score,reasons}`
+- UI: `components/badges.tsx::RiskBadge`
+
+### Факторы риска (причины)
+Перечень текстовых причин с вкладом в балл, например
+«Убыток по последнему отчётному году (+18)». Модель rule-based и полностью
+объяснима; ML/LLM-скоринг будет сравниваться с ней.
+
+- Формат в БД: `issuers.risk_reasons` → `[{"text": "...", "points": 18}]`
+- Домен: `domain/scoring.py::RiskReason`, `RiskAssessment.reason_texts`
+
+### ГИР БО — государственный информационный ресурс бухгалтерской отчётности
+Источник официальной отчётности (ФНС). Из него берутся выручка, чистая прибыль,
+долг, капитал, сумма активных исков.
+
+- Поля: `issuer_financials.revenue`, `net_profit`, `total_debt`, `equity`,
+  `active_lawsuits_sum` (все NUMERIC(20,2), ₽)
+- Ключ: (`issuer_inn`, `year`)
+- Пример сырого документа: `scripts/seed_data.py` → `source="gir_bo"`
+- Производные коэффициенты: `services/presenters.py::financial_item`
+  (`debt_to_equity`, `net_margin_percent`)
+
+### Debt / Equity (долг к капиталу)
+Показатель долговой нагрузки. Порог 1.5 — повышенная, 3.0 — высокая.
+
+- Расчёт: `services/presenters.py` через `domain/money.py::safe_divide`
+- Пороги скоринга: `domain/scoring.py::DEBT_TO_EQUITY_ELEVATED`, `..._CRITICAL`
+
+### Судебные иски
+Сумма активных исков против эмитента; сопоставляется с выручкой (3% и 10% — пороги).
+
+- Поле: `issuer_financials.active_lawsuits_sum`
+- Пороги: `domain/scoring.py::LAWSUITS_ELEVATED`, `..._CRITICAL`
+
+---
+
+## Инфраструктурные термины проекта
+
+### Raw / нормализованные данные
+`raw_documents` — неизменяемые снимки источников (JSONB + sha256 + путь в
+`FileStorage`). Нормализованные таблицы — результат извлечения, по ним считаются
+метрики. Смешивать контуры запрещено (`.clinerules/01-architecture.md`).
+
+### FileStorage
+Абстракция хранения файлов (`save/read/exists/delete`). В dev — локальная папка
+`./storage` (в `.gitignore`), прод — S3/MinIO.
+
+- Код: `core/storage.py`
+- Ключ: `raw/<source>/<sha256[:2]>/<sha256>.json`
+
+### Производственный календарь
+Список нерабочих дней РФ и правило переноса выплат: если дата выплаты попадает на
+выходной/праздник, платёж переносится на предыдущий рабочий день (МСК).
+
+- Код: `domain/calendar.py` (`is_business_day`, `previous_business_day`, `add_months`)
+- Покрытие списка праздников: 2025–2027 (вручную поддерживаемый набор)
+
+### Валидация данных выпуска
+Статус нормализации: `draft` (черновик), `validated` (проверено),
+`requires_review` (нужна ручная проверка), `rejected` (некорректно).
+
+- Поле: `dfa_issues.validation_status`
+- Влияние на риск: `domain/scoring.py` (+8 / +12 / +25 баллов)

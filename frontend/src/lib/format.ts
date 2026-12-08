@@ -1,0 +1,133 @@
+/**
+ * Форматирование значений для отображения.
+ *
+ * ВАЖНО: здесь нет финансовой математики. Доходность, суммы и спреды приходят
+ * из API уже посчитанными (строки с фиксированной точностью). Функции ниже
+ * только приводят их к человекочитаемому виду для ru-RU.
+ */
+
+import type { CouponType, PremiumClass, RiskLevel } from "@/lib/api";
+
+const moneyFormatter = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+const moneyExactFormatter = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const percentFormatter = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const compactFormatter = new Intl.NumberFormat("ru-RU", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/**
+ * Приведение Decimal-строки API к number — ТОЛЬКО для сортировки/иконографии.
+ * Бизнес-расчёты выполняются на backend исключительно в Decimal.
+ */
+export function toNumber(value: string | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function formatMoney(value: string | null | undefined, exact = false): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  return exact ? `${moneyExactFormatter.format(parsed)} ₽` : `${moneyFormatter.format(parsed)} ₽`;
+}
+
+export function formatMoneyCompact(value: string | null | undefined): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  return `${compactFormatter.format(parsed)} ₽`;
+}
+
+export function formatPercent(value: string | null | undefined, withSign = false): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  const sign = withSign && parsed > 0 ? "+" : "";
+  return `${sign}${percentFormatter.format(parsed)}%`;
+}
+
+export function formatoRatio(value: string | null | undefined): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  return `${percentFormatter.format(parsed)}%`;
+}
+
+export function formatBps(value: string | null | undefined): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "нет бенчмарка";
+  }
+  const sign = parsed > 0 ? "+" : "";
+  return `${sign}${moneyFormatter.format(parsed)} б.п.`;
+}
+
+export function formatDate(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
+}
+
+export const COUPON_TYPE_LABELS: Record<CouponType, string> = {
+  fixed: "Фикс",
+  floater: "Флоатер",
+  discount: "Дисконт",
+};
+
+export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = {
+  low: "Низкий",
+  medium: "Средний",
+  high: "Высокий",
+};
+
+export const PREMIUM_LABELS: Record<PremiumClass, string> = {
+  critical_premium: "Критическая премия",
+  high_premium: "Высокая премия",
+  moderate_premium: "Умеренная премия",
+  in_line: "На уровне облигаций",
+  negative_premium: "Дешевле облигаций",
+};
+
+export function couponDescription(item: {
+  coupon_type: CouponType;
+  coupon_rate?: string | null;
+  floater_spread?: string | null;
+}): string {
+  if (item.coupon_type === "discount") {
+    return "дисконт к номиналу";
+  }
+  if (item.coupon_type === "floater") {
+    return item.floater_spread ? `КС ${formatPercent(item.floater_spread, true)}` : "флоатер";
+  }
+  return item.coupon_rate ? formatPercent(item.coupon_rate) : "—";
+}

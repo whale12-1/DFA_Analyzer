@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Дизайн-токены DFA Analyzer.
+   Палитра нейтральная (финансовая аналитика), цвет используется только для
+   смысловых акцентов: уровень риска и премия к облигации.
+   --------------------------------------------------------------------------- */
+:root {
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --surface-muted: #f1f5f9;
+  --foreground: #0f172a;
+  --muted-foreground: #64748b;
+  --border: #e2e8f0;
+  --accent: #1d4ed8;
+  --risk-low: #047857;
+  --risk-low-bg: #ecfdf5;
+  --risk-medium: #b45309;
+  --risk-medium-bg: #fffbeb;
+  --risk-high: #b91c1c;
+  --risk-high-bg: #fef2f2;
+  --premium-positive: #047857;
+  --premium-critical: #b91c1c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0b1120;
+    --surface: #111827;
+    --surface-muted: #1f2937;
+    --foreground: #e5e7eb;
+    --muted-foreground: #9ca3af;
+    --border: #1f2937;
+    --accent: #60a5fa;
+    --risk-low: #34d399;
+    --risk-low-bg: #052e26;
+    --risk-medium: #fbbf24;
+    --risk-medium-bg: #2b1f04;
+    --risk-high: #f87171;
+    --risk-high-bg: #2a0c0c;
+    --premium-positive: #34d399;
+    --premium-critical: #f87171;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted-foreground);
+  --color-line: var(--border);
+  --color-accent: var(--accent);
+  --color-risk-low: var(--risk-low);
+  --color-risk-low-bg: var(--risk-low-bg);
+  --color-risk-medium: var(--risk-medium);
+  --color-risk-medium-bg: var(--risk-medium-bg);
+  --color-risk-high: var(--risk-high);
+  --color-risk-high-bg: var(--risk-high-bg);
+  --color-premium-positive: var(--premium-positive);
+  --color-premium-critical: var(--premium-critical);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family:
+    "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Noto Sans",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Табличные числа выравниваются по правому краю и не «пляшут» при сортировке */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

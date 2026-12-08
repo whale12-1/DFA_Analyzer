@@ -1,0 +1,1112 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DFA Analyzer API",
+    "description": "API анализатора и риск-монитора рынка цифровых финансовых активов (ЦФА) РФ.\n\n**Что внутри:**\n\n* скринер выпусков ЦФА: доходность (XIRR) до и после НДФЛ, премия к облигации\n  того же эмитента на Мосбирже;\n* карточка эмитента: финансы (ГИР БО), объяснимые факторы риска, все выпуски ЦФА\n  и облигации для сравнения;\n* health-check с реальной проверкой PostgreSQL и Redis.\n\n**Контракт:** этот OpenAPI — единый источник правды. Типы для фронтенда\nгенерируются командой `./scripts/dev.ps1 gen-api` и не редактируются вручную.",
+    "contact": {
+      "name": "DFA Analyzer",
+      "url": "https://example.local/dfa-analyzer"
+    },
+    "license": {
+      "name": "Proprietary"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness-проверка",
+        "description": "Возвращает 200, если процесс API запущен. Не обращается к зависимостям.",
+        "operationId": "health_live_health_live_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthLiveResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Readiness-проверка",
+        "description": "Проверяет реальное подключение к PostgreSQL (SELECT 1) и Redis (PING). При недоступности любой зависимости возвращает 503.",
+        "operationId": "health_ready_health_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReadyResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Зависимость недоступна"
+          }
+        }
+      }
+    },
+    "/api/v1/issues": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Скринер выпусков ЦФА",
+        "description": "Возвращает выпуски ЦФА с рассчитанной эффективной доходностью (XIRR до и после НДФЛ) и премией к доходности облигации того же эмитента на Мосбирже. Фильтры: ОИС, тип купона, уровень риска, доступность неквалифицированным инвесторам, поиск по эмитенту/названию. Сортировка — по доходности, премии, сроку или объёму.",
+        "operationId": "list_issues_api_v1_issues_get",
+        "parameters": [
+          {
+            "name": "ois_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Информационная система (ОИС), например «Атомайз»",
+              "title": "Ois Name"
+            },
+            "description": "Информационная система (ОИС), например «Атомайз»"
+          },
+          {
+            "name": "coupon_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CouponType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Тип купона",
+              "title": "Coupon Type"
+            },
+            "description": "Тип купона"
+          },
+          {
+            "name": "risk_level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RiskLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Уровень риска эмитента",
+              "title": "Risk Level"
+            },
+            "description": "Уровень риска эмитента"
+          },
+          {
+            "name": "available_to_non_qualified",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true — только доступные неквалифицированным инвесторам",
+              "title": "Available To Non Qualified"
+            },
+            "description": "true — только доступные неквалифицированным инвесторам"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Поиск по эмитенту, названию или ИНН",
+              "title": "Search"
+            },
+            "description": "Поиск по эмитенту, названию или ИНН"
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "yield_net",
+                "yield_gross",
+                "premium_bps",
+                "maturity_date",
+                "issue_volume",
+                "issuer_name",
+                "coupon_rate"
+              ],
+              "type": "string",
+              "description": "Поле сортировки",
+              "default": "yield_net",
+              "title": "Sort By"
+            },
+            "description": "Поле сортировки"
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "description": "Направление сортировки",
+              "default": "desc",
+              "title": "Sort Order"
+            },
+            "description": "Направление сортировки"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Размер страницы",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Размер страницы"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Смещение",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Смещение"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issuers/{inn}": {
+      "get": {
+        "tags": [
+          "issuers"
+        ],
+        "summary": "Карточка эмитента («рентген»)",
+        "description": "Возвращает эмитента: ИНН/ОГРН, кредитный рейтинг, уровень риска и причины, финансовые показатели по годам (ГИР БО), все выпуски ЦФА с доходностью и облигации Мосбиржи для сравнения спреда.",
+        "operationId": "get_issuer_api_v1_issuers__inn__get",
+        "parameters": [
+          {
+            "name": "inn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "ИНН эмитента (10 или 12 цифр)",
+              "title": "Inn"
+            },
+            "description": "ИНН эмитента (10 или 12 цифр)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerCardResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Эмитент не найден"
+          },
+          "422": {
+            "description": "Некорректный ИНН"
+          }
+        }
+      }
+    },
+    "/api/v1/meta/filters": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Справочники фильтров скринера",
+        "description": "Список ОИС, поддерживаемых типов купона, уровней риска и эмитентов.",
+        "operationId": "get_filters_api_v1_meta_filters_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueFiltersResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ComponentHealth": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms",
+            "description": "Время проверки, мс"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "Текст ошибки, если есть"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ComponentHealth",
+        "description": "Состояние отдельной зависимости."
+      },
+      "CouponType": {
+        "type": "string",
+        "enum": [
+          "fixed",
+          "floater",
+          "discount"
+        ],
+        "title": "CouponType",
+        "description": "Тип купона: фиксированный, плавающий (флоатер) или дисконтный выпуск."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthLiveResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service",
+            "default": "dfa-analyzer-backend"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "environment",
+          "checked_at"
+        ],
+        "title": "HealthLiveResponse",
+        "description": "Ответ liveness-пробника (процесс жив)."
+      },
+      "HealthReadyResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status"
+          },
+          "components": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ComponentHealth"
+            },
+            "type": "object",
+            "title": "Components"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "components",
+          "checked_at"
+        ],
+        "title": "HealthReadyResponse",
+        "description": "Ответ readiness-пробника: готовность принимать трафик."
+      },
+      "IssueFiltersResponse": {
+        "properties": {
+          "ois_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ois Names"
+          },
+          "coupon_types": {
+            "items": {
+              "$ref": "#/components/schemas/CouponType"
+            },
+            "type": "array",
+            "title": "Coupon Types"
+          },
+          "risk_levels": {
+            "items": {
+              "$ref": "#/components/schemas/RiskLevel"
+            },
+            "type": "array",
+            "title": "Risk Levels"
+          },
+          "issuers": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerOption"
+            },
+            "type": "array",
+            "title": "Issuers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ois_names",
+          "coupon_types",
+          "risk_levels",
+          "issuers"
+        ],
+        "title": "IssueFiltersResponse",
+        "description": "Справочники для выпадающих списков скринера."
+      },
+      "IssueListItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "ois_name": {
+            "type": "string",
+            "title": "Ois Name",
+            "description": "Информационная система (ОИС), где выпущен ЦФА"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id",
+            "description": "Идентификатор выпуска в ОИС"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "issuer_inn": {
+            "type": "string",
+            "title": "Issuer Inn"
+          },
+          "issuer_name": {
+            "type": "string",
+            "title": "Issuer Name"
+          },
+          "issuer_credit_rating": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Credit Rating"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "coupon_type": {
+            "$ref": "#/components/schemas/CouponType"
+          },
+          "nominal": {
+            "type": "string",
+            "title": "Nominal",
+            "description": "Номинал, ₽ (Decimal-строка)"
+          },
+          "issue_volume": {
+            "type": "string",
+            "title": "Issue Volume",
+            "description": "Объём выпуска, ₽"
+          },
+          "placement_price_percent": {
+            "type": "string",
+            "title": "Placement Price Percent",
+            "description": "Цена размещения, % от номинала"
+          },
+          "coupon_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coupon Rate",
+            "description": "Ставка купона, % годовых"
+          },
+          "floater_spread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floater Spread",
+            "description": "Спред флоатера, п.п."
+          },
+          "placement_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Placement Date"
+          },
+          "maturity_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Maturity Date"
+          },
+          "is_qualified_only": {
+            "type": "boolean",
+            "title": "Is Qualified Only"
+          },
+          "has_call_option": {
+            "type": "boolean",
+            "title": "Has Call Option"
+          },
+          "validation_status": {
+            "$ref": "#/components/schemas/ValidationStatus"
+          },
+          "yield_gross_percent": {
+            "type": "string",
+            "title": "Yield Gross Percent",
+            "description": "Эффективная доходность (XIRR) до НДФЛ, %"
+          },
+          "yield_net_percent": {
+            "type": "string",
+            "title": "Yield Net Percent",
+            "description": "Эффективная доходность (XIRR) после НДФЛ, %"
+          },
+          "benchmark_secid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Secid",
+            "description": "Облигация-бенчмарк на Мосбирже"
+          },
+          "benchmark_ytm_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Ytm Percent",
+            "description": "YTM бенчмарка, %"
+          },
+          "spread_to_benchmark_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread To Benchmark Bps",
+            "description": "Премия ЦФА к облигации эмитента, базисные пункты"
+          },
+          "premium_class": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PremiumClass"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Класс премии для подсветки в UI"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ois_name",
+          "external_id",
+          "title",
+          "issuer_inn",
+          "issuer_name",
+          "risk_level",
+          "coupon_type",
+          "nominal",
+          "issue_volume",
+          "placement_price_percent",
+          "placement_date",
+          "maturity_date",
+          "is_qualified_only",
+          "has_call_option",
+          "validation_status",
+          "yield_gross_percent",
+          "yield_net_percent"
+        ],
+        "title": "IssueListItem",
+        "description": "Строка скринера: выпуск + эмитент + рассчитанная доходность и спред."
+      },
+      "IssueListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IssueListItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Всего записей по фильтру (без учёта limit/offset)"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "generated_at"
+        ],
+        "title": "IssueListResponse",
+        "description": "Постраничный ответ скринера."
+      },
+      "IssuerCardResponse": {
+        "properties": {
+          "inn": {
+            "type": "string",
+            "title": "Inn"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          },
+          "ogrn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ogrn"
+          },
+          "credit_rating": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Rating"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel",
+            "description": "Уровень риска из БД (результат пайплайна)"
+          },
+          "risk_factors": {
+            "items": {
+              "$ref": "#/components/schemas/RiskFactor"
+            },
+            "type": "array",
+            "title": "Risk Factors",
+            "description": "Причины риска, сохранённые пайплайном"
+          },
+          "risk_assessment": {
+            "$ref": "#/components/schemas/RiskAssessmentSchema",
+            "description": "Скоринг, пересчитанный на запросе"
+          },
+          "financials": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerFinancialItem"
+            },
+            "type": "array",
+            "title": "Financials"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/IssueListItem"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "moex_bonds": {
+            "items": {
+              "$ref": "#/components/schemas/MoexBondItem"
+            },
+            "type": "array",
+            "title": "Moex Bonds"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "inn",
+          "name",
+          "short_name",
+          "ogrn",
+          "credit_rating",
+          "risk_level",
+          "risk_factors",
+          "risk_assessment",
+          "financials",
+          "issues",
+          "moex_bonds",
+          "generated_at"
+        ],
+        "title": "IssuerCardResponse",
+        "description": "Полная карточка эмитента."
+      },
+      "IssuerFinancialItem": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "revenue": {
+            "type": "string",
+            "title": "Revenue"
+          },
+          "net_profit": {
+            "type": "string",
+            "title": "Net Profit"
+          },
+          "total_debt": {
+            "type": "string",
+            "title": "Total Debt"
+          },
+          "equity": {
+            "type": "string",
+            "title": "Equity"
+          },
+          "active_lawsuits_sum": {
+            "type": "string",
+            "title": "Active Lawsuits Sum"
+          },
+          "debt_to_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt To Equity",
+            "description": "Долг / собственный капитал"
+          },
+          "net_margin_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Margin Percent",
+            "description": "Рентабельность по ЧП, %"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "year",
+          "revenue",
+          "net_profit",
+          "total_debt",
+          "equity",
+          "active_lawsuits_sum"
+        ],
+        "title": "IssuerFinancialItem",
+        "description": "Финансовые показатели эмитента за отчётный год (ГИР БО)."
+      },
+      "IssuerOption": {
+        "properties": {
+          "inn": {
+            "type": "string",
+            "title": "Inn"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "inn",
+          "name",
+          "risk_level"
+        ],
+        "title": "IssuerOption",
+        "description": "Элемент справочника эмитентов для фильтров."
+      },
+      "LiquidityTier": {
+        "type": "string",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ],
+        "title": "LiquidityTier",
+        "description": "Уровень ликвидности облигации на Мосбирже."
+      },
+      "MoexBondItem": {
+        "properties": {
+          "secid": {
+            "type": "string",
+            "title": "Secid"
+          },
+          "short_name": {
+            "type": "string",
+            "title": "Short Name"
+          },
+          "ytm_percent": {
+            "type": "string",
+            "title": "Ytm Percent"
+          },
+          "maturity_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Maturity Date"
+          },
+          "liquidity_tier": {
+            "$ref": "#/components/schemas/LiquidityTier"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "secid",
+          "short_name",
+          "ytm_percent",
+          "maturity_date",
+          "liquidity_tier"
+        ],
+        "title": "MoexBondItem",
+        "description": "Облигация эмитента на Мосбирже — эталон доходности."
+      },
+      "PremiumClass": {
+        "type": "string",
+        "enum": [
+          "critical_premium",
+          "high_premium",
+          "moderate_premium",
+          "in_line",
+          "negative_premium"
+        ],
+        "title": "PremiumClass",
+        "description": "Классификация премии ЦФА к доходности облигации того же эмитента."
+      },
+      "RiskAssessmentSchema": {
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "score": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Человекочитаемые причины риска"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "level",
+          "score",
+          "reasons"
+        ],
+        "title": "RiskAssessmentSchema",
+        "description": "Результат риск-скоринга на момент запроса."
+      },
+      "RiskFactor": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Формулировка риска"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points",
+            "description": "Вклад в балл скоринга"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "RiskFactor",
+        "description": "Одна причина риска из объяснимого скоринга."
+      },
+      "RiskLevel": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "RiskLevel",
+        "description": "Уровень риска эмитента/выпуска («светофор»)."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "ValidationStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "validated",
+          "requires_review",
+          "rejected"
+        ],
+        "title": "ValidationStatus",
+        "description": "Статус валидации нормализованных данных выпуска."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "health",
+      "description": "Liveness/readiness-проверки"
+    },
+    {
+      "name": "issues",
+      "description": "Выпуски ЦФА: скринер и доходность"
+    },
+    {
+      "name": "issuers",
+      "description": "Эмитенты: финансы, риски, бенчмарки"
+    },
+    {
+      "name": "meta",
+      "description": "Справочники для фильтров"
+    }
+  ]
+}
