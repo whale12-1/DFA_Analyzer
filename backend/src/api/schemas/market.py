@@ -45,4 +45,9 @@ class MarketMetaResponse(ApiModel):
     issues_total: int = Field(default=0, description="Выпусков ЦФА в базе")
     issuers_total: int = Field(default=0, description="Эмитентов в базе")
     moex_bonds_total: int = Field(default=0, description="Облигаций Мосбиржи в базе")
+    live_issues_count: int = Field(default=0, description="Выпусков из живых коннекторов ОИС")
+    demo_issues_count: int = Field(default=0, description="Демонстрационных выпусков seed")
+    needs_extraction_count: int = Field(
+        default=0, description="Выпусков, параметры которых ждут разбора PDF"
+    )
     generated_at: datetime

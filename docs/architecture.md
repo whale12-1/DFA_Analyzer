@@ -29,6 +29,7 @@ backend/src/
 │   │                        SyncStatus, MarketSource
 │   ├── money.py             Decimal-примитивы: ensure_decimal (запрет float), квантование
 │   ├── inn.py               валидация контрольной суммы ИНН (10/12 цифр)
+│   ├── names.py             сравнение наименований юрлиц (раскрытие сокращений)
 │   ├── calendar.py          производственный календарь РФ, переносы на рабочий день
 │   ├── cashflow.py          MoneyFlow / CashFlow / InvestmentPosition
 │   ├── schedule.py          графики выплат (фикс/флоатер/дисконт), пересчёт купонов флоатера
@@ -45,11 +46,18 @@ backend/src/
 │   ├── time.py              UTC в БД, Europe/Moscow в бизнес-расчётах
 │   └── storage.py           FileStorage (Protocol) + LocalFileStorage
 │
-├── ingestion/               ← КОННЕКТОРЫ ОФИЦИАЛЬНЫХ API (этап 2А)
+├── ingestion/               ← КОННЕКТОРЫ ОФИЦИАЛЬНЫХ ИСТОЧНИКОВ (2А + 2Б)
 │   ├── http.py              MarketHttpClient: таймауты, ретраи/backoff, User-Agent, TLS
-│   ├── raw.py               идемпотентная запись снимков в raw_documents (sha256)
+│   ├── raw.py               идемпотентная запись снимков Raw (sha256), проверка PDF
 │   ├── cbr.py               ЦБ РФ DailyInfo (SOAP KeyRateXML) → cbr_key_rates
-│   ├── moex.py              MOEX ISS: облигации эмитентов, ZCYC ОФЗ → moex_bonds, ofz_yield_curve
+│   ├── moex.py              MOEX ISS: облигации эмитентов, доски TQCB/TQOB,
+│   │                        ИНН эмитентов ОИС, ZCYC ОФЗ → moex_bonds, ofz_yield_curve
+│   ├── ois/                 живые коннекторы ОИС (этап 2Б)
+│   │   ├── base.py          BaseOisConnector, RawOisIssue, OisCatalog, PDF → Raw
+│   │   ├── tokeon.py        Токеон: партнёрский JSON-каталог + PDF решений
+│   │   ├── cfahub.py        ЦФА Хаб: каталог эмиссий + подписанные PDF
+│   │   ├── normalizer.py    Raw → dfa_issues/cashflows, extraction_status
+│   │   └── sync.py          оркестрация площадки: каталог → Raw → нормализация
 │   └── runs.py              журнал sync_runs и обвязка шага синхронизации
 │
 ├── db/                      ← персистентность
@@ -63,7 +71,8 @@ backend/src/
 │   ├── issues.py            фильтры/сортировка/пагинация скринера в SQL
 │   ├── issuers.py           карточка эмитента + пересчёт риска
 │   ├── metrics.py           материализация метрик: XIRR, G-spread, бенчмарк → issue_metrics
-│   ├── market.py            рыночная сводка для шапки UI
+│   ├── documents.py         выдача PDF «Решения о выпуске» из FileStorage
+│   ├── market.py            рыночная сводка для шапки UI + счётчики данных
 │   └── presenters.py        домен/ORM → Pydantic-схемы (Decimal → строка)
 │
 ├── api/                     ← HTTP
@@ -73,8 +82,8 @@ backend/src/
 │   ├── routers/             health.py, issues.py, issuers.py, meta.py
 │   └── schemas/             common.py, health.py, issues.py, issuers.py, market.py
 │
-└── scripts/                 seed.py, seed_data.py, sync_market.py, recompute.py,
-                             export_openapi.py
+└── scripts/                 seed.py, seed_data.py, sync_market.py, sync_ois.py,
+                             recompute.py, export_openapi.py
 ```
 
 ### Направления зависимостей
@@ -96,15 +105,17 @@ scripts ──────────────► api ──► services ─
 ## 3. Поток данных
 
 ```
-Источники (этап 2А: ЦБ РФ DailyInfo, MOEX ISS; этап 2Б: ОИС, ГИР БО, ЕГРЮЛ)
+Источники (2А: ЦБ РФ DailyInfo, MOEX ISS; 2Б: ОИС Токеон, ЦФА Хаб)
         │  ingestion: MarketHttpClient (ретраи, backoff, User-Agent) → парсеры (Decimal)
+        │  PDF «Решения о выпуске» → FileStorage (проверка %PDF-, sha256)
         ▼
-raw_documents  ── raw_payload JSONB + sha256 + FileStorage (./storage)
-        │  нормализация в коннекторе (строгая проверка схемы источника)
+raw_documents  ── raw_payload JSONB + sha256 + path в FileStorage (./storage)
+        │  нормализация ОИС (ingestion/ois/normalizer.py): только известные поля,
+        │  ничего не «додумываем» → extraction_status = complete | needs_extraction
         ▼
 Нормализованные таблицы: issuers, issuer_financials, dfa_issues, cashflows,
                          moex_bonds, cbr_key_rates, ofz_yield_curve
-        │  services.metrics.recompute_metrics (по расписанию/CLI, один раз на срез)
+        │  services.metrics.recompute_metrics (только extraction_status = complete)
         ▼
 issue_metrics  ── XIRR (gross/13%/15%), G-spread к ОФЗ, премия к бонду MOEX
         │  services.issues: фильтры + ORDER BY ... NULLS LAST + LIMIT/OFFSET в SQL
@@ -165,6 +176,7 @@ raw_documents (source, external_id, sha256)        — сырьё, отдель�
 | `credit_rating` | VARCHAR(32) | рейтинг АКРА/Эксперт РА (`ruAA+`) |
 | `risk_level` | VARCHAR(16) | `low` / `medium` / `high` (результат пайплайна) |
 | `risk_reasons` | JSONB | `[{"text": "...", "points": 15}]` |
+| `is_demo` | BOOLEAN | демо-эмитент seed (не относится к живому рынку) |
 
 ### `issuer_financials`
 
@@ -180,26 +192,36 @@ raw_documents (source, external_id, sha256)        — сырьё, отдель�
 
 | Колонка | Тип | Смысл |
 | --- | --- | --- |
-| `ois_name` | VARCHAR(128) | информационная система (Атомайз, Мастерчейн, Сбер ЦФА) |
+| `ois_name` | VARCHAR(128) | информационная система (Атомайз, Мастерчейн, Сбер ЦФА, Токеон, ЦФА Хаб) |
 | `external_id` | VARCHAR(128) | тикер/идентификатор выпуска в ОИС |
-| `issuer_inn` | FK → `issuers.inn` | эмитент |
+| `issuer_inn` | FK → `issuers.inn`, NULLABLE | эмитент; `NULL` — источник не сообщил ИНН (фейковые ИНН запрещены) |
+| `issuer_name` | VARCHAR(512) | наименование эмитента из каталога ОИС, пока ИНН не сопоставлен |
 | `title` | VARCHAR(512) | название выпуска |
-| `coupon_type` | VARCHAR(16) | `fixed` / `floater` / `discount` |
-| `nominal` | NUMERIC(20,2) | номинал, ₽ |
-| `issue_volume` | NUMERIC(20,2) | объём выпуска, ₽ |
+| `coupon_type` | VARCHAR(16), NULLABLE | `fixed` / `floater` / `discount` (NULL — параметры только в PDF) |
+| `nominal` | NUMERIC(20,2), NULLABLE | номинал, ₽ |
+| `issue_volume` | NUMERIC(20,2), NULLABLE | объём выпуска, ₽ |
 | `placement_price_percent` | NUMERIC(10,6) | цена размещения в % от номинала (100 = по номиналу) |
 | `coupon_rate` | NUMERIC(10,6) | ставка купона, % годовых |
 | `floater_spread` | NUMERIC(10,6) | спред флоатера к ключевой ставке, п.п. |
 | `assumed_key_rate` | NUMERIC(10,6) | допущение по ключевой ставке для моделирования флоатера |
-| `placement_date`, `maturity_date` | DATE | даты по Москве |
+| `placement_date`, `maturity_date` | DATE, NULLABLE | даты по Москве |
 | `is_qualified_only` | BOOL | только для квалифицированных инвесторов |
 | `has_call_option` | BOOL | есть досрочный выкуп (call) |
 | `validation_status` | VARCHAR(32) | `draft` / `validated` / `requires_review` / `rejected` |
+| `extraction_status` | VARCHAR(32) | `complete` / `needs_extraction` / `failed` — полнота параметров |
+| `source_url` | TEXT | страница выпуска на сайте ОИС |
+| `document_raw_id` | FK → `raw_documents.id` (SET NULL) | сохранённый PDF «Решение о выпуске» |
+| `is_demo` | BOOLEAN | демонстрационные данные seed |
 
 Уникальность: (`ois_name`, `external_id`).
 
 `placement_price_percent` и `assumed_key_rate` — расширения схемы, без которых
 XIRR дисконтного выпуска и форвардная доходность флоатера не определены.
+
+Параметры выпуска допускают `NULL`: каталоги ОИС не всегда публикуют номинал,
+ставку и даты (они есть только в PDF). Такой выпуск сохраняется со статусом
+`extraction_status = needs_extraction`, без `cashflows` и без метрик — см.
+[`ois-connectors.md`](ois-connectors.md) и [ADR 0005](adr/0005-ois-ingestion-and-raw-pdfs.md).
 
 ### `cashflows`
 
@@ -325,8 +347,14 @@ placement_price ─► invested = nominal × price/100 ──────┘
 - Скринер: `sort_by` (`gross_xirr` / `net_xirr_13` / `spread_to_ofz_bps` /
   `spread_to_moex_bps` / `maturity_date` / `risk_level`), `sort_dir`
   (`asc`/`desc`), `limit`, `offset`; `NULLS LAST` на стороне SQL.
+- Живые и демо-данные разделены: `data_scope` (`all` / `live` / `demo`) и
+  `extraction_status` (`complete` / `needs_extraction`) — фильтры скринера.
+- `GET /api/v1/issues/{issue_id}/document` — сохранённый PDF «Решение о выпуске»
+  (`application/pdf`, `Content-Disposition: inline`), 404 без документа.
 - `GET /api/v1/meta/market` — рыночная шапка: ключевая ставка, кривая ОФЗ,
-  последние запуски `sync_runs`, объёмы базы.
+  последние запуски `sync_runs` (включая `ois_tokeon`, `ois_cfahub`,
+  `moex_issuer_link`), объёмы базы и счётчики `live_issues_count` /
+  `demo_issues_count` / `needs_extraction_count`.
 
 ## 7. Frontend
 
@@ -334,13 +362,16 @@ placement_price ─► invested = nominal × price/100 ──────┘
 src/app/page.tsx (RSC, force-dynamic)
      ├── <MarketHeader />                        (RSC: /api/v1/meta/market)
      └── <Screener initialData filters />        (client)
+             ├── переключатель Все / Живые ОИС / Демо → data_scope
              ├── фильтры, сортировка, страница → TanStack Query → GET /api/v1/issues
              └── <IssuesTable manualSorting />    серверный порядок, TanStack Table
+                   ├── бейджи «Демо», «Ждёт разбора PDF», уровень риска
+                   └── колонка «Документы»: PDF решения (новая вкладка) + страница ОИС
 
 src/app/issuers/[inn]/page.tsx (RSC + generateMetadata)
      ├── <MarketHeader />
      ├── финансы, факторы риска
-     ├── <IssuesTable items={issuer.issues} />
+     ├── <IssuesTable items={issuer.issues} />   (включая статус разбора и PDF)
      └── таблица облигаций MOEX: тикер, YTM, погашение, ликвидность,
          оборот, время обновления, подсветка выбранного бенчмарка
 ```
@@ -350,15 +381,18 @@ src/app/issuers/[inn]/page.tsx (RSC + generateMetadata)
 - Сортировка/пагинация — серверные: таблица не пересортировывает данные
   (`manualSorting`), а меняет параметры запроса.
 - Мета-теги карточки эмитента генерируются на сервере (`generateMetadata`).
+- UI не считает доходность: `Number(...)` допускается только для сортировки и
+  форматирования (`lib/format.ts`); PDF открывается прямой ссылкой на API.
 
 ## 8. Известные ограничения
 
 | Ограничение | Причина | План |
 | --- | --- | --- |
-| Облигации MOEX ищутся по названию эмитента | ISS не индексирует ИНН в поиске | сопоставление по ЕГРЮЛ/ISIN на этапе 2Б |
-| Живые данные ЦБ/МОEX синхронизируются вручную (`sync-market`) | нет планировщика | APScheduler/ARQ + Redis на этапе 2В |
+| Облигации MOEX сопоставляются по ИНН из индекса ISS | ISS не отдаёт ИНН в выгрузке доски, только в поиске | ЕГРЮЛ/ISIN как второй источник на этапе 2В |
+| Часть выпусков ЦФА Хаб без доходности (`needs_extraction`) | каталог публикует только PDF решения | разбор PDF (PyMuPDF + LLM) на этапе 2В |
+| У части выпусков Токеона нет ИНН эмитента | ИНН не публикуется в API ОИС | извлечение из PDF + ЕГРЮЛ, этап 2В |
+| Живые данные синхронизируются вручную (`sync-market`, `sync-ois`) | нет планировщика | APScheduler/ARQ + Redis на этапе 2В |
 | История `issue_metrics` не хранится | пересчёт перезаписывает строку | история доходностей на этапе 3 |
-| Нет скраперов ОИС и LLM-извлечения | приоритет — рыночный фундамент | этап 2Б |
 | `FileStorage` только локальный | dev-режим | S3/MinIO в прод-конфигурации |
 | Нет аутентификации | внутренний инструмент | OIDC на этапе 4 |
 | Производственный календарь за 2025–2027 | вручную поддерживаемый список | интеграция с API календаря |

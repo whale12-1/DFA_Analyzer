@@ -12,8 +12,8 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { useState } from "react";
-import { CouponBadge, PremiumBadge, RiskBadge } from "@/components/badges";
-import type { IssueListItem } from "@/lib/api";
+import { CouponBadge, DemoBadge, ExtractionBadge, PremiumBadge, RiskBadge } from "@/components/badges";
+import { issueDocumentUrl, type IssueListItem } from "@/lib/api";
 import {
   couponDescription,
   formatDate,
@@ -39,16 +39,28 @@ const columns = [
     header: "Эмитент",
     cell: (info) => {
       const issue = info.row.original;
+      const name = issue.issuer_inn ? (
+        <Link
+          href={`/issuers/${issue.issuer_inn}`}
+          className="font-medium text-foreground underline-offset-2 hover:text-accent hover:underline"
+        >
+          {issue.issuer_name}
+        </Link>
+      ) : (
+        <span
+          className="font-medium text-foreground"
+          title="ИНН не сопоставлен: параметры и реквизиты — в PDF «Решение о выпуске»"
+        >
+          {issue.issuer_name}
+        </span>
+      );
       return (
         <div className="flex flex-col gap-1">
-          <Link
-            href={`/issuers/${issue.issuer_inn}`}
-            className="font-medium text-foreground underline-offset-2 hover:text-accent hover:underline"
-          >
-            {issue.issuer_name}
-          </Link>
+          {name}
           <div className="flex flex-wrap items-center gap-1">
-            <RiskBadge level={issue.risk_level} />
+            {issue.risk_level ? <RiskBadge level={issue.risk_level} /> : null}
+            {issue.is_demo ? <DemoBadge /> : null}
+            <ExtractionBadge status={issue.extraction_status} />
             {issue.is_qualified_only ? (
               <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line">
                 только квалы
@@ -85,7 +97,7 @@ const columns = [
       const issue = info.row.original;
       return (
         <div className="flex flex-col items-start gap-1">
-          <CouponBadge type={issue.coupon_type} />
+          {issue.coupon_type ? <CouponBadge type={issue.coupon_type} /> : null}
           <span className="text-xs text-muted">{couponDescription(issue)}</span>
         </div>
       );
@@ -159,7 +171,43 @@ const columns = [
       );
     },
   }),
+  columnHelper.display({
+    id: "documents",
+    header: "Документы",
+    cell: (info) => {
+      const issue = info.row.original;
+      return (
+        <div className="flex flex-col items-start gap-1 text-xs">
+          {issue.has_document ? (
+            <a
+              href={issueDocumentUrl(issue.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded border border-line px-1.5 py-0.5 font-semibold text-accent transition-colors hover:border-accent hover:bg-surface-muted"
+              title="Открыть PDF «Решение о выпуске»"
+            >
+              PDF
+            </a>
+          ) : (
+            <span className="text-muted">нет PDF</span>
+          )}
+          {issue.source_url ? (
+            <a
+              href={issue.source_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
+              title="Страница выпуска на сайте ОИС"
+            >
+              страница ОИС ↗
+            </a>
+          ) : null}
+        </div>
+      );
+    },
+  }),
 ];
+
 
 export function IssuesTable({
   items,

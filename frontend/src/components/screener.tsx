@@ -7,6 +7,7 @@ import { IssuesTable } from "@/components/issues-table";
 import {
   fetchIssues,
   type CouponType,
+  type DataScope,
   type IssueFiltersResponse,
   type IssueListResponse,
   type IssuesQuery,
@@ -21,6 +22,13 @@ const selectClass =
 
 /** Размер страницы: сортировка и пагинация выполняются на сервере. */
 const PAGE_SIZE = 10;
+
+/** Переключатель источника данных: всё / живые ОИС / демо-seed. */
+const DATA_SCOPE_OPTIONS: { value: DataScope; label: string; hint: string }[] = [
+  { value: "all", label: "Все", hint: "Живые выпуски ОИС и демонстрационные данные" },
+  { value: "live", label: "Живые ОИС", hint: "Только выпуски из живых коннекторов ОИС" },
+  { value: "demo", label: "Демо", hint: "Только демонстрационные данные seed" },
+];
 
 /** Соответствие колонок таблицы полям сортировки API. */
 const SORT_FIELD_BY_COLUMN: Record<string, SortField> = {
@@ -47,6 +55,7 @@ export function Screener({
   const [couponType, setCouponType] = useState<CouponType | "">("");
   const [riskLevel, setRiskLevel] = useState<RiskLevel | "">("");
   const [search, setSearch] = useState("");
+  const [dataScope, setDataScope] = useState<DataScope>("all");
   const [availableToNonQualified, setAvailableToNonQualified] = useState(false);
   const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORTING);
   const [offset, setOffset] = useState(0);
@@ -56,6 +65,10 @@ export function Screener({
   // Любое изменение фильтра возвращает на первую страницу.
   const handleSearchChange = (value: string) => {
     setSearch(value);
+    setOffset(0);
+  };
+  const handleDataScopeChange = (value: DataScope) => {
+    setDataScope(value);
     setOffset(0);
   };
   const handleOisChange = (value: string) => {
@@ -84,13 +97,24 @@ export function Screener({
       couponType: couponType || undefined,
       riskLevel: riskLevel || undefined,
       search: deferredSearch.trim() || undefined,
+      dataScope,
       availableToNonQualified: availableToNonQualified ? true : undefined,
       sortBy,
       sortDir,
       limit: PAGE_SIZE,
       offset,
     }),
-    [oisName, couponType, riskLevel, deferredSearch, availableToNonQualified, sortBy, sortDir, offset],
+    [
+      oisName,
+      couponType,
+      riskLevel,
+      deferredSearch,
+      dataScope,
+      availableToNonQualified,
+      sortBy,
+      sortDir,
+      offset,
+    ],
   );
 
   const isDefaultQuery =
@@ -98,6 +122,7 @@ export function Screener({
     !query.couponType &&
     !query.riskLevel &&
     !query.search &&
+    query.dataScope === "all" &&
     query.availableToNonQualified === undefined &&
     query.sortBy === "net_xirr_13" &&
     query.sortDir === "desc" &&
@@ -121,6 +146,7 @@ export function Screener({
     Boolean(couponType) ||
     Boolean(riskLevel) ||
     Boolean(search) ||
+    dataScope !== "all" ||
     availableToNonQualified;
 
   const resetFilters = () => {
@@ -128,6 +154,7 @@ export function Screener({
     setCouponType("");
     setRiskLevel("");
     setSearch("");
+    setDataScope("all");
     setAvailableToNonQualified(false);
     setOffset(0);
   };
@@ -154,6 +181,35 @@ export function Screener({
       </div>
 
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3">
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          Данные
+          <div
+            role="group"
+            aria-label="Источник данных"
+            className="flex h-9 items-center gap-0.5 rounded-md border border-line p-0.5"
+          >
+            {DATA_SCOPE_OPTIONS.map((option) => {
+              const active = dataScope === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => handleDataScopeChange(option.value)}
+                  aria-pressed={active}
+                  title={option.hint}
+                  className={`h-8 rounded px-2 text-xs transition-colors ${
+                    active
+                      ? "bg-surface-muted font-semibold text-foreground ring-1 ring-inset ring-accent"
+                      : "text-muted hover:text-accent"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <label className="flex flex-col gap-1 text-xs text-muted">
           Поиск
           <input

@@ -53,9 +53,29 @@ export interface paths {
         };
         /**
          * Скринер выпусков ЦФА
-         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ).
+         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed.
          */
         get: operations["list_issues_api_v1_issues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issues/{issue_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * PDF «Решение о выпуске»
+         * @description Отдаёт сохранённый в FileStorage PDF решения о выпуске (`Content-Type: application/pdf`, `Content-Disposition: inline`). 404 — если выпуска нет или документ не был сохранён.
+         */
+        get: operations["get_issue_document_api_v1_issues__issue_id__document_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -155,6 +175,17 @@ export interface components {
          * @enum {string}
          */
         CouponType: "fixed" | "floater" | "discount";
+        /**
+         * ExtractionStatus
+         * @description Полнота данных выпуска после нормализации из источника.
+         *
+         *     ``complete`` — параметров достаточно, чтобы построить график выплат и считать
+         *     доходность; ``needs_extraction`` — часть параметров (ставка, график) есть только
+         *     в PDF «Решения о выпуске» (этап 2В — LLM/извлечение); ``failed`` — источник
+         *     отдал противоречивые данные, выпуск сохранён только для диагностики.
+         * @enum {string}
+         */
+        ExtractionStatus: "complete" | "needs_extraction" | "failed";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -239,24 +270,32 @@ export interface components {
             external_id: string;
             /** Title */
             title: string;
-            /** Issuer Inn */
-            issuer_inn: string;
-            /** Issuer Name */
+            /**
+             * Issuer Inn
+             * @description ИНН эмитента; null — источник не сообщил его (не подделывается)
+             */
+            issuer_inn?: string | null;
+            /**
+             * Issuer Name
+             * @description Наименование эмитента для отображения
+             */
             issuer_name: string;
             /** Issuer Credit Rating */
             issuer_credit_rating?: string | null;
-            risk_level: components["schemas"]["RiskLevel"];
-            coupon_type: components["schemas"]["CouponType"];
+            /** @description Уровень риска эмитента; null — эмитент ещё не связан по ИНН */
+            risk_level?: components["schemas"]["RiskLevel"] | null;
+            /** @description Тип купона; null — параметры только в PDF решения */
+            coupon_type?: components["schemas"]["CouponType"] | null;
             /**
              * Nominal
              * @description Номинал, ₽ (Decimal-строка)
              */
-            nominal: string;
+            nominal?: string | null;
             /**
              * Issue Volume
              * @description Объём выпуска, ₽
              */
-            issue_volume: string;
+            issue_volume?: string | null;
             /**
              * Placement Price Percent
              * @description Цена размещения, % от номинала
@@ -274,19 +313,36 @@ export interface components {
             floater_spread?: string | null;
             /**
              * Placement Date
-             * Format: date
+             * @description Дата размещения (МСК)
              */
-            placement_date: string;
+            placement_date?: string | null;
             /**
              * Maturity Date
-             * Format: date
+             * @description Дата погашения (МСК)
              */
-            maturity_date: string;
+            maturity_date?: string | null;
             /** Is Qualified Only */
             is_qualified_only: boolean;
             /** Has Call Option */
             has_call_option: boolean;
             validation_status: components["schemas"]["ValidationStatus"];
+            /** @description Полнота данных: complete / needs_extraction / failed */
+            extraction_status: components["schemas"]["ExtractionStatus"];
+            /**
+             * Is Demo
+             * @description Демонстрационные данные seed
+             */
+            is_demo: boolean;
+            /**
+             * Source Url
+             * @description Страница выпуска на сайте ОИС
+             */
+            source_url?: string | null;
+            /**
+             * Has Document
+             * @description Есть сохранённый PDF «Решение о выпуске» (доступен через /issues/{id}/document)
+             */
+            has_document: boolean;
             /**
              * Yield Gross Percent
              * @description Эффективная доходность (XIRR) до НДФЛ, %
@@ -502,6 +558,24 @@ export interface components {
              */
             moex_bonds_total: number;
             /**
+             * Live Issues Count
+             * @description Выпусков из живых коннекторов ОИС
+             * @default 0
+             */
+            live_issues_count: number;
+            /**
+             * Demo Issues Count
+             * @description Демонстрационных выпусков seed
+             * @default 0
+             */
+            demo_issues_count: number;
+            /**
+             * Needs Extraction Count
+             * @description Выпусков, параметры которых ждут разбора PDF
+             * @default 0
+             */
+            needs_extraction_count: number;
+            /**
              * Generated At
              * Format: date-time
              */
@@ -716,6 +790,10 @@ export interface operations {
                 available_to_non_qualified?: boolean | null;
                 /** @description Поиск по эмитенту, названию или ИНН */
                 search?: string | null;
+                /** @description Источник данных: all — всё, live — живые ОИС, demo — seed */
+                data_scope?: "all" | "live" | "demo";
+                /** @description Фильтр по полноте данных выпуска */
+                extraction_status?: components["schemas"]["ExtractionStatus"] | null;
                 /** @description Поле сортировки */
                 sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "maturity_date" | "risk_level";
                 /** @description Направление сортировки */
@@ -739,6 +817,45 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IssueListResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_issue_document_api_v1_issues__issue_id__document_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор выпуска в DFA Analyzer */
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PDF «Решение о выпуске» */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description Выпуск или документ не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

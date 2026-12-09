@@ -74,5 +74,8 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
         issues_total=overview.issues_total,
         issuers_total=overview.issuers_total,
         moex_bonds_total=overview.moex_bonds_total,
+        live_issues_count=overview.live_issues_total,
+        demo_issues_count=overview.demo_issues_total,
+        needs_extraction_count=overview.needs_extraction_total,
         generated_at=utc_now(),
     )

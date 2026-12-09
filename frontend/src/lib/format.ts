@@ -147,6 +147,15 @@ export const SYNC_SOURCE_LABELS: Record<string, string> = {
   cbr: "Ключевая ставка ЦБ",
   moex: "MOEX ISS (облигации, ОФЗ)",
   metrics: "Пересчёт метрик",
+  ois_tokeon: "ОИС Токеон",
+  ois_cfahub: "ОИС ЦФА Хаб",
+  moex_issuer_link: "ИНН эмитентов (MOEX)",
+};
+
+export const EXTRACTION_STATUS_LABELS: Record<string, string> = {
+  complete: "параметры разобраны",
+  needs_extraction: "ждёт разбора PDF",
+  failed: "ошибка разбора",
 };
 
 export const SYNC_STATUS_LABELS: Record<string, string> = {
@@ -156,10 +165,13 @@ export const SYNC_STATUS_LABELS: Record<string, string> = {
 };
 
 export function couponDescription(item: {
-  coupon_type: CouponType;
+  coupon_type?: CouponType | null;
   coupon_rate?: string | null;
   floater_spread?: string | null;
 }): string {
+  if (!item.coupon_type) {
+    return "параметры в PDF решения";
+  }
   if (item.coupon_type === "discount") {
     return "дисконт к номиналу";
   }

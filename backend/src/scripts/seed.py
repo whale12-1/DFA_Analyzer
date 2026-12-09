@@ -45,7 +45,7 @@ from domain.cashflow import CashFlow
 from domain.inn import validate_inn
 from domain.schedule import build_coupon_schedule, build_discount_schedule, floater_rate_percent
 from domain.scoring import IssuerRiskInput, assess_issuer_risk
-from domain.types import CouponType, FlowType, RiskLevel
+from domain.types import CouponType, ExtractionStatus, FlowType, RiskLevel
 from scripts.seed_data import (
     FALLBACK_KEY_RATES,
     FALLBACK_OFZ_CURVE,
@@ -172,6 +172,7 @@ async def _upsert_issuer(session: AsyncSession, seed: IssuerSeed, report: SeedRe
             credit_rating=seed.credit_rating,
             risk_level=risk_level,
             risk_reasons=risk_reasons,
+            is_demo=True,
         )
         session.add(issuer)
         await session.flush()
@@ -184,6 +185,8 @@ async def _upsert_issuer(session: AsyncSession, seed: IssuerSeed, report: SeedRe
     issuer.credit_rating = seed.credit_rating
     issuer.risk_level = risk_level
     issuer.risk_reasons = risk_reasons
+    # Повторный seed всегда возвращает демо-эмитента в демо-контур.
+    issuer.is_demo = True
     report.issuers_updated += 1
     return issuer
 
@@ -250,7 +253,13 @@ async def _sync_cashflows(
             report.cashflows_deleted += 1
 
 
-async def _upsert_issue(session: AsyncSession, seed: IssueSeed, report: SeedReport) -> DfaIssue:
+async def _upsert_issue(
+    session: AsyncSession,
+    seed: IssueSeed,
+    report: SeedReport,
+    *,
+    issuer_name: str | None,
+) -> DfaIssue:
     issue = await session.scalar(
         select(DfaIssue).where(
             DfaIssue.ois_name == seed.ois_name,
@@ -262,6 +271,7 @@ async def _upsert_issue(session: AsyncSession, seed: IssueSeed, report: SeedRepo
             ois_name=seed.ois_name,
             external_id=seed.external_id,
             issuer_inn=seed.issuer_inn,
+            issuer_name=issuer_name,
             title=seed.title,
             coupon_type=seed.coupon_type,
             nominal=seed.nominal,
@@ -275,12 +285,15 @@ async def _upsert_issue(session: AsyncSession, seed: IssueSeed, report: SeedRepo
             is_qualified_only=seed.is_qualified_only,
             has_call_option=seed.has_call_option,
             validation_status=seed.validation_status,
+            extraction_status=ExtractionStatus.COMPLETE,
+            is_demo=True,
         )
         session.add(issue)
         await session.flush()
         report.issues_created += 1
     else:
         issue.issuer_inn = seed.issuer_inn
+        issue.issuer_name = issuer_name
         issue.title = seed.title
         issue.coupon_type = seed.coupon_type
         issue.nominal = seed.nominal
@@ -294,6 +307,8 @@ async def _upsert_issue(session: AsyncSession, seed: IssueSeed, report: SeedRepo
         issue.is_qualified_only = seed.is_qualified_only
         issue.has_call_option = seed.has_call_option
         issue.validation_status = seed.validation_status
+        issue.extraction_status = ExtractionStatus.COMPLETE
+        issue.is_demo = True
         await session.flush()
         report.issues_updated += 1
 
@@ -402,6 +417,7 @@ async def _upsert_raw_document(
 async def seed_all(session: AsyncSession, storage: FileStorage) -> SeedReport:
     """Записать все демо-данные в рамках одной транзакции."""
     report = SeedReport()
+    issuer_names = {issuer_seed.inn: issuer_seed.short_name for issuer_seed in ISSUERS}
 
     for issuer_seed in ISSUERS:
         validate_inn(issuer_seed.inn)
@@ -410,7 +426,12 @@ async def seed_all(session: AsyncSession, storage: FileStorage) -> SeedReport:
 
     for issue_seed in ISSUES:
         validate_inn(issue_seed.issuer_inn)
-        await _upsert_issue(session, issue_seed, report)
+        await _upsert_issue(
+            session,
+            issue_seed,
+            report,
+            issuer_name=issuer_names.get(issue_seed.issuer_inn),
+        )
 
     await _upsert_moex_bonds(session, report)
 

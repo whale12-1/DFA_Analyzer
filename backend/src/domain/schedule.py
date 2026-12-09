@@ -124,6 +124,67 @@ def build_coupon_schedule(
     return tuple(flows)
 
 
+def build_coupon_schedule_from_dates(
+    *,
+    nominal: Decimal | int | str,
+    annual_rate_percent: Decimal | int | str,
+    acquisition_date: date,
+    payment_dates: Sequence[date],
+    redemption_amount: Decimal | int | str | None = None,
+) -> tuple[CashFlow, ...]:
+    """График выплат по **готовому** календарю дат из источника.
+
+    Нужен, когда ОИС отдаёт точный календарь выплат (например, Токеон —
+    ``schedule_redeem_date``), а не периодичность «раз в N месяцев». Конвенция
+    начисления та же, что в :func:`build_coupon_schedule`: купон за период =
+    номинал × ставка × (фактические дни периода / 365), ставка — проценты годовых.
+
+    Погашение добавляется в последнюю дату графика (``redemption_amount`` по
+    умолчанию равен номиналу). Купоны с нулевой суммой не создаются: нулевой
+    денежный поток искажает XIRR.
+    """
+    par = ensure_decimal(nominal, field="nominal")
+    if par <= ZERO:
+        msg = f"Номинал должен быть положительным, получено {par}"
+        raise ScheduleError(msg)
+    rate = percent_to_fraction(ensure_decimal(annual_rate_percent, field="annual_rate_percent"))
+    if rate < ZERO:
+        msg = f"Ставка купона не может быть отрицательной: {annual_rate_percent}"
+        raise ScheduleError(msg)
+
+    dates = sorted(set(payment_dates))
+    if not dates:
+        msg = "График должен содержать хотя бы одну дату выплаты"
+        raise ScheduleError(msg)
+    if dates[0] <= acquisition_date:
+        msg = (
+            "Дата первой выплаты должна быть позже даты приобретения: "
+            f"{dates[0]} <= {acquisition_date}"
+        )
+        raise ScheduleError(msg)
+
+    flows: list[CashFlow] = []
+    previous = acquisition_date
+    for payment_date in dates:
+        days = (payment_date - previous).days
+        amount = quantize_money(par * rate * Decimal(days) / DAYS_IN_YEAR)
+        if amount > ZERO:
+            flows.append(
+                CashFlow(payment_date=payment_date, amount=amount, flow_type=FlowType.COUPON)
+            )
+        previous = payment_date
+
+    redemption = quantize_money(par if redemption_amount is None else redemption_amount)
+    if redemption > ZERO:
+        flows.append(
+            CashFlow(payment_date=dates[-1], amount=redemption, flow_type=FlowType.REDEMPTION)
+        )
+    if not flows:
+        msg = "После расчёта не осталось ни одной выплаты"
+        raise ScheduleError(msg)
+    return tuple(flows)
+
+
 def build_discount_schedule(
     *,
     nominal: Decimal | int | str,

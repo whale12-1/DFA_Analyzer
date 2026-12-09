@@ -17,7 +17,7 @@ from sqlalchemy.orm import joinedload, raiseload, selectinload
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
 from db.models.metrics import IssueMetrics
-from domain.types import CouponType, RiskLevel
+from domain.types import CouponType, ExtractionStatus, RiskLevel
 
 SortField = Literal[
     "gross_xirr",
@@ -28,6 +28,10 @@ SortField = Literal[
     "risk_level",
 ]
 SortOrder = Literal["asc", "desc"]
+#: Источник данных скринера: всё, только живые ОИС или только демо-seed.
+DataScope = Literal["all", "live", "demo"]
+
+DATA_SCOPES: tuple[DataScope, ...] = ("all", "live", "demo")
 
 SORT_FIELDS: tuple[SortField, ...] = (
     "gross_xirr",
@@ -40,10 +44,12 @@ SORT_FIELDS: tuple[SortField, ...] = (
 DEFAULT_SORT: SortField = "net_xirr_13"
 
 #: Числовой вес уровня риска для SQL-сортировки (low < medium < high).
+#: У выпуска без связанного эмитента риск неизвестен → NULL (уходит в конец).
 RISK_SEVERITY = case(
     (Issuer.risk_level == RiskLevel.LOW, 1),
     (Issuer.risk_level == RiskLevel.MEDIUM, 2),
-    else_=3,
+    (Issuer.risk_level == RiskLevel.HIGH, 3),
+    else_=None,
 )
 
 
@@ -56,6 +62,8 @@ class IssueFilters:
     risk_level: RiskLevel | None = None
     available_to_non_qualified: bool | None = None
     search: str | None = None
+    data_scope: DataScope = "all"
+    extraction_status: ExtractionStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +89,12 @@ class IssueRow:
 #: параметризуем вариативно, чтобы фильтры не теряли исходный тип выборки.
 def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) -> Select[*SelectTs]:
     """Применить фильтры скринера к запросу (условия не меняют тип выборки)."""
+    if filters.data_scope == "live":
+        stmt = stmt.where(DfaIssue.is_demo.is_(False))
+    elif filters.data_scope == "demo":
+        stmt = stmt.where(DfaIssue.is_demo.is_(True))
+    if filters.extraction_status is not None:
+        stmt = stmt.where(DfaIssue.extraction_status == filters.extraction_status)
     if filters.ois_name:
         stmt = stmt.where(DfaIssue.ois_name == filters.ois_name)
     if filters.coupon_type is not None:
@@ -95,6 +109,7 @@ def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) ->
             or_(
                 func.lower(Issuer.name).like(pattern),
                 func.lower(Issuer.short_name).like(pattern),
+                func.lower(DfaIssue.issuer_name).like(pattern),
                 func.lower(DfaIssue.title).like(pattern),
                 func.lower(DfaIssue.external_id).like(pattern),
                 Issuer.inn.like(f"%{filters.search.strip()}%"),
@@ -134,7 +149,7 @@ async def fetch_issues(session: AsyncSession, query: IssueQuery) -> tuple[list[I
     """
     base = (
         select(DfaIssue, IssueMetrics)
-        .join(Issuer, Issuer.inn == DfaIssue.issuer_inn)
+        .outerjoin(Issuer, Issuer.inn == DfaIssue.issuer_inn)
         .outerjoin(IssueMetrics, IssueMetrics.issue_id == DfaIssue.id)
         .options(
             selectinload(DfaIssue.cashflows),
@@ -155,7 +170,7 @@ async def fetch_issues(session: AsyncSession, query: IssueQuery) -> tuple[list[I
     count_statement: Select[Any] = _apply_filters(
         select(func.count())
         .select_from(DfaIssue)
-        .join(Issuer, Issuer.inn == DfaIssue.issuer_inn)
+        .outerjoin(Issuer, Issuer.inn == DfaIssue.issuer_inn)
         .outerjoin(IssueMetrics, IssueMetrics.issue_id == DfaIssue.id),
         query.filters,
     )

@@ -1,0 +1,74 @@
+[
+  {
+    "issuer": "АФК Система",
+    "status": "active",
+    "statusextended": null,
+    "circulationperiod": "365 дней",
+    "decision": {
+      "file": {
+        "url": "https://img.cfahub.ru/files/emission/99641/IssueDecision_AFKS_38.pdf"
+      },
+      "type": "pdf",
+      "size": 319459,
+      "caption": "Решение № 38 от 01.12.2026"
+    },
+    "result": null,
+    "repayment": null,
+    "decision_sign": {
+      "file": {
+        "url": "https://img.cfahub.ru/files/emission/99641/IssueDecision_AFKS_38.sig"
+      },
+      "type": "p7s",
+      "size": 3427,
+      "caption": "Подпись решения № 38 от 01.12.2026"
+    }
+  },
+  {
+    "issuer": "МТС Банк",
+    "status": "active",
+    "statusextended": null,
+    "circulationperiod": "365 дней",
+    "decision": {
+      "file": {
+        "url": "https://img.cfahub.ru/files/emission/99642/IssueDecision_MTSBank_18.pdf"
+      },
+      "type": "pdf",
+      "size": 319459,
+      "caption": "Решение № 18 от 30.11.2026"
+    },
+    "result": null,
+    "repayment": null,
+    "decision_sign": {
+      "file": {
+        "url": "https://img.cfahub.ru/files/emission/99642/IssueDecision_MTSBank_18.p7s"
+      },
+      "type": "p7s",
+      "size": 3427,
+      "caption": "Подпись решения № 18 от 30.11.2026"
+    }
+  },
+  {
+    "issuer": "МТС ФИНТЕХ",
+    "status": "closed",
+    "statusextended": null,
+    "circulationperiod": "365 дней",
+    "decision": {
+      "file": {
+        "url": "https://img.cfahub.ru/files/emission/99688/IssueDecision_MTSFINTECH_ON14-2.zip"
+      },
+      "type": "zip",
+      "size": 319459,
+      "caption": "Решение № 14 от 20.10.2026"
+    },
+    "result": null,
+    "repayment": null,
+    "decision_sign": {
+      "file": {
+        "url": "https://img.cfahub.ru/files/emission/99688/IssueDecision_MTSFINTECH_ON14-2.sig"
+      },
+      "type": "p7s",
+      "size": 3427,
+      "caption": "Подпись решения № 14 от 20.10.2026"
+    }
+  }
+]

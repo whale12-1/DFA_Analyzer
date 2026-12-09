@@ -31,18 +31,22 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
     """Строка скринера из выпуска и его материализованных метрик."""
     issue = row.issue
     metrics = row.metrics
+    issuer = issue.issuer
+    issuer_name = (
+        (issuer.short_name or issuer.name) if issuer is not None else issue.issuer_name
+    ) or issue.external_id
     return IssueListItem(
         id=issue.id,
         ois_name=issue.ois_name,
         external_id=issue.external_id,
         title=issue.title,
         issuer_inn=issue.issuer_inn,
-        issuer_name=issue.issuer.short_name or issue.issuer.name,
-        issuer_credit_rating=issue.issuer.credit_rating,
-        risk_level=issue.issuer.risk_level,
+        issuer_name=issuer_name,
+        issuer_credit_rating=issuer.credit_rating if issuer is not None else None,
+        risk_level=issuer.risk_level if issuer is not None else None,
         coupon_type=issue.coupon_type,
-        nominal=money_to_str(issue.nominal) or "0.00",
-        issue_volume=money_to_str(issue.issue_volume) or "0.00",
+        nominal=money_to_str(issue.nominal),
+        issue_volume=money_to_str(issue.issue_volume),
         placement_price_percent=percent_to_str(issue.placement_price_percent) or "100.0000",
         coupon_rate=percent_to_str(issue.coupon_rate),
         floater_spread=percent_to_str(issue.floater_spread),
@@ -51,6 +55,10 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
         is_qualified_only=issue.is_qualified_only,
         has_call_option=issue.has_call_option,
         validation_status=issue.validation_status,
+        extraction_status=issue.extraction_status,
+        is_demo=issue.is_demo,
+        source_url=issue.source_url,
+        has_document=issue.document_raw_id is not None,
         yield_gross_percent=percent_to_str(metrics.gross_xirr) if metrics else None,
         yield_net_percent=percent_to_str(metrics.net_xirr_13) if metrics else None,
         yield_net_15_percent=percent_to_str(metrics.net_xirr_15) if metrics else None,

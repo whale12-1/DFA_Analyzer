@@ -55,6 +55,10 @@ export async function MarketHeader() {
         <span className="tabular text-lg font-semibold text-foreground">
           {meta.issues_total} / {meta.issuers_total}
         </span>
+        <span className="text-xs text-muted">
+          живых {meta.live_issues_count} · демо {meta.demo_issues_count} · ждут PDF{" "}
+          {meta.needs_extraction_count}
+        </span>
         <span className="text-xs text-muted">облигаций MOEX: {meta.moex_bonds_total}</span>
       </div>
 

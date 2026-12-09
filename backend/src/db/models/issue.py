@@ -6,11 +6,20 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db.base import MONEY, RATE, Base, TimestampMixin, enum_column
-from domain.types import CouponType, ValidationStatus
+from domain.types import CouponType, ExtractionStatus, ValidationStatus
 
 if TYPE_CHECKING:
     from db.models.cashflow import CashFlowRecord
@@ -22,6 +31,12 @@ class DfaIssue(TimestampMixin, Base):
 
     Естественный ключ — пара (`ois_name`, `external_id`): идентификатор выпуска
     уникален внутри информационной системы (ОИС), но не между платформами.
+
+    Поля ``nominal``/``issue_volume``/``coupon_type``/даты допускают ``NULL``:
+    каталог ОИС может не публиковать параметры выпуска (они есть только в PDF
+    «Решения о выпуске»). Такой выпуск сохраняется со статусом
+    ``extraction_status = needs_extraction`` и без графика выплат — числа не
+    выдумываются (этап 2Б, `docs/ois-connectors.md`).
     """
 
     __tablename__ = "dfa_issues"
@@ -30,6 +45,7 @@ class DfaIssue(TimestampMixin, Base):
         Index("ix_dfa_issues_coupon_type", "coupon_type"),
         Index("ix_dfa_issues_maturity_date", "maturity_date"),
         Index("ix_dfa_issues_issuer_inn", "issuer_inn"),
+        Index("ix_dfa_issues_extraction_status", "extraction_status"),
         {"comment": "Нормализованные выпуски ЦФА"},
     )
 
@@ -40,17 +56,29 @@ class DfaIssue(TimestampMixin, Base):
     external_id: Mapped[str] = mapped_column(
         String(128), nullable=False, doc="Идентификатор/тикер выпуска в ОИС"
     )
-    issuer_inn: Mapped[str] = mapped_column(
+    issuer_inn: Mapped[str | None] = mapped_column(
         String(12),
         ForeignKey("issuers.inn", ondelete="CASCADE", name="fk_dfa_issues_issuer_inn"),
-        nullable=False,
+        nullable=True,
+        doc="ИНН эмитента (NULL, если источник его не сообщил — фейковые ИНН запрещены)",
+    )
+    issuer_name: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+        doc="Наименование эмитента из каталога ОИС (пока ИНН не сопоставлен)",
     )
     title: Mapped[str] = mapped_column(String(512), nullable=False, doc="Название выпуска")
-    coupon_type: Mapped[CouponType] = mapped_column(
-        enum_column(CouponType, "coupon_type", length=16), nullable=False
+    coupon_type: Mapped[CouponType | None] = mapped_column(
+        enum_column(CouponType, "coupon_type", length=16),
+        nullable=True,
+        doc="Тип купона (NULL до извлечения параметров из PDF)",
     )
-    nominal: Mapped[Decimal] = mapped_column(MONEY, nullable=False, doc="Номинал, ₽")
-    issue_volume: Mapped[Decimal] = mapped_column(MONEY, nullable=False, doc="Объём выпуска, ₽")
+    nominal: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Номинал, ₽ (NULL — источник не сообщил)"
+    )
+    issue_volume: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Объём выпуска, ₽"
+    )
     placement_price_percent: Mapped[Decimal] = mapped_column(
         RATE,
         nullable=False,
@@ -68,8 +96,12 @@ class DfaIssue(TimestampMixin, Base):
         nullable=True,
         doc="Допущение по ключевой ставке для моделирования флоатера, % годовых",
     )
-    placement_date: Mapped[date] = mapped_column(Date, nullable=False, doc="Дата размещения (МСК)")
-    maturity_date: Mapped[date] = mapped_column(Date, nullable=False, doc="Дата погашения (МСК)")
+    placement_date: Mapped[date | None] = mapped_column(
+        Date, nullable=True, doc="Дата размещения (МСК)"
+    )
+    maturity_date: Mapped[date | None] = mapped_column(
+        Date, nullable=True, doc="Дата погашения (МСК)"
+    )
     is_qualified_only: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false", doc="Только для квалифицированных"
     )
@@ -82,8 +114,33 @@ class DfaIssue(TimestampMixin, Base):
         server_default=ValidationStatus.DRAFT.value,
         doc="Статус валидации нормализованных данных",
     )
+    extraction_status: Mapped[ExtractionStatus] = mapped_column(
+        enum_column(ExtractionStatus, "extraction_status", length=32),
+        nullable=False,
+        server_default=ExtractionStatus.COMPLETE.value,
+        doc="Полнота данных: complete / needs_extraction / failed",
+    )
+    is_demo: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="false",
+        doc="Демонстрационные данные seed (скринер умеет их скрывать)",
+    )
+    source_url: Mapped[str | None] = mapped_column(
+        Text, nullable=True, doc="Страница выпуска на сайте ОИС"
+    )
+    document_raw_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "raw_documents.id",
+            ondelete="SET NULL",
+            name="fk_dfa_issues_document_raw_id",
+        ),
+        nullable=True,
+        doc="PDF «Решения о выпуске» в контуре Raw (raw_documents.id)",
+    )
 
-    issuer: Mapped[Issuer] = relationship(back_populates="issues", lazy="joined")
+    issuer: Mapped[Issuer | None] = relationship(back_populates="issues", lazy="joined")
     cashflows: Mapped[list[CashFlowRecord]] = relationship(
         back_populates="issue",
         cascade="all, delete-orphan",

@@ -1,16 +1,17 @@
-"""Скринер ЦФА: `GET /api/v1/issues` (фильтры + серверная сортировка + пагинация)."""
+"""Скринер ЦФА: `GET /api/v1/issues` и документы выпуска."""
 
 from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 
-from api.deps import SessionDep
+from api.deps import SessionDep, StorageDep
 from api.schemas.common import utc_now
 from api.schemas.issues import IssueListResponse
-from domain.types import CouponType, RiskLevel
-from services.issues import IssueFilters, IssueQuery, SortField, fetch_issues
+from domain.types import CouponType, ExtractionStatus, RiskLevel
+from services.documents import fetch_issue_document
+from services.issues import DataScope, IssueFilters, IssueQuery, SortField, fetch_issues
 from services.presenters import issue_list_item
 
 router = APIRouter(prefix="/issues", tags=["issues"])
@@ -24,7 +25,8 @@ router = APIRouter(prefix="/issues", tags=["issues"])
         "Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ "
         "и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же "
         "эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, "
-        "сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ)."
+        "сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). "
+        "`data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed."
     ),
 )
 async def list_issues(
@@ -39,6 +41,14 @@ async def list_issues(
         Query(description="true — только доступные неквалифицированным инвесторам"),
     ] = None,
     search: Annotated[str | None, Query(description="Поиск по эмитенту, названию или ИНН")] = None,
+    data_scope: Annotated[
+        DataScope,
+        Query(description="Источник данных: all — всё, live — живые ОИС, demo — seed"),
+    ] = "all",
+    extraction_status: Annotated[
+        ExtractionStatus | None,
+        Query(description="Фильтр по полноте данных выпуска"),
+    ] = None,
     sort_by: Annotated[SortField, Query(description="Поле сортировки")] = "net_xirr_13",
     sort_dir: Annotated[Literal["asc", "desc"], Query(description="Направление сортировки")] = (
         "desc"
@@ -54,6 +64,8 @@ async def list_issues(
             risk_level=risk_level,
             available_to_non_qualified=available_to_non_qualified,
             search=search,
+            data_scope=data_scope,
+            extraction_status=extraction_status,
         ),
         sort_by=sort_by,
         sort_order=sort_dir,
@@ -68,3 +80,45 @@ async def list_issues(
         offset=offset,
         generated_at=utc_now(),
     )
+
+
+@router.get(
+    "/{issue_id}/document",
+    summary="PDF «Решение о выпуске»",
+    description=(
+        "Отдаёт сохранённый в FileStorage PDF решения о выпуске "
+        "(`Content-Type: application/pdf`, `Content-Disposition: inline`). "
+        "404 — если выпуска нет или документ не был сохранён."
+    ),
+    response_class=Response,
+    responses={
+        status.HTTP_200_OK: {
+            "content": {"application/pdf": {}},
+            "description": "PDF «Решение о выпуске»",
+        },
+        status.HTTP_404_NOT_FOUND: {"description": "Выпуск или документ не найден"},
+    },
+)
+async def get_issue_document(
+    session: SessionDep,
+    storage: StorageDep,
+    issue_id: Annotated[int, Path(ge=1, description="Идентификатор выпуска в DFA Analyzer")],
+) -> Response:
+    """Вернуть PDF решения о выпуске из хранилища Raw."""
+    document = await fetch_issue_document(session, storage, issue_id=issue_id)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Документ выпуска не найден",
+        )
+    return Response(
+        content=document.content,
+        media_type=document.media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{document.file_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+__all__ = ["router"]

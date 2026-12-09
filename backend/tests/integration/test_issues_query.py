@@ -96,12 +96,12 @@ async def test_sort_by_risk_level_uses_semantic_order(
         db_session, IssueQuery(sort_by="risk_level", sort_order="desc", limit=10, offset=0)
     )
 
-    assert [row.issue.issuer.short_name for row in ascending] == [
+    assert [row.issue.issuer_name for row in ascending] == [
         "Норникель",
         "Северсталь",
         "Газпром",
     ]
-    assert [row.issue.issuer.short_name for row in descending] == [
+    assert [row.issue.issuer_name for row in descending] == [
         "Газпром",
         "Северсталь",
         "Норникель",

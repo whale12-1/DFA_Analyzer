@@ -15,6 +15,8 @@
 - Поле: `dfa_issues.ois_name` (VARCHAR(128))
 - Ключ: (`ois_name`, `external_id`) — уникальное ограничение `uq_dfa_issues_ois_name_external_id`
 - В API: `IssueListItem.ois_name`
+- Живые коннекторы: «Токеон» (`ingestion/ois/tokeon.py`), «ЦФА Хаб» (`ingestion/ois/cfahub.py`),
+  см. `docs/ois-connectors.md`
 - Код: `db/models/issue.py`, `api/schemas/issues.py`
 
 ### Решение о выпуске
@@ -22,8 +24,10 @@
 купона, даты размещения и погашения, наличие call-опциона, круг инвесторов.
 
 - Сырой снимок: `raw_documents` с `source = ois_*`, `raw_payload.decision{...}`
-- Нормализация: `dfa_issues`
-- Код: `scripts/seed_data.py` (примеры payload'ов), `db/models/raw.py`
+  (демо) или PDF-файл (`content_type = application/pdf`)
+- Нормализация: `dfa_issues.document_raw_id` → `raw_documents.id`
+- Выдача клиенту: `GET /api/v1/issues/{issue_id}/document` (`application/pdf`)
+- Код: `ingestion/ois/`, `services/documents.py`, `db/models/raw.py`
 
 ### Эмитент
 Юридическое лицо, выпускающее ЦФА. Ключ — ИНН (10 цифр для организаций, 12 — для
@@ -214,7 +218,7 @@
 записей обработано.
 
 - Таблица: `sync_runs` (`source`, `started_at`, `finished_at`, `status`, `records_processed`, `error_message`)
-- Источники: `cbr`, `moex`, `metrics`
+- Источники: `cbr`, `moex`, `metrics`, `ois_tokeon`, `ois_cfahub`, `moex_issuer_link`
 - В API: `GET /api/v1/meta/market` → `latest_syncs` (последний запуск по каждому источнику)
 - UI: шапка «Обновление данных»
 
@@ -297,3 +301,34 @@
 
 - Поле: `dfa_issues.validation_status`
 - Влияние на риск: `domain/scoring.py` (+8 / +12 / +25 баллов)
+
+### Полнота данных выпуска (`extraction_status`)
+Насколько параметры выпуска известны **из источника**. Каталоги ОИС публикуют
+разный набор полей: у кого-то есть номинал, ставка и график, у кого-то — только
+PDF «Решение о выпуске».
+
+- Значения: `complete` (можно считать доходность), `needs_extraction` (параметры
+  только в PDF, `cashflows` пустые, метрик нет), `failed` (источник противоречив)
+- Поле: `dfa_issues.extraction_status`
+- В API: `IssueListItem.extraction_status`, фильтр `GET /api/v1/issues?extraction_status=needs_extraction`
+- Счётчик: `GET /api/v1/meta/market` → `needs_extraction_count`
+- Код: `ingestion/ois/normalizer.py::normalize_raw_issue`
+
+### Демо-данные (`is_demo`)
+Строки, загруженные `scripts/seed.py` для локальной демонстрации: они не относятся
+к живому рынку и отделяются от выпусков ОИС переключателем в UI.
+
+- Поля: `issuers.is_demo`, `dfa_issues.is_demo`
+- В API: `IssueListItem.is_demo`, фильтр `GET /api/v1/issues?data_scope=live|demo|all`
+- Счётчики: `live_issues_count`, `demo_issues_count` в `GET /api/v1/meta/market`
+
+### Сопоставление эмитента с ИНН
+Публичные каталоги ОИС не содержат ИНН, поэтому ИНН берётся из официального
+индекса MOEX ISS (`emitent_inn`) и принимается только при совпадении наименований
+(значимые токены + раскрытие сокращений: «АБ» → «Акционерный Банк», «ГТЛК» →
+«Государственная транспортная лизинговая компания»). Фейковые ИНН не генерируются.
+
+- Поля: `dfa_issues.issuer_inn` (может быть `NULL`), `dfa_issues.issuer_name`
+- Домен: `domain/names.py::normalize_company_name`, `company_names_match`
+- Коннектор: `ingestion/moex.py::resolve_issuer_inn` / `resolve_issuer_inns`
+- Шаг синхронизации: `sync_runs.source = moex_issuer_link`

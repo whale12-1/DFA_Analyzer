@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     moex_bonds_per_issuer: int = 10
     #: Пауза между запросами к MOEX ISS (вежливость к бесплатному API), секунды.
     moex_request_pause_seconds: float = 0.15
+    #: Вежливая пауза между запросами к публичным API ОИС (`sync-ois`), секунды.
+    ois_request_pause_seconds: float = 0.2
+    #: Сколько свежих выпусков забирать с площадки ОИС по умолчанию (0 — без лимита).
+    ois_sync_limit: int = 15
 
     # --- Финансовые константы (используются в расчётах и подписях UI) ---
     ndfl_base_rate: Decimal = Decimal("0.13")

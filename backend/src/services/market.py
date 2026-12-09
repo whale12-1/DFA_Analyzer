@@ -14,6 +14,7 @@ from db.models.issuer import Issuer
 from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.sync import SyncRun
+from domain.types import ExtractionStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,9 @@ class MarketOverview:
     issues_total: int
     issuers_total: int
     moex_bonds_total: int
+    live_issues_total: int = 0
+    demo_issues_total: int = 0
+    needs_extraction_total: int = 0
 
 
 async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
@@ -63,6 +67,26 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
     issues_total = await session.scalar(select(func.count()).select_from(DfaIssue)) or 0
     issuers_total = await session.scalar(select(func.count()).select_from(Issuer)) or 0
     bonds_total = await session.scalar(select(func.count()).select_from(MoexBond)) or 0
+    live_issues_total = (
+        await session.scalar(
+            select(func.count()).select_from(DfaIssue).where(DfaIssue.is_demo.is_(False))
+        )
+        or 0
+    )
+    demo_issues_total = (
+        await session.scalar(
+            select(func.count()).select_from(DfaIssue).where(DfaIssue.is_demo.is_(True))
+        )
+        or 0
+    )
+    needs_extraction_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION)
+        )
+        or 0
+    )
 
     return MarketOverview(
         key_rate=key_rate,
@@ -72,4 +96,7 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         issues_total=issues_total,
         issuers_total=issuers_total,
         moex_bonds_total=bonds_total,
+        live_issues_total=live_issues_total,
+        demo_issues_total=demo_issues_total,
+        needs_extraction_total=needs_extraction_total,
     )

@@ -157,12 +157,15 @@ class DbFactory:
         placement_date: date = date(2026, 1, 20),
         maturity_date: date = date(2027, 1, 20),
         cashflows: tuple[tuple[date, Decimal, FlowType], ...] = (),
+        issuer_name: str | None = None,
+        is_demo: bool = True,
     ) -> DfaIssue:
         """Создать выпуск ЦФА (при необходимости — с графиком выплат)."""
         issue = DfaIssue(
             ois_name="Атомайз",
             external_id=external_id or f"TEST-{self.next_index():03d}",
             issuer_inn=issuer.inn,
+            issuer_name=issuer_name or issuer.short_name or issuer.name,
             title="Тестовый выпуск ЦФА",
             coupon_type=coupon_type,
             nominal=Decimal("1000"),
@@ -175,6 +178,7 @@ class DbFactory:
             is_qualified_only=False,
             has_call_option=False,
             validation_status=ValidationStatus.VALIDATED,
+            is_demo=is_demo,
         )
         session.add(issue)
         await session.flush()

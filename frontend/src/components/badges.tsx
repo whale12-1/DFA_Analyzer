@@ -3,8 +3,8 @@
  * Никакой логики расчётов — только визуализация значений из API.
  */
 
-import type { CouponType, PremiumClass, RiskLevel } from "@/lib/api";
-import { COUPON_TYPE_LABELS, PREMIUM_LABELS, RISK_LEVEL_LABELS, toNumber } from "@/lib/format";
+import type { CouponType, ExtractionStatus, PremiumClass, RiskLevel } from "@/lib/api";
+import { COUPON_TYPE_LABELS, EXTRACTION_STATUS_LABELS, PREMIUM_LABELS, RISK_LEVEL_LABELS, toNumber } from "@/lib/format";
 
 const RISK_STYLES: Record<RiskLevel, string> = {
   low: "bg-risk-low-bg text-risk-low ring-risk-low/30",
@@ -36,6 +36,37 @@ export function CouponBadge({ type }: { type: CouponType }) {
       className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${COUPON_STYLES[type]}`}
     >
       {COUPON_TYPE_LABELS[type]}
+    </span>
+  );
+}
+
+/** Метка демонстрационных данных seed: их можно скрыть переключателем «Живые ОИС». */
+export function DemoBadge() {
+  return (
+    <span
+      className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line"
+      title="Демонстрационные данные seed, а не живой выпуск ОИС"
+    >
+      Демо
+    </span>
+  );
+}
+
+/**
+ * Статус разбора «Решения о выпуске»: у живых каталогов ОИС часть параметров
+ * (номинал, ставка, график) есть только в PDF — такие выпуски честно помечаются.
+ */
+export function ExtractionBadge({ status }: { status: ExtractionStatus }) {
+  if (status === "complete") {
+    return null;
+  }
+  const label = status === "needs_extraction" ? "Ждёт разбора PDF" : "Ошибка разбора";
+  return (
+    <span
+      className="rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] text-risk-medium ring-1 ring-inset ring-risk-medium/30"
+      title={`Статус данных: ${EXTRACTION_STATUS_LABELS[status] ?? status}`}
+    >
+      {label}
     </span>
   );
 }

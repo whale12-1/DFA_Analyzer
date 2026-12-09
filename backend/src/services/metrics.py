@@ -48,7 +48,7 @@ from domain.schedule import (
     rescale_coupon_flows,
 )
 from domain.tax import NDFL_BASE_RATE, NDFL_PROGRESSIVE_RATE, net_position_flat
-from domain.types import CouponType, PremiumClass
+from domain.types import CouponType, ExtractionStatus, PremiumClass
 from domain.xirr import XirrError, xirr
 
 logger = structlog.get_logger(__name__)
@@ -115,6 +115,12 @@ def bond_candidates(bonds: Sequence[MoexBond]) -> tuple[BondCandidate, ...]:
 
 def build_position(issue: DfaIssue, *, context: MarketContext) -> InvestmentPosition:
     """Позиция инвестора; купоны флоатера пересчитываются по живой ключевой ставке."""
+    nominal = issue.nominal
+    placement_date = issue.placement_date
+    if nominal is None or placement_date is None:
+        msg = "Для расчёта позиции нужны номинал и дата размещения"
+        raise CashFlowError(msg)
+
     receipts: tuple[CashFlow, ...] = tuple(
         CashFlow(
             payment_date=record.payment_date,
@@ -135,18 +141,18 @@ def build_position(issue: DfaIssue, *, context: MarketContext) -> InvestmentPosi
         )
         receipts = rescale_coupon_flows(
             receipts,
-            nominal=issue.nominal,
+            nominal=nominal,
             annual_rate_percent=annual_rate,
-            acquisition_date=issue.placement_date,
+            acquisition_date=placement_date,
         )
 
     invested = placement_investment(
-        nominal=issue.nominal,
+        nominal=nominal,
         placement_price_percent=issue.placement_price_percent,
     )
     return InvestmentPosition(
         invested_amount=invested,
-        acquisition_date=issue.placement_date,
+        acquisition_date=placement_date,
         receipts=receipts,
     )
 
@@ -163,16 +169,21 @@ def compute_issue_metrics(
     context: MarketContext,
 ) -> IssueMetricValues:
     """Рассчитать материализуемые метрики выпуска (без I/O)."""
+    maturity_date = issue.maturity_date
+    if maturity_date is None:
+        msg = "Для расчёта метрик нужна дата погашения выпуска"
+        raise CashFlowError(msg)
+
     position = build_position(issue, context=context)
     gross = _percent(xirr(position.flows))
     net_13 = _percent(xirr(net_position_flat(position, rate=NDFL_BASE_RATE).flows))
     net_15 = _percent(xirr(net_position_flat(position, rate=NDFL_PROGRESSIVE_RATE).flows))
 
-    tenure_days = days_to_maturity(as_of=context.as_of, maturity_date=issue.maturity_date)
-    tenor_years = years_to_maturity(as_of=context.as_of, maturity_date=issue.maturity_date)
+    tenure_days = days_to_maturity(as_of=context.as_of, maturity_date=maturity_date)
+    tenor_years = years_to_maturity(as_of=context.as_of, maturity_date=maturity_date)
     ofz_ytm = interpolate_ofz_yield(context.ofz_curve, tenor_years)
 
-    benchmark = select_benchmark(bonds, target_maturity=issue.maturity_date, as_of=context.as_of)
+    benchmark = select_benchmark(bonds, target_maturity=maturity_date, as_of=context.as_of)
     spread_moex = (
         spread_to_benchmark_bps(gross, benchmark.ytm_percent) if benchmark is not None else None
     )
@@ -199,7 +210,28 @@ def safe_compute_issue_metrics(
     bonds: Sequence[BondCandidate],
     context: MarketContext,
 ) -> IssueMetricValues | None:
-    """Как :func:`compute_issue_metrics`, но битый выпуск не роняет весь рынок."""
+    """Как :func:`compute_issue_metrics`, но битый выпуск не роняет весь рынок.
+
+    Выпуск со статусом ``needs_extraction`` (данные ждут разбора PDF) не имеет
+    графика выплат и обязательных параметров — для него метрики не считаются,
+    в скринере доходность остаётся ``NULL`` и строка уходит в конец
+    (`NULLS LAST`).
+    """
+    if (
+        issue.coupon_type is None
+        or issue.nominal is None
+        or issue.placement_date is None
+        or issue.maturity_date is None
+        or not issue.cashflows
+    ):
+        logger.debug(
+            "issue_metrics_skipped_incomplete",
+            issue_id=issue.id,
+            ois_name=issue.ois_name,
+            external_id=issue.external_id,
+            extraction_status=str(issue.extraction_status),
+        )
+        return None
     try:
         return compute_issue_metrics(issue, bonds=bonds, context=context)
     except DOMAIN_METRICS_ERRORS as exc:
@@ -248,14 +280,22 @@ async def load_market_context(session: AsyncSession, *, as_of: date | None = Non
 
 
 async def load_issues_for_metrics(session: AsyncSession) -> list[DfaIssue]:
-    """Загрузить все выпуски с графиком и облигациями эмитента (без метрик)."""
-    statement = select(DfaIssue).options(
-        selectinload(DfaIssue.cashflows),
-        joinedload(DfaIssue.issuer).options(
-            selectinload(Issuer.moex_bonds),
-            raiseload(Issuer.issues),
-            raiseload(Issuer.financials),
-        ),
+    """Загрузить выпуски с полными данными, графиком и облигациями эмитента.
+
+    Выпуски со статусом ``needs_extraction`` не участвуют: их параметры ещё
+    не извлечены из PDF, поэтому метрики для них не определены.
+    """
+    statement = (
+        select(DfaIssue)
+        .where(DfaIssue.extraction_status == ExtractionStatus.COMPLETE)
+        .options(
+            selectinload(DfaIssue.cashflows),
+            joinedload(DfaIssue.issuer).options(
+                selectinload(Issuer.moex_bonds),
+                raiseload(Issuer.issues),
+                raiseload(Issuer.financials),
+            ),
+        )
     )
     return list((await session.scalars(statement)).unique().all())
 
@@ -276,7 +316,9 @@ async def recompute_metrics(
 
     for issue in issues:
         values = safe_compute_issue_metrics(
-            issue, bonds=bond_candidates(issue.issuer.moex_bonds), context=context
+            issue,
+            bonds=bond_candidates(issue.issuer.moex_bonds if issue.issuer is not None else ()),
+            context=context,
         )
         if values is None:
             skipped += 1

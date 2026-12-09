@@ -19,6 +19,7 @@ export type CouponType = components["schemas"]["CouponType"];
 export type RiskLevel = components["schemas"]["RiskLevel"];
 export type PremiumClass = components["schemas"]["PremiumClass"];
 export type ValidationStatus = components["schemas"]["ValidationStatus"];
+export type ExtractionStatus = components["schemas"]["ExtractionStatus"];
 export type MarketMetaResponse = components["schemas"]["MarketMetaResponse"];
 export type KeyRateInfo = components["schemas"]["KeyRateSchema"];
 export type SyncRunInfo = components["schemas"]["SyncRunSchema"];
@@ -28,6 +29,8 @@ type IssueQueryParamsGenerated = NonNullable<
 >;
 export type SortField = NonNullable<IssueQueryParamsGenerated["sort_by"]>;
 export type SortOrder = NonNullable<IssueQueryParamsGenerated["sort_dir"]>;
+/** Источник данных скринера: всё / только живые ОИС / только демо-seed. */
+export type DataScope = NonNullable<IssueQueryParamsGenerated["data_scope"]>;
 
 /** Адрес API для браузера (публичный) и для SSR (может быть внутренним в Docker). */
 const PUBLIC_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
@@ -66,6 +69,8 @@ export interface IssuesQuery {
   riskLevel?: RiskLevel;
   availableToNonQualified?: boolean;
   search?: string;
+  dataScope?: DataScope;
+  extractionStatus?: ExtractionStatus;
   sortBy?: SortField;
   sortDir?: SortOrder;
   limit?: number;
@@ -89,6 +94,12 @@ export function buildIssuesQuery(query: IssuesQuery): string {
   }
   if (query.search) {
     search.set("search", query.search);
+  }
+  if (query.dataScope && query.dataScope !== "all") {
+    search.set("data_scope", query.dataScope);
+  }
+  if (query.extractionStatus) {
+    search.set("extraction_status", query.extractionStatus);
   }
   if (query.sortBy) {
     search.set("sort_by", query.sortBy);
@@ -133,4 +144,13 @@ export async function fetchIssuer(inn: string): Promise<IssuerCardResponse | nul
     }
     throw error;
   }
+}
+
+/**
+ * Прямая ссылка на PDF «Решение о выпуске» (эндпоинт API отдаёт
+ * `application/pdf` с `Content-Disposition: inline`). Ссылка открывается в новой
+ * вкладке браузера, поэтому используется публичный адрес API.
+ */
+export function issueDocumentUrl(issueId: number): string {
+  return `${PUBLIC_BASE_URL}/api/v1/issues/${issueId}/document`;
 }

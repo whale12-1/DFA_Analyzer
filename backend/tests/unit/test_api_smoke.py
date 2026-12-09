@@ -50,6 +50,7 @@ def test_openapi_contains_business_endpoints() -> None:
     schema = app.openapi()
     paths = schema["paths"]
     assert "/api/v1/issues" in paths
+    assert "/api/v1/issues/{issue_id}/document" in paths
     assert "/api/v1/issuers/{inn}" in paths
     assert "/api/v1/meta/filters" in paths
     assert "/api/v1/meta/market" in paths
@@ -63,6 +64,16 @@ def test_openapi_issues_sorting_parameters() -> None:
     names = {parameter["name"] for parameter in parameters}
 
     assert {"sort_by", "sort_dir", "limit", "offset"} <= names
+    assert {"data_scope", "extraction_status"} <= names
+
+
+def test_openapi_issue_document_returns_pdf() -> None:
+    app = create_app(Settings(environment="ci"))
+    schema = app.openapi()
+    responses = schema["paths"]["/api/v1/issues/{issue_id}/document"]["get"]["responses"]
+
+    assert "200" in responses
+    assert "application/pdf" in responses["200"]["content"]
 
 
 async def test_issues_endpoint_validates_query_params(api_client: httpx.AsyncClient) -> None:

@@ -1,0 +1,182 @@
+"""CLI-синхронизация каталогов ОИС: Raw → нормализация → ИНН → метрики.
+
+Запуск: ``uv run python -m scripts.sync_ois --limit 15``
+(или ``./scripts/dev.ps1 sync-ois -Limit 15``).
+
+Порядок шагов (каждый — отдельная транзакция и строка ``sync_runs``):
+
+1. **Токеон** — публичный каталог ЦФА + PDF «Решений о выпуске»;
+2. **ЦФА Хаб** — каталог эмиссий + подписанные PDF решений;
+3. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
+   (фейковые ИНН не создаются, связь только при совпадении наименований);
+4. **metrics** — пересчёт материализованных метрик.
+
+Ошибка одной площадки не откатывает данные другой: шаги изолированы
+(`ingestion.runs.run_sync_step`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from dataclasses import dataclass
+from functools import partial
+
+import structlog
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.config import Settings, get_settings
+from core.logging import configure_logging
+from core.storage import FileStorage, get_file_storage
+from core.time import moscow_today
+from db.session import create_engine, create_session_factory
+from domain.types import MarketSource
+from ingestion.http import MarketHttpClient
+from ingestion.moex import resolve_issuer_inns
+from ingestion.ois import CONNECTOR_TYPES
+from ingestion.ois.base import BaseOisConnector
+from ingestion.ois.sync import OisSyncResult, sync_ois_connector
+from ingestion.runs import SyncStepResult, run_sync_step
+from services.metrics import recompute_metrics
+
+logger = structlog.get_logger(__name__)
+
+#: Сколько свежих выпусков забирать с площадки по умолчанию (``0`` — без лимита).
+DEFAULT_LIMIT = 15
+
+
+@dataclass(frozen=True, slots=True)
+class SyncOisReport:
+    """Итог прогона синхронизации ОИС."""
+
+    steps: tuple[SyncStepResult, ...]
+    ois_results: tuple[OisSyncResult, ...]
+    issuers_linked: int
+    metrics_written: int
+
+    @property
+    def ok(self) -> bool:
+        """Все шаги синхронизации успешны."""
+        return all(step.ok for step in self.steps)
+
+    def as_lines(self) -> list[str]:
+        """Человекочитаемый отчёт для консоли."""
+        lines: list[str] = []
+        for result in self.ois_results:
+            lines.extend(result.as_lines())
+        lines.append(f"эмитенты, связанные с ИНН Мосбиржи: {self.issuers_linked}")
+        lines.append(f"метрики выпусков пересчитаны: {self.metrics_written}")
+        for step in self.steps:
+            status = "ok" if step.ok else "FAILED"
+            detail = f" - {step.error_message}" if step.error_message else ""
+            lines.append(f"  [{status}] {step.source}: записей {step.records_processed}{detail}")
+        return lines
+
+
+async def run_sync_ois(
+    settings: Settings | None = None,
+    *,
+    limit: int = DEFAULT_LIMIT,
+) -> SyncOisReport:
+    """Полный прогон: каталоги ОИС, PDF, связывание ИНН и пересчёт метрик."""
+    app_settings = settings or get_settings()
+    configure_logging(app_settings)
+    engine = create_engine(app_settings)
+    factory = create_session_factory(engine)
+    storage: FileStorage = get_file_storage(app_settings)
+    today = moscow_today()
+
+    client = MarketHttpClient.from_settings(app_settings)
+    ois_results: list[OisSyncResult] = []
+    details: dict[str, int] = {"issuers_linked": 0, "metrics_written": 0}
+    steps: list[SyncStepResult] = []
+
+    async def sync_one(session: AsyncSession, *, connector: BaseOisConnector) -> int:
+        """Шаг одной площадки: каталог → Raw → нормализация."""
+        result = await sync_ois_connector(
+            session,
+            storage,
+            connector=connector,
+            limit=limit,
+            assumed_key_rate_percent=app_settings.assumed_key_rate_percent,
+            today=today,
+        )
+        ois_results.append(result)
+        return result.issues_written
+
+    async def link_issuers(session: AsyncSession) -> int:
+        """Проставить ИНН эмитентам ОИС по индексу MOEX ISS."""
+        linked = await resolve_issuer_inns(
+            session,
+            client=client,
+            request_pause_seconds=app_settings.moex_request_pause_seconds,
+        )
+        details["issuers_linked"] = linked
+        return linked
+
+    async def recompute(session: AsyncSession) -> int:
+        """Пересчитать материализованные метрики выпусков."""
+        report = await recompute_metrics(session, as_of=today)
+        details["metrics_written"] = report.metrics_written
+        return report.metrics_written
+
+    try:
+        async with client:
+            for connector_type in CONNECTOR_TYPES:
+                connector = connector_type(
+                    client=client,
+                    request_pause_seconds=app_settings.ois_request_pause_seconds,
+                )
+                steps.append(
+                    await run_sync_step(
+                        factory,
+                        source=MarketSource(connector.source),
+                        action=partial(sync_one, connector=connector),
+                    )
+                )
+            steps.append(
+                await run_sync_step(
+                    factory,
+                    source=MarketSource.MOEX_ISSUER_LINK,
+                    action=link_issuers,
+                )
+            )
+            steps.append(
+                await run_sync_step(factory, source=MarketSource.METRICS, action=recompute)
+            )
+    finally:
+        await engine.dispose()
+
+    report = SyncOisReport(
+        steps=tuple(steps),
+        ois_results=tuple(ois_results),
+        issuers_linked=details["issuers_linked"],
+        metrics_written=details["metrics_written"],
+    )
+    logger.info("sync_ois_finished", ok=report.ok, limit=limit)
+    return report
+
+
+def main() -> None:
+    """CLI: синхронизация ОИС с печатью отчёта."""
+    parser = argparse.ArgumentParser(description="Синхронизация каталогов ОИС DFA Analyzer")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=DEFAULT_LIMIT,
+        help=(
+            "Сколько свежих выпусков забирать с каждой площадки "
+            f"(0 — без лимита, по умолчанию {DEFAULT_LIMIT})"
+        ),
+    )
+    args = parser.parse_args()
+    report = asyncio.run(run_sync_ois(limit=max(0, args.limit)))
+    print("Синхронизация ОИС DFA Analyzer:")
+    for line in report.as_lines():
+        print(f"  - {line}")
+    if not report.ok:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

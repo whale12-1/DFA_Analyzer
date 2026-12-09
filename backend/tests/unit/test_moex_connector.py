@@ -108,7 +108,22 @@ def test_issuer_search_queries_deduplicates_names() -> None:
 def test_issuer_search_queries_without_short_name() -> None:
     issuer = Issuer(inn="3528000597", name="ПАО «Северсталь»", short_name=None)
 
-    assert issuer_search_queries(issuer) == ("ПАО «Северсталь»",)
+    # Последний вариант — нормализованное название (fallback для аббревиатур).
+    assert issuer_search_queries(issuer) == ("ПАО «Северсталь»", "северсталь")
+
+
+def test_issuer_search_queries_adds_normalized_acronym() -> None:
+    issuer = Issuer(
+        inn="7831000122",
+        name="Акционерное общество «Акционерный Банк «РОССИЯ»",
+        short_name="АО «АБ «РОССИЯ»",
+    )
+
+    assert issuer_search_queries(issuer) == (
+        "АО «АБ «РОССИЯ»",
+        "Акционерное общество «Акционерный Банк «РОССИЯ»",
+        "аб россия",
+    )
 
 
 def test_urls_point_to_iss_endpoints() -> None:

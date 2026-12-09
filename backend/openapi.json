@@ -66,7 +66,7 @@
           "issues"
         ],
         "summary": "Скринер выпусков ЦФА",
-        "description": "Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ).",
+        "description": "Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed.",
         "operationId": "list_issues_api_v1_issues_get",
         "parameters": [
           {
@@ -160,6 +160,41 @@
             "description": "Поиск по эмитенту, названию или ИНН"
           },
           {
+            "name": "data_scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "live",
+                "demo"
+              ],
+              "type": "string",
+              "description": "Источник данных: all — всё, live — живые ОИС, demo — seed",
+              "default": "all",
+              "title": "Data Scope"
+            },
+            "description": "Источник данных: all — всё, live — живые ОИС, demo — seed"
+          },
+          {
+            "name": "extraction_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ExtractionStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Фильтр по полноте данных выпуска",
+              "title": "Extraction Status"
+            },
+            "description": "Фильтр по полноте данных выпуска"
+          },
+          {
             "name": "sort_by",
             "in": "query",
             "required": false,
@@ -233,6 +268,51 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issues/{issue_id}/document": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "PDF «Решение о выпуске»",
+        "description": "Отдаёт сохранённый в FileStorage PDF решения о выпуске (`Content-Type: application/pdf`, `Content-Disposition: inline`). 404 — если выпуска нет или документ не был сохранён.",
+        "operationId": "get_issue_document_api_v1_issues__issue_id__document_get",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Идентификатор выпуска в DFA Analyzer",
+              "title": "Issue Id"
+            },
+            "description": "Идентификатор выпуска в DFA Analyzer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF «Решение о выпуске»",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "404": {
+            "description": "Выпуск или документ не найден"
           },
           "422": {
             "description": "Validation Error",
@@ -388,6 +468,16 @@
         "title": "CouponType",
         "description": "Тип купона: фиксированный, плавающий (флоатер) или дисконтный выпуск."
       },
+      "ExtractionStatus": {
+        "type": "string",
+        "enum": [
+          "complete",
+          "needs_extraction",
+          "failed"
+        ],
+        "title": "ExtractionStatus",
+        "description": "Полнота данных выпуска после нормализации из источника.\n\n``complete`` — параметров достаточно, чтобы построить график выплат и считать\nдоходность; ``needs_extraction`` — часть параметров (ставка, график) есть только\nв PDF «Решения о выпуске» (этап 2В — LLM/извлечение); ``failed`` — источник\nотдал противоречивые данные, выпуск сохранён только для диагностики."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -534,12 +624,21 @@
             "title": "Title"
           },
           "issuer_inn": {
-            "type": "string",
-            "title": "Issuer Inn"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Inn",
+            "description": "ИНН эмитента; null — источник не сообщил его (не подделывается)"
           },
           "issuer_name": {
             "type": "string",
-            "title": "Issuer Name"
+            "title": "Issuer Name",
+            "description": "Наименование эмитента для отображения"
           },
           "issuer_credit_rating": {
             "anyOf": [
@@ -553,18 +652,48 @@
             "title": "Issuer Credit Rating"
           },
           "risk_level": {
-            "$ref": "#/components/schemas/RiskLevel"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Уровень риска эмитента; null — эмитент ещё не связан по ИНН"
           },
           "coupon_type": {
-            "$ref": "#/components/schemas/CouponType"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CouponType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Тип купона; null — параметры только в PDF решения"
           },
           "nominal": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Nominal",
             "description": "Номинал, ₽ (Decimal-строка)"
           },
           "issue_volume": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Issue Volume",
             "description": "Объём выпуска, ₽"
           },
@@ -598,14 +727,30 @@
             "description": "Спред флоатера, п.п."
           },
           "placement_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Placement Date"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement Date",
+            "description": "Дата размещения (МСК)"
           },
           "maturity_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Maturity Date"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maturity Date",
+            "description": "Дата погашения (МСК)"
           },
           "is_qualified_only": {
             "type": "boolean",
@@ -617,6 +762,32 @@
           },
           "validation_status": {
             "$ref": "#/components/schemas/ValidationStatus"
+          },
+          "extraction_status": {
+            "$ref": "#/components/schemas/ExtractionStatus",
+            "description": "Полнота данных: complete / needs_extraction / failed"
+          },
+          "is_demo": {
+            "type": "boolean",
+            "title": "Is Demo",
+            "description": "Демонстрационные данные seed"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "Страница выпуска на сайте ОИС"
+          },
+          "has_document": {
+            "type": "boolean",
+            "title": "Has Document",
+            "description": "Есть сохранённый PDF «Решение о выпуске» (доступен через /issues/{id}/document)"
           },
           "yield_gross_percent": {
             "anyOf": [
@@ -745,18 +916,14 @@
           "ois_name",
           "external_id",
           "title",
-          "issuer_inn",
           "issuer_name",
-          "risk_level",
-          "coupon_type",
-          "nominal",
-          "issue_volume",
           "placement_price_percent",
-          "placement_date",
-          "maturity_date",
           "is_qualified_only",
           "has_call_option",
-          "validation_status"
+          "validation_status",
+          "extraction_status",
+          "is_demo",
+          "has_document"
         ],
         "title": "IssueListItem",
         "description": "Строка скринера: выпуск + эмитент + рассчитанная доходность и спред."
@@ -1096,6 +1263,24 @@
             "type": "integer",
             "title": "Moex Bonds Total",
             "description": "Облигаций Мосбиржи в базе",
+            "default": 0
+          },
+          "live_issues_count": {
+            "type": "integer",
+            "title": "Live Issues Count",
+            "description": "Выпусков из живых коннекторов ОИС",
+            "default": 0
+          },
+          "demo_issues_count": {
+            "type": "integer",
+            "title": "Demo Issues Count",
+            "description": "Демонстрационных выпусков seed",
+            "default": 0
+          },
+          "needs_extraction_count": {
+            "type": "integer",
+            "title": "Needs Extraction Count",
+            "description": "Выпусков, параметры которых ждут разбора PDF",
             "default": 0
           },
           "generated_at": {

@@ -33,12 +33,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
 from core.time import now_utc
+from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
 from db.models.moex import MoexBond
 from db.models.rates import OfzYieldCurve
+from domain.inn import is_valid_inn
 from domain.money import ensure_decimal
+from domain.names import company_names_match, normalize_company_name
 from domain.types import LiquidityTier
-from ingestion.http import MarketHttpClient
+from ingestion.http import MarketHttpClient, MarketHttpError
 from ingestion.raw import (
     SOURCE_MOEX_BOND,
     SOURCE_MOEX_SECURITIES,
@@ -51,6 +54,10 @@ logger = structlog.get_logger(__name__)
 
 MOEX_ISS_BASE_URL = "https://iss.moex.com/iss"
 BOND_GROUP = "stock_bonds"
+#: Доски, на которых торгуются корпоративные облигации (основной и «гос.» режим).
+BOND_BOARD_IDS = ("TQCB", "TQOB")
+#: Защита от бесконечной пагинации выгрузки доски.
+BOARD_MAX_ROWS = 20000
 #: Порог «высокой» ликвидности: оборот ≥ 10 млн ₽ или ≥ 100 сделок за день.
 HIGH_LIQUIDITY_TURNOVER = Decimal("10000000")
 HIGH_LIQUIDITY_TRADES = 100
@@ -72,6 +79,17 @@ class MoexSecurityRef:
     emitent_inn: str | None
     is_traded: bool
     primary_boardid: str | None
+    emitent_title: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MoexBoardBond:
+    """Облигация из выгрузки режима торгов (доска TQCB/TQOB)."""
+
+    secid: str
+    board_id: str
+    short_name: str
+    maturity_date: date | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +125,7 @@ class MoexSyncResult:
     bonds_skipped: int
     bonds_stale_marked: int
     raw_documents_created: int
+    board_bonds_total: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +219,30 @@ def parse_securities_search(payload: Mapping[str, Any]) -> tuple[MoexSecurityRef
                 emitent_inn=_optional_str(item.get("emitent_inn")),
                 is_traded=bool(_to_int(item.get("is_traded"))),
                 primary_boardid=_optional_str(item.get("primary_boardid")),
+                emitent_title=_optional_str(item.get("emitent_title")),
+            )
+        )
+    return tuple(result)
+
+
+def parse_board_securities(payload: Mapping[str, Any]) -> tuple[MoexBoardBond, ...]:
+    """Разобрать выгрузку режима торгов ``/boards/{board}/securities.json``."""
+    columns, rows = _block(payload, "securities")
+    if not columns:
+        msg = "В ответе MOEX ISS нет блока securities (выгрузка доски)"
+        raise MoexParseError(msg)
+    result: list[MoexBoardBond] = []
+    for row in rows:
+        item = _row_dict(columns, row)
+        secid = _optional_str(item.get("secid"))
+        if secid is None:
+            continue
+        result.append(
+            MoexBoardBond(
+                secid=secid,
+                board_id=_optional_str(item.get("boardid")) or "",
+                short_name=_optional_str(item.get("shortname")) or secid,
+                maturity_date=_to_date(item.get("matdate")),
             )
         )
     return tuple(result)
@@ -305,6 +348,179 @@ def zcyc_url(*, curve_date: date | None = None) -> tuple[str, dict[str, str]]:
     return f"{MOEX_ISS_BASE_URL}/engines/stock/zcyc.json", params
 
 
+def board_securities_url(
+    *, board_id: str, start: int = 0, limit: int = 100
+) -> tuple[str, dict[str, str]]:
+    """URL и параметры выгрузки облигаций режима торгов (доска TQCB/TQOB)."""
+    return (
+        f"{MOEX_ISS_BASE_URL}/engines/stock/markets/bonds/boards/{board_id}/securities.json",
+        {"iss.meta": "off", "start": str(max(0, start)), "limit": str(max(1, limit))},
+    )
+
+
+async def fetch_board_bonds(
+    client: MarketHttpClient,
+    *,
+    board_ids: tuple[str, ...] = BOND_BOARD_IDS,
+    page_size: int = 100,
+) -> dict[str, MoexBoardBond]:
+    """Забрать список облигаций с досок TQCB/TQOB (один раз на запуск).
+
+    Ответ ISS на выгрузку доски не содержит ``emitent_inn`` — ИНН сопоставляется
+    отдельным индексом (:func:`resolve_issuer_inn`), а доска нужна как проверка
+    «бумага реально торгуется» и как источник названия/даты погашения.
+    """
+    bonds: dict[str, MoexBoardBond] = {}
+    for board_id in board_ids:
+        start = 0
+        while start < BOARD_MAX_ROWS:
+            url, params = board_securities_url(board_id=board_id, start=start, limit=page_size)
+            payload = json.loads(await client.get_text(url, params=params))
+            page = parse_board_securities(payload)
+            if not page:
+                break
+            for bond in page:
+                bonds.setdefault(bond.secid, bond)
+            if len(page) < page_size:
+                break
+            start += len(page)
+    logger.info("moex_board_loaded", bonds=len(bonds), boards=list(board_ids))
+    return bonds
+
+
+async def resolve_issuer_inn(
+    client: MarketHttpClient,
+    *,
+    issuer_name: str,
+    search_limit: int = 50,
+) -> tuple[str, str] | None:
+    """Сопоставить наименование эмитента ОИС с ИНН по индексу MOEX ISS.
+
+    Поиск ISS возвращает ``emitent_inn`` и ``emitent_title``; кандидат берётся
+    только если ИНН проходит контрольную сумму и наименования совпадают
+    (`domain.names.company_names_match`). Несколько разных ИНН = неоднозначность,
+    в этом случае связь не создаётся.
+
+    :returns: ``(inn, emitent_title)`` или ``None``.
+    """
+    url, params = securities_search_url(issuer_query=issuer_name, limit=search_limit)
+    payload = json.loads(await client.get_text(url, params=params))
+    matches: list[tuple[str, str]] = []
+
+    def _collect(document: Mapping[str, Any]) -> None:
+        try:
+            refs = parse_securities_search(document)
+        except MoexParseError:
+            logger.warning("moex_issuer_search_empty_payload", issuer_name=issuer_name)
+            return
+        for ref in refs:
+            if not ref.emitent_inn or not ref.emitent_title:
+                continue
+            if not is_valid_inn(ref.emitent_inn):
+                continue
+            if not company_names_match(issuer_name, ref.emitent_title):
+                continue
+            pair = (ref.emitent_inn, ref.emitent_title)
+            if pair not in matches:
+                matches.append(pair)
+
+    _collect(payload)
+    normalized = normalize_company_name(issuer_name)
+    if not matches and normalized and normalized != issuer_name.casefold():
+        # Полное название с кавычками ISS иногда не находит: пробуем нормализованное.
+        url, params = securities_search_url(issuer_query=normalized, limit=search_limit)
+        _collect(json.loads(await client.get_text(url, params=params)))
+
+    if not matches:
+        logger.info("moex_issuer_inn_unresolved", issuer_name=issuer_name, candidates=0)
+        return None
+    if len(matches) == 1:
+        return matches[0]
+
+    # Несколько ИНН: берём только точное совпадение нормализованных наименований
+    # (например, «Совкомбанк» → ПАО «Совкомбанк», а не «Совкомбанк Лизинг»).
+    exact = [pair for pair in matches if normalize_company_name(pair[1]) == normalized]
+    if len(exact) == 1:
+        return exact[0]
+
+    logger.info("moex_issuer_inn_unresolved", issuer_name=issuer_name, candidates=len(matches))
+    return None
+
+
+async def resolve_issuer_inns(
+    session: AsyncSession,
+    *,
+    client: MarketHttpClient,
+    request_pause_seconds: float = 0.15,
+) -> int:
+    """Связать выпуски ОИС без ИНН с эмитентами по индексу MOEX ISS.
+
+    Живые каталоги ОИС не публикуют ИНН, но публикуют наименование эмитента.
+    ИНН берётся из официального справочника Мосбиржи (поле ``emitent_inn``) и
+    принимается только при совпадении наименований — фейковые ИНН не создаются.
+
+    :returns: количество эмитентов, которым удалось проставить ИНН.
+    """
+    names = [
+        name.strip()
+        for name in (
+            await session.scalars(
+                select(DfaIssue.issuer_name)
+                .where(DfaIssue.issuer_inn.is_(None), DfaIssue.issuer_name.is_not(None))
+                .distinct()
+            )
+        ).all()
+        if name and name.strip()
+    ]
+
+    cache: dict[str, tuple[str, str] | None] = {}
+    linked = 0
+    for name in names:
+        if name in cache:
+            found = cache[name]
+        else:
+            await asyncio.sleep(max(0.0, request_pause_seconds))
+            try:
+                found = await resolve_issuer_inn(client, issuer_name=name)
+            except (MarketHttpError, MoexParseError) as exc:
+                logger.warning(
+                    "moex_issuer_inn_lookup_failed",
+                    issuer_name=name,
+                    error=type(exc).__name__,
+                )
+                found = None
+            cache[name] = found
+        if found is None:
+            continue
+        inn, title = found
+        issuer = await session.scalar(select(Issuer).where(Issuer.inn == inn))
+        if issuer is None:
+            # Наименование из ОИС короче официального — храним его как short_name,
+            # чтобы по нему можно было искать облигации на Мосбирже.
+            session.add(
+                Issuer(
+                    inn=inn,
+                    name=title[:512],
+                    short_name=name[:256] or None,
+                    is_demo=False,
+                )
+            )
+            await session.flush()
+        elif issuer.short_name is None and name:
+            issuer.short_name = name[:256]
+            await session.flush()
+        await session.execute(
+            update(DfaIssue)
+            .where(DfaIssue.issuer_name == name, DfaIssue.issuer_inn.is_(None))
+            .values(issuer_inn=inn)
+        )
+        linked += 1
+
+    await session.flush()
+    logger.info("moex_issuer_inns_linked", issuers=linked, candidates=len(names))
+    return linked
+
+
 async def sync_ofz_curve(
     session: AsyncSession,
     *,
@@ -369,13 +585,20 @@ def issuer_search_queries(issuer: Issuer) -> tuple[str, ...]:
 
     ИНН в поиске ISS не индексируется, поэтому ищем по краткому и полному
     названию, а результат фильтруем по ``emitent_inn`` — это строгая проверка
-    принадлежности бумаги эмитенту.
+    принадлежности бумаги эмитенту. Последний вариант — нормализованное
+    название без кавычек и ОПФ: так находятся бумаги эмитентов с аббревиатурами
+    («АО «ГТЛК»» → «гтлк»).
     """
     queries: list[str] = []
     for candidate in (issuer.short_name, issuer.name):
         text = (candidate or "").strip()
         if text and text not in queries:
             queries.append(text)
+    if queries:
+        normalized = normalize_company_name(queries[0])
+        folded = queries[0].casefold()
+        if normalized and normalized != folded and normalized not in queries:
+            queries.append(normalized)
     return tuple(queries)
 
 
@@ -413,6 +636,10 @@ async def _search_issuer_bonds(
             if ref.emitent_inn != issuer.inn:
                 continue
             found.setdefault(ref.secid, ref)
+        if found:
+            # Одного удачного запроса достаточно: остальные варианты названия —
+            # только fallback, лишние HTTP-запросы к ISS не нужны.
+            break
     return list(found.values()), raw_created
 
 
@@ -458,10 +685,20 @@ async def sync_moex_bonds(
 ) -> MoexSyncResult:
     """Синхронизировать облигации всех эмитентов из ``issuers``.
 
-    Погашенные бумаги и бумаги без валидной YTM пропускаются: они не должны
-    попадать в бенчмарк. Повторный прогон обновляет те же строки по ``secid``.
+    Порядок работы (этап 2Б):
+
+    1. один раз на запуск загружается выгрузка досок TQCB/TQOB — индекс
+       «бумага реально торгуется»;
+    2. для каждого эмитента выполняется поиск ISS по наименованию, но результат
+       фильтруется строго по ``emitent_inn`` **и** по наличию бумаги в выгрузке
+       доски (хрупкий текстовый поиск больше не является единственным фильтром);
+    3. карточка режима торгов даёт YTM/оборот/сделки; погашенные бумаги и бумаги
+       без валидной YTM пропускаются, исчезнувшие помечаются ``is_traded = false``.
+
+    Повторный прогон обновляет те же строки по ``secid``.
     """
     issuers = list(await session.scalars(select(Issuer).order_by(Issuer.inn)))
+    board_bonds = await fetch_board_bonds(client)
     raw_created = 0
     bonds_found = 0
     bonds_saved = 0
@@ -474,7 +711,11 @@ async def sync_moex_bonds(
             session, client=client, storage=storage, issuer=issuer, limit=limit
         )
         raw_created += created
-        candidates = _rank_candidates(refs)[:limit]
+        on_board = [ref for ref in refs if ref.secid in board_bonds]
+        # Если эмитент не попал в выгрузку доски (бумаги вне TQCB/TQOB или
+        # поиск ISS ничего не нашёл), работаем с тем, что вернул индекс ИНН.
+        candidates = _rank_candidates(on_board or refs)[:limit]
+
         bonds_found += len(candidates)
         fresh_secids: set[str] = set()
 
@@ -556,6 +797,7 @@ async def sync_moex_bonds(
     logger.info(
         "moex_bonds_synced",
         issuers=len(issuers),
+        board_bonds=len(board_bonds),
         bonds_found=bonds_found,
         bonds_saved=bonds_saved,
         bonds_skipped=bonds_skipped,
@@ -569,4 +811,5 @@ async def sync_moex_bonds(
         bonds_skipped=bonds_skipped,
         bonds_stale_marked=bonds_stale_marked,
         raw_documents_created=raw_created,
+        board_bonds_total=len(board_bonds),
     )

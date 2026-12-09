@@ -141,7 +141,19 @@ class MarketHttpClient:
         headers: dict[str, str] | None = None,
     ) -> str:
         """GET и вернуть тело ответа строкой."""
-        return await self._request("GET", url, params=params, headers=headers)
+        response = await self._request("GET", url, params=params, headers=headers)
+        return response.text
+
+    async def get_bytes(
+        self,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> bytes:
+        """GET и вернуть тело ответа байтами (PDF «Решения о выпуске»)."""
+        response = await self._request("GET", url, params=params, headers=headers)
+        return response.content
 
     async def post_text(
         self,
@@ -151,7 +163,8 @@ class MarketHttpClient:
         headers: dict[str, str] | None = None,
     ) -> str:
         """POST (SOAP) и вернуть тело ответа строкой."""
-        return await self._request("POST", url, content=content, headers=headers)
+        response = await self._request("POST", url, content=content, headers=headers)
+        return response.text
 
     async def _request(
         self,
@@ -161,7 +174,7 @@ class MarketHttpClient:
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         content: str | None = None,
-    ) -> str:
+    ) -> httpx.Response:
         last_error: Exception | None = None
         for attempt in range(1, self._settings.max_retries + 1):
             try:
@@ -194,7 +207,7 @@ class MarketHttpClient:
                         attempt=attempt,
                         bytes=len(response.content),
                     )
-                    return response.text
+                    return response
                 last_error = MarketHttpError(
                     f"{method} {url} -> HTTP {response.status_code} (retryable)"
                 )

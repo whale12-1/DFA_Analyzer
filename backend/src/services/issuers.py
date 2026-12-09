@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,7 +82,10 @@ async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData |
     )
     assessment = assess_issuer_risk(risk_input)
 
-    issues = sorted(issuer.issues, key=lambda item: item.maturity_date)
+    issues = sorted(
+        issuer.issues,
+        key=lambda item: (item.maturity_date is None, item.maturity_date or date.min),
+    )
     metrics = await _load_metrics(session, [issue.id for issue in issues])
     issue_rows = tuple(IssueRow(issue=issue, metrics=metrics.get(issue.id)) for issue in issues)
 

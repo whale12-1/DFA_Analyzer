@@ -91,9 +91,19 @@ class LocalFileStorage:
 
 
 def make_storage_key(*, source: str, external_id: str, payload: bytes) -> str:
-    """Детерминированный ключ хранения: `raw/<source>/<sha256[:2]>/<sha256>.json`."""
+    """Детерминированный ключ хранения JSON-снимка: `raw/<source>/<sha256[:2]>/<sha256>.json`."""
     digest = hashlib.sha256(payload).hexdigest()
     return f"raw/{source}/{digest[:2]}/{digest}.json"
+
+
+def make_binary_storage_key(*, source: str, payload: bytes, suffix: str) -> str:
+    """Ключ хранения бинарного документа (PDF «Решение о выпуске»).
+
+    Адресация по содержимому: одинаковый файл никогда не сохраняется дважды,
+    а путь детерминирован — `raw/<source>/<sha256[:2]>/<sha256>.pdf`.
+    """
+    digest = hashlib.sha256(payload).hexdigest()
+    return f"raw/{source}/{digest[:2]}/{digest}.{suffix.lstrip('.')}"
 
 
 def dump_payload(payload: dict[str, Any]) -> bytes:

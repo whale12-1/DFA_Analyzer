@@ -46,6 +46,20 @@ class ValidationStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class ExtractionStatus(StrEnum):
+    """Полнота данных выпуска после нормализации из источника.
+
+    ``complete`` — параметров достаточно, чтобы построить график выплат и считать
+    доходность; ``needs_extraction`` — часть параметров (ставка, график) есть только
+    в PDF «Решения о выпуске» (этап 2В — LLM/извлечение); ``failed`` — источник
+    отдал противоречивые данные, выпуск сохранён только для диагностики.
+    """
+
+    COMPLETE = "complete"
+    NEEDS_EXTRACTION = "needs_extraction"
+    FAILED = "failed"
+
+
 class LiquidityTier(StrEnum):
     """Уровень ликвидности облигации на Мосбирже."""
 
@@ -78,3 +92,8 @@ class MarketSource(StrEnum):
     CBR = "cbr"
     MOEX = "moex"
     METRICS = "metrics"
+    #: Живые коннекторы ОИС (этап 2Б).
+    OIS_TOKEON = "ois_tokeon"
+    OIS_CFAHUB = "ois_cfahub"
+    #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
+    MOEX_ISSUER_LINK = "moex_issuer_link"

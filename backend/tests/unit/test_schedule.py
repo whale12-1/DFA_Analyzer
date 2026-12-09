@@ -11,6 +11,7 @@ from domain.calendar import add_months, is_business_day, previous_business_day
 from domain.schedule import (
     ScheduleError,
     build_coupon_schedule,
+    build_coupon_schedule_from_dates,
     build_discount_schedule,
     coupon_period_dates,
     discount_rate_percent,
@@ -96,3 +97,54 @@ def test_floater_rate_is_key_rate_plus_spread() -> None:
     assert floater_rate_percent(
         key_rate_percent=Decimal("16.5"), spread_percent=Decimal("1.75")
     ) == Decimal("18.25")
+
+
+def test_schedule_from_explicit_dates_uses_actual_periods() -> None:
+    """Календарь из ОИС: купон считается по фактическим дням периода (ACT/365)."""
+    flows = build_coupon_schedule_from_dates(
+        nominal=Decimal("1000"),
+        annual_rate_percent=Decimal("20"),
+        acquisition_date=date(2026, 1, 1),
+        payment_dates=(date(2026, 4, 1), date(2026, 7, 1)),
+    )
+
+    coupons = [flow for flow in flows if flow.flow_type is FlowType.COUPON]
+    redemption = [flow for flow in flows if flow.flow_type is FlowType.REDEMPTION]
+    assert len(coupons) == 2
+    # 2026-01-01 → 2026-04-01 = 90 дней, 2026-04-01 → 2026-07-01 = 91 день.
+    assert coupons[0].amount == Decimal("49.32")
+    assert coupons[1].amount == Decimal("49.86")
+    assert len(redemption) == 1
+    assert redemption[0].payment_date == date(2026, 7, 1)
+    assert redemption[0].amount == Decimal("1000.00")
+
+
+def test_schedule_from_dates_with_zero_rate_has_only_redemption() -> None:
+    flows = build_coupon_schedule_from_dates(
+        nominal=Decimal("1000"),
+        annual_rate_percent=Decimal("0"),
+        acquisition_date=date(2026, 1, 1),
+        payment_dates=(date(2026, 7, 1),),
+    )
+
+    assert [flow.flow_type for flow in flows] == [FlowType.REDEMPTION]
+
+
+def test_schedule_from_dates_rejects_past_payment() -> None:
+    with pytest.raises(ScheduleError, match="позже даты приобретения"):
+        build_coupon_schedule_from_dates(
+            nominal=Decimal("1000"),
+            annual_rate_percent=Decimal("10"),
+            acquisition_date=date(2026, 1, 10),
+            payment_dates=(date(2026, 1, 1),),
+        )
+
+
+def test_schedule_from_dates_requires_dates() -> None:
+    with pytest.raises(ScheduleError, match="хотя бы одну дату"):
+        build_coupon_schedule_from_dates(
+            nominal=Decimal("1000"),
+            annual_rate_percent=Decimal("10"),
+            acquisition_date=date(2026, 1, 1),
+            payment_dates=(),
+        )
