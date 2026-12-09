@@ -1,0 +1,75 @@
+"""Рыночная сводка для шапки UI: ключевая ставка, кривая ОФЗ, статусы синхронизаций."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.time import moscow_today
+from db.models.issue import DfaIssue
+from db.models.issuer import Issuer
+from db.models.moex import MoexBond
+from db.models.rates import CbrKeyRate, OfzYieldCurve
+from db.models.sync import SyncRun
+
+
+@dataclass(frozen=True, slots=True)
+class MarketOverview:
+    """Актуальное состояние рыночных данных в БД."""
+
+    key_rate: CbrKeyRate | None
+    curve_date: date | None
+    curve_points: int
+    latest_runs: tuple[SyncRun, ...]
+    issues_total: int
+    issuers_total: int
+    moex_bonds_total: int
+
+
+async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
+    """Собрать сводку: ставка ЦБ, дата кривой ОФЗ, последние запуски, счётчики."""
+    today = moscow_today()
+    key_rate = await session.scalar(
+        select(CbrKeyRate)
+        .where(CbrKeyRate.effective_date <= today)
+        .order_by(CbrKeyRate.effective_date.desc())
+        .limit(1)
+    )
+    curve_date = await session.scalar(select(func.max(OfzYieldCurve.curve_date)))
+    curve_points = 0
+    if curve_date is not None:
+        curve_points = (
+            await session.scalar(
+                select(func.count())
+                .select_from(OfzYieldCurve)
+                .where(OfzYieldCurve.curve_date == curve_date)
+            )
+            or 0
+        )
+
+    latest_runs = tuple(
+        (
+            await session.scalars(
+                select(SyncRun)
+                .distinct(SyncRun.source)
+                .order_by(SyncRun.source, SyncRun.started_at.desc())
+            )
+        ).all()
+    )
+
+    issues_total = await session.scalar(select(func.count()).select_from(DfaIssue)) or 0
+    issuers_total = await session.scalar(select(func.count()).select_from(Issuer)) or 0
+    bonds_total = await session.scalar(select(func.count()).select_from(MoexBond)) or 0
+
+    return MarketOverview(
+        key_rate=key_rate,
+        curve_date=curve_date,
+        curve_points=curve_points,
+        latest_runs=latest_runs,
+        issues_total=issues_total,
+        issuers_total=issuers_total,
+        moex_bonds_total=bonds_total,
+    )

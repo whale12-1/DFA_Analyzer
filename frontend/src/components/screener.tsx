@@ -1,6 +1,7 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { type OnChangeFn, type SortingState } from "@tanstack/react-table";
 import { useDeferredValue, useMemo, useState } from "react";
 import { IssuesTable } from "@/components/issues-table";
 import {
@@ -10,15 +11,30 @@ import {
   type IssueListResponse,
   type IssuesQuery,
   type RiskLevel,
+  type SortField,
+  type SortOrder,
 } from "@/lib/api";
 import { COUPON_TYPE_LABELS, RISK_LEVEL_LABELS } from "@/lib/format";
 
 const selectClass =
   "h-9 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent";
 
+/** Размер страницы: сортировка и пагинация выполняются на сервере. */
+const PAGE_SIZE = 10;
+
+/** Соответствие колонок таблицы полям сортировки API. */
+const SORT_FIELD_BY_COLUMN: Record<string, SortField> = {
+  yield_net_percent: "net_xirr_13",
+  spread_to_benchmark_bps: "spread_to_moex_bps",
+  spread_to_ofz_bps: "spread_to_ofz_bps",
+  maturity_date: "maturity_date",
+};
+
+const DEFAULT_SORTING: SortingState = [{ id: "yield_net_percent", desc: true }];
+
 /**
- * Скринер ЦФА: фильтры дергают API (TanStack Query), сортировка — на клиенте
- * по уже полученным данным. Финансовые величины не пересчитываются.
+ * Скринер ЦФА: фильтры, сортировка и пагинация — серверные (TanStack Query).
+ * Финансовые величины приходят из API готовыми и не пересчитываются.
  */
 export function Screener({
   initialData,
@@ -32,8 +48,35 @@ export function Screener({
   const [riskLevel, setRiskLevel] = useState<RiskLevel | "">("");
   const [search, setSearch] = useState("");
   const [availableToNonQualified, setAvailableToNonQualified] = useState(false);
+  const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORTING);
+  const [offset, setOffset] = useState(0);
 
   const deferredSearch = useDeferredValue(search);
+
+  // Любое изменение фильтра возвращает на первую страницу.
+  const handleSearchChange = (value: string) => {
+    setSearch(value);
+    setOffset(0);
+  };
+  const handleOisChange = (value: string) => {
+    setOisName(value);
+    setOffset(0);
+  };
+  const handleCouponTypeChange = (value: CouponType | "") => {
+    setCouponType(value);
+    setOffset(0);
+  };
+  const handleRiskLevelChange = (value: RiskLevel | "") => {
+    setRiskLevel(value);
+    setOffset(0);
+  };
+  const handleNonQualifiedChange = (value: boolean) => {
+    setAvailableToNonQualified(value);
+    setOffset(0);
+  };
+
+  const sortBy = SORT_FIELD_BY_COLUMN[sorting.at(0)?.id ?? ""] ?? "net_xirr_13";
+  const sortDir: SortOrder = sorting.at(0)?.desc === false ? "asc" : "desc";
 
   const query = useMemo<IssuesQuery>(
     () => ({
@@ -42,9 +85,12 @@ export function Screener({
       riskLevel: riskLevel || undefined,
       search: deferredSearch.trim() || undefined,
       availableToNonQualified: availableToNonQualified ? true : undefined,
-      limit: 100,
+      sortBy,
+      sortDir,
+      limit: PAGE_SIZE,
+      offset,
     }),
-    [oisName, couponType, riskLevel, deferredSearch, availableToNonQualified],
+    [oisName, couponType, riskLevel, deferredSearch, availableToNonQualified, sortBy, sortDir, offset],
   );
 
   const isDefaultQuery =
@@ -52,7 +98,10 @@ export function Screener({
     !query.couponType &&
     !query.riskLevel &&
     !query.search &&
-    query.availableToNonQualified === undefined;
+    query.availableToNonQualified === undefined &&
+    query.sortBy === "net_xirr_13" &&
+    query.sortDir === "desc" &&
+    offset === 0;
 
   const { data, isFetching, isError, error, refetch } = useQuery({
     queryKey: ["issues", query],
@@ -62,6 +111,11 @@ export function Screener({
   });
 
   const issues = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const pageEnd = Math.min(offset + PAGE_SIZE, total);
+  const hasPrevious = offset > 0;
+  const hasNext = offset + PAGE_SIZE < total;
+
   const hasFilters =
     Boolean(oisName) ||
     Boolean(couponType) ||
@@ -75,15 +129,27 @@ export function Screener({
     setRiskLevel("");
     setSearch("");
     setAvailableToNonQualified(false);
+    setOffset(0);
   };
+
+  const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
+    setSorting((previous) => {
+      const next = typeof updater === "function" ? updater(previous) : updater;
+      return next.length === 0 ? DEFAULT_SORTING : next;
+    });
+    setOffset(0);
+  };
+
 
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight">Скринер ЦФА</h1>
         <p className="max-w-3xl text-sm text-muted">
-          Эффективная доходность (XIRR) считается на backend в Decimal до и после НДФЛ,
-          премия — к облигации того же эмитента на Мосбирже с ближайшей датой погашения.
+          Эффективная доходность (XIRR) и спреды считаются на backend в Decimal: до и
+          после НДФЛ, G-spread к кривой ОФЗ и премия к облигации того же эмитента на
+          Мосбирже. Сортировка и пагинация выполняются в SQL по материализованным
+          метрикам.
         </p>
       </div>
 
@@ -93,7 +159,7 @@ export function Screener({
           <input
             type="search"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => handleSearchChange(event.target.value)}
             placeholder="Эмитент, название или ИНН"
             className="h-9 w-64 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent"
           />
@@ -103,7 +169,7 @@ export function Screener({
           ОИС
           <select
             value={oisName}
-            onChange={(event) => setOisName(event.target.value)}
+            onChange={(event) => handleOisChange(event.target.value)}
             className={`${selectClass} w-40`}
           >
             <option value="">Все ОИС</option>
@@ -119,7 +185,7 @@ export function Screener({
           Тип купона
           <select
             value={couponType}
-            onChange={(event) => setCouponType(event.target.value as CouponType | "")}
+            onChange={(event) => handleCouponTypeChange(event.target.value as CouponType | "")}
             className={`${selectClass} w-40`}
           >
             <option value="">Любой</option>
@@ -135,7 +201,7 @@ export function Screener({
           Риск
           <select
             value={riskLevel}
-            onChange={(event) => setRiskLevel(event.target.value as RiskLevel | "")}
+            onChange={(event) => handleRiskLevelChange(event.target.value as RiskLevel | "")}
             className={`${selectClass} w-36`}
           >
             <option value="">Любой</option>
@@ -151,7 +217,7 @@ export function Screener({
           <input
             type="checkbox"
             checked={availableToNonQualified}
-            onChange={(event) => setAvailableToNonQualified(event.target.checked)}
+            onChange={(event) => handleNonQualifiedChange(event.target.checked)}
             className="h-4 w-4 rounded border-line accent-[var(--accent)]"
           />
           Доступно неквалам
@@ -186,13 +252,40 @@ export function Screener({
         </div>
       ) : null}
 
-      <IssuesTable items={issues} />
+      <IssuesTable
+        items={issues}
+        sorting={sorting}
+        onSortingChange={handleSortingChange}
+        manualSorting
+      />
 
-      <p className="text-xs text-muted">
-        Сортировка по любому числовому столбцу — клиентская (по текущей выборке).
-        Фильтры применяются на сервере: {data?.limit ?? 0} выпусков на страницу,
-        смещение {data?.offset ?? 0}.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+        <span>
+          Сортировка и пагинация — серверные (SQL, `NULLS LAST`): строки{" "}
+          <span className="tabular">
+            {total === 0 ? 0 : offset + 1}–{pageEnd}
+          </span>{" "}
+          из <span className="tabular">{total}</span>.
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+            disabled={!hasPrevious || isFetching}
+            className="h-8 rounded-md border border-line px-3 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-40"
+          >
+            ← Назад
+          </button>
+          <button
+            type="button"
+            onClick={() => setOffset(offset + PAGE_SIZE)}
+            disabled={!hasNext || isFetching}
+            className="h-8 rounded-md border border-line px-3 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-40"
+          >
+            Вперёд →
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

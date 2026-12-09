@@ -47,6 +47,16 @@ class MoexBondItem(ApiModel):
     ytm_percent: str
     maturity_date: date
     liquidity_tier: LiquidityTier
+    is_traded: bool = Field(default=True, description="Торгуется ли бумага на дату выгрузки")
+    turnover_rub: str | None = Field(default=None, description="Дневной оборот, ₽")
+    num_trades: int | None = Field(default=None, description="Количество сделок за день")
+    updated_at: datetime | None = Field(
+        default=None, description="Момент обновления рыночных данных (UTC)"
+    )
+    benchmark_for: list[str] = Field(
+        default_factory=list,
+        description="Идентификаторы выпусков ЦФА, для которых бумага выбрана бенчмарком",
+    )
 
 
 class IssuerCardResponse(ApiModel):

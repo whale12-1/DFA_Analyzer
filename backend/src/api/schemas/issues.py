@@ -32,12 +32,31 @@ class IssueListItem(ApiModel):
     is_qualified_only: bool
     has_call_option: bool
     validation_status: ValidationStatus
-    yield_gross_percent: str = Field(description="Эффективная доходность (XIRR) до НДФЛ, %")
-    yield_net_percent: str = Field(description="Эффективная доходность (XIRR) после НДФЛ, %")
-    benchmark_secid: str | None = Field(default=None, description="Облигация-бенчмарк на Мосбирже")
+    yield_gross_percent: str | None = Field(
+        default=None, description="Эффективная доходность (XIRR) до НДФЛ, %"
+    )
+    yield_net_percent: str | None = Field(
+        default=None, description="Эффективная доходность (XIRR) после НДФЛ 13%, %"
+    )
+    yield_net_15_percent: str | None = Field(
+        default=None, description="Эффективная доходность (XIRR) после НДФЛ 15%, %"
+    )
+    days_to_maturity: int | None = Field(
+        default=None, description="Дней до погашения на момент расчёта метрик"
+    )
+    benchmark_secid: str | None = Field(
+        default=None, description="Облигация-бенчмарк эмитента на Мосбирже"
+    )
     benchmark_ytm_percent: str | None = Field(default=None, description="YTM бенчмарка, %")
     spread_to_benchmark_bps: str | None = Field(
         default=None, description="Премия ЦФА к облигации эмитента, базисные пункты"
+    )
+    ofz_benchmark_ytm: str | None = Field(
+        default=None,
+        description="Интерполированная доходность ОФЗ сопоставимого срока (G-curve), %",
+    )
+    spread_to_ofz_bps: str | None = Field(
+        default=None, description="G-spread ЦФА к кривой ОФЗ, базисные пункты"
     )
     premium_class: PremiumClass | None = Field(
         default=None, description="Класс премии для подсветки в UI"

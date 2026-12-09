@@ -1,0 +1,48 @@
+"""Схемы API рыночной сводки: `GET /api/v1/meta/market`."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from pydantic import Field
+
+from api.schemas.common import ApiModel
+from domain.types import SyncStatus
+
+
+class KeyRateSchema(ApiModel):
+    """Действующая ключевая ставка Банка России."""
+
+    value_percent: str = Field(description="Ключевая ставка, % годовых")
+    effective_date: date = Field(description="Дата вступления ставки в силу (МСК)")
+    fetched_at: datetime | None = Field(default=None, description="Момент получения (UTC)")
+
+
+class SyncRunSchema(ApiModel):
+    """Последний запуск синхронизации по источнику."""
+
+    source: str = Field(description="Источник: cbr / moex / metrics")
+    status: SyncStatus
+    started_at: datetime
+    finished_at: datetime | None = None
+    records_processed: int = Field(description="Сколько записей обработано")
+    error_message: str | None = Field(
+        default=None, description="Текст ошибки, если запуск неуспешен"
+    )
+
+
+class MarketMetaResponse(ApiModel):
+    """Рыночная шапка: ставка ЦБ, кривая ОФЗ, статусы источников и объёмы базы."""
+
+    key_rate: KeyRateSchema | None = Field(
+        default=None, description="Актуальная ключевая ставка ЦБ РФ (если синхронизирована)"
+    )
+    ofz_curve_date: date | None = Field(default=None, description="Дата последней кривой ОФЗ")
+    ofz_curve_points: int = Field(default=0, description="Количество точек кривой ОФЗ")
+    latest_syncs: list[SyncRunSchema] = Field(
+        default_factory=list, description="Последний запуск по каждому источнику"
+    )
+    issues_total: int = Field(default=0, description="Выпусков ЦФА в базе")
+    issuers_total: int = Field(default=0, description="Эмитентов в базе")
+    moex_bonds_total: int = Field(default=0, description="Облигаций Мосбиржи в базе")
+    generated_at: datetime

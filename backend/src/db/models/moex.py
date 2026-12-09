@@ -6,10 +6,10 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Date, ForeignKey, Index, String
+from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.base import RATE, Base, TimestampMixin, enum_column
+from db.base import MONEY, RATE, Base, TimestampMixin, enum_column
 from domain.types import LiquidityTier
 
 if TYPE_CHECKING:
@@ -45,6 +45,18 @@ class MoexBond(TimestampMixin, Base):
         nullable=False,
         server_default=LiquidityTier.MEDIUM.value,
         doc="Оценка ликвидности: high/medium/low",
+    )
+    is_traded: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="true",
+        doc="Признак торгуемости на дату выгрузки MOEX (is_traded)",
+    )
+    turnover_rub: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Дневной оборот, ₽ (VALTODAY) — основа liquidity_tier"
+    )
+    num_trades: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, doc="Количество сделок за день (NUMTRADES)"
     )
 
     issuer: Mapped[Issuer] = relationship(back_populates="moex_bonds")

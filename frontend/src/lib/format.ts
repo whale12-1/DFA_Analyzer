@@ -98,6 +98,25 @@ export function formatDate(value: string | null | undefined): string {
   }).format(parsed);
 }
 
+/** Дата и время события в московском времени (метки из API приходят в UTC). */
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Moscow",
+  }).format(parsed);
+}
+
 export const COUPON_TYPE_LABELS: Record<CouponType, string> = {
   fixed: "Фикс",
   floater: "Флоатер",
@@ -116,6 +135,24 @@ export const PREMIUM_LABELS: Record<PremiumClass, string> = {
   moderate_premium: "Умеренная премия",
   in_line: "На уровне облигаций",
   negative_premium: "Дешевле облигаций",
+};
+
+export const LIQUIDITY_LABELS: Record<string, string> = {
+  high: "высокая",
+  medium: "средняя",
+  low: "низкая",
+};
+
+export const SYNC_SOURCE_LABELS: Record<string, string> = {
+  cbr: "Ключевая ставка ЦБ",
+  moex: "MOEX ISS (облигации, ОФЗ)",
+  metrics: "Пересчёт метрик",
+};
+
+export const SYNC_STATUS_LABELS: Record<string, string> = {
+  running: "выполняется",
+  success: "успешно",
+  failed: "ошибка",
 };
 
 export function couponDescription(item: {

@@ -7,6 +7,7 @@ import {
   getCoreRowModel,
   getSortedRowModel,
   useReactTable,
+  type OnChangeFn,
   type SortingFn,
   type SortingState,
 } from "@tanstack/react-table";
@@ -124,6 +125,24 @@ const columns = [
       );
     },
   }),
+  columnHelper.accessor("spread_to_ofz_bps", {
+    header: "Спред к ОФЗ",
+    sortingFn: numericSort,
+    cell: (info) => {
+      const issue = info.row.original;
+      const spread = toNumber(issue.spread_to_ofz_bps);
+      return (
+        <div className="flex flex-col items-start gap-1">
+          <span className="tabular text-sm font-semibold text-foreground">
+            {spread === null ? "нет кривой" : `${spread > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU").format(spread)} б.п.`}
+          </span>
+          <span className="text-xs text-muted">
+            ОФЗ {formatPercent(issue.ofz_benchmark_ytm)}
+          </span>
+        </div>
+      );
+    },
+  }),
   columnHelper.accessor("maturity_date", {
     header: "Погашение",
     cell: (info) => {
@@ -132,7 +151,9 @@ const columns = [
         <div className="flex flex-col gap-0.5">
           <span className="tabular text-sm text-foreground">{formatDate(issue.maturity_date)}</span>
           <span className="tabular text-xs text-muted">
-            {formatMoneyCompact(issue.issue_volume)}
+            {issue.days_to_maturity === null || issue.days_to_maturity === undefined
+              ? formatMoneyCompact(issue.issue_volume)
+              : `${issue.days_to_maturity} дн. · ${formatMoneyCompact(issue.issue_volume)}`}
           </span>
         </div>
       );
@@ -144,20 +165,30 @@ export function IssuesTable({
   items,
   emptyMessage = "Под выбранные фильтры выпусков нет.",
   defaultSorting = [{ id: "yield_net_percent", desc: true }],
+  sorting,
+  onSortingChange,
+  manualSorting = false,
 }: {
   items: IssueListItem[];
   emptyMessage?: string;
   defaultSorting?: SortingState;
+  /** Управляемое состояние сортировки (для серверной сортировки). */
+  sorting?: SortingState;
+  onSortingChange?: OnChangeFn<SortingState>;
+  /** `true` — порядок строк задаёт API, клиентская сортировка не применяется. */
+  manualSorting?: boolean;
 }) {
-  const [sorting, setSorting] = useState<SortingState>(defaultSorting);
+  const [localSorting, setLocalSorting] = useState<SortingState>(defaultSorting);
+  const isControlled = sorting !== undefined && onSortingChange !== undefined;
 
   const table = useReactTable({
     data: items,
     columns,
-    state: { sorting },
-    onSortingChange: setSorting,
+    state: { sorting: isControlled ? sorting : localSorting },
+    onSortingChange: isControlled ? onSortingChange : setLocalSorting,
+    manualSorting,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
+    ...(manualSorting ? {} : { getSortedRowModel: getSortedRowModel() }),
   });
 
   if (items.length === 0) {

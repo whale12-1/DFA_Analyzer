@@ -117,7 +117,9 @@
 
 - Реализация: `domain/xirr.py::xirr` — полностью в `Decimal` (бисекция + `ln/exp`)
 - Конвенция: ACT/365, приведение к дате приобретения
-- В API: `IssueListItem.yield_gross_percent`
+- В API: `IssueListItem.yield_gross_percent`, `yield_net_percent` (НДФЛ 13%),
+  `yield_net_15_percent` (НДФЛ 15%)
+- Хранение: `issue_metrics.gross_xirr`, `net_xirr_13`, `net_xirr_15`
 - Тесты: `tests/unit/test_xirr.py`
 
 ### YTM (доходность к погашению)
@@ -144,20 +146,77 @@
 за неликвидность ЦФА и кредитный риск платформы.
 
 - Расчёт: `domain/returns.py::spread_to_benchmark_bps`
-- Выбор бенчмарка: `services/metrics.py::select_benchmark` — облигация с ближайшей
-  датой погашения, при равенстве — более ликвидная
+- Выбор бенчмарка: `domain/benchmark.py::select_benchmark` — только торгуемые
+  бумаги с валидной YTM и непогашенным сроком; приоритет по ликвидности
+  (`high > medium > low`), затем по близости срока погашения к сроку ЦФА
 - Классификация: `domain/returns.py::classify_premium` →
   `negative_premium` (< −50 б.п.), `in_line` (< 150), `moderate_premium` (< 400),
   `high_premium` (< 800), `critical_premium` (≥ 800)
+- Поля: `issue_metrics.spread_to_moex_bps`, `moex_benchmark_secid`, `moex_benchmark_ytm`
 - В API: `IssueListItem.spread_to_benchmark_bps`, `benchmark_secid`, `premium_class`
-- Тесты: `tests/unit/test_returns.py`
+- Тесты: `tests/unit/test_returns.py`, `tests/unit/test_benchmark.py`
 
-### Индикативная ставка / ключевая ставка ЦБ
-База для флоатеров. Хранится как допущение (`assumed_key_rate`), пока нет
-интеграции с API ЦБ.
+### Кривая бескупонной доходности ОФЗ (G-curve)
+Набор точек «срок в годах → доходность» по государственным облигациям, который
+Мосбиржа публикует в ISS (`/iss/engines/stock/zcyc.json`, блок `yearyields`).
+Используется как безрисковая база для оценки премии ЦФА.
 
-- Поле: `dfa_issues.assumed_key_rate`
-- Настройка по умолчанию: `Settings.assumed_key_rate_percent` (16.50%)
+- Таблица: `ofz_yield_curve` (`curve_date`, `tenor_years`, `ytm`, `fetched_at`)
+- Загрузка: `ingestion/moex.py::sync_ofz_curve` (11 точек: 0.25 … 20 лет)
+- Интерполяция: `domain/ofz.py::interpolate_ofz_yield` — линейная между точками,
+  на краях кривой clamping к минимальному/максимальному сроку
+- Срок ЦФА: `years_to_maturity` = дни / 365 (ACT/365, как в XIRR)
+
+### G-spread (спред к ОФЗ)
+Разница между эффективной доходностью ЦФА и интерполированной доходностью ОФЗ
+сопоставимого срока, в базисных пунктах.
+
+- Расчёт: `domain/ofz.py::spread_to_ofz_bps` (на базе `spread_to_benchmark_bps`)
+- Поля: `issue_metrics.ofz_benchmark_ytm`, `issue_metrics.spread_to_ofz_bps`
+- В API: `IssueListItem.ofz_benchmark_ytm`, `spread_to_ofz_bps`
+- UI: колонка «Спред к ОФЗ» в скринере
+- Сортировка: `GET /api/v1/issues?sort_by=spread_to_ofz_bps&sort_dir=desc`
+  (SQL, `NULLS LAST` — выпуски без кривой уходят в конец)
+
+### Ликвидность облигации (`liquidity_tier`)
+Оценка того, насколько бумага пригодна как рыночный ориентир.
+
+- Поля: `moex_bonds.turnover_rub` (`VALTODAY`), `moex_bonds.num_trades`, `is_traded`
+- Правило (`ingestion/moex.py::liquidity_tier`): `high` — оборот ≥ 10 млн ₽ или
+  ≥ 100 сделок; `medium` — ≥ 1 млн ₽ или ≥ 10 сделок; иначе `low`
+- `is_traded = false` — бумага не торгуется/погашена: в бенчмарк не попадает
+
+### Ключевая ставка ЦБ (живая)
+Ставка Банка России, от которой считается купон флоатера (`КС + спред`).
+
+- Таблица: `cbr_key_rates` (`effective_date` PK, `rate`, `fetched_at`)
+- Загрузка: `ingestion/cbr.py::sync_key_rates` — SOAP `KeyRateXML` сервиса
+  `cbr.ru/DailyInfoWebServ`, хранятся только изменения ставки
+- Использование: `services/metrics.py::build_position` → `rescale_coupon_flows`
+  (даты графика сохраняются, пересчитываются суммы купонов)
+- Поле результата: `issue_metrics.cbr_key_rate_used`
+- Fallback без сети: `scripts/seed_data.py::FALLBACK_KEY_RATES` (снимок реальных
+  значений), затем `sync-market` заменяет их живыми
+
+### Материализованные метрики (`issue_metrics`)
+Таблица с готовыми метриками выпуска (XIRR, спреды, срок), пересчитываемая
+сервисом `services.metrics.recompute_metrics` после синхронизации источников.
+
+- Поля: `gross_xirr`, `net_xirr_13`, `net_xirr_15`, `days_to_maturity`,
+  `moex_benchmark_*`, `spread_to_moex_bps`, `ofz_benchmark_ytm`,
+  `spread_to_ofz_bps`, `computed_at`
+- Зачем: сортировка и пагинация в SQL, а не в памяти (ADR
+  [0004](adr/0004-materialized-issue-metrics.md))
+- Команды: `./scripts/dev.ps1 sync-market`, `./scripts/dev.ps1 recompute`
+
+### Запуск синхронизации (`sync_runs`)
+Запись о том, что источник синхронизировался: когда, с каким статусом и сколько
+записей обработано.
+
+- Таблица: `sync_runs` (`source`, `started_at`, `finished_at`, `status`, `records_processed`, `error_message`)
+- Источники: `cbr`, `moex`, `metrics`
+- В API: `GET /api/v1/meta/market` → `latest_syncs` (последний запуск по каждому источнику)
+- UI: шапка «Обновление данных»
 
 ---
 

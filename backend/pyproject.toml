@@ -13,6 +13,9 @@ dependencies = [
     "pydantic-settings>=2.7.0",
     "structlog>=24.4.0",
     "redis>=5.2.0",
+    # Официальный httpx (async) — единый HTTP-клиент коннекторов `ingestion/`
+    # (ЦБ РФ, MOEX ISS). Заменяет ошибочно добавленный `httpx2`.
+    "httpx>=0.28.0",
     # zoneinfo на Windows не имеет системной базы tzdata (Europe/Moscow)
     "tzdata>=2024.2",
 ]
@@ -27,13 +30,20 @@ dev = [
     "mypy>=1.13.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
-    "httpx2>=2.18.1",
 ]
 
 # Layout: backend/src/<package> — hatchling переносит пакеты в корень колеса,
 # поэтому импорты в коде короткие (`from domain.x import y`).
 [tool.hatch.build.targets.wheel]
-packages = ["src/api", "src/core", "src/db", "src/domain", "src/scripts", "src/services"]
+packages = [
+    "src/api",
+    "src/core",
+    "src/db",
+    "src/domain",
+    "src/ingestion",
+    "src/scripts",
+    "src/services",
+]
 
 # ---------------------------------------------------------------------------
 # Ruff — линтер + форматтер (единственный источник стиля)
@@ -77,7 +87,7 @@ ignore = [
 "src/scripts/*.py" = ["T20"] # CLI-скрипты печатают отчёт в консоль
 
 [tool.ruff.lint.isort]
-known-first-party = ["api", "core", "db", "domain", "scripts", "services"]
+known-first-party = ["api", "core", "db", "domain", "ingestion", "scripts", "services"]
 
 # ---------------------------------------------------------------------------
 # mypy — строгая типизация, корень импортов = src/

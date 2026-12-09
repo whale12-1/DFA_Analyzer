@@ -1,23 +1,25 @@
 # DFA Analyzer — анализатор и риск-монитор рынка ЦФА РФ
 
-Сквозной рабочий каркас (walking skeleton) коммерческого продукта для анализа
-цифровых финансовых активов (ЦФА): эффективная доходность до и после НДФЛ,
-премия за неликвидность к облигациям того же эмитента на Мосбирже, объяснимый
-риск-профиль эмитента.
+Коммерческий продукт для анализа цифровых финансовых активов (ЦФА): эффективная
+доходность до и после НДФЛ, G-spread к кривой ОФЗ, премия за неликвидность к
+облигациям того же эмитента на Мосбирже, объяснимый риск-профиль эмитента.
 
-**Статус:** этап 1 — фундамент. Реальные скраперы ОИС и LLM-извлечение ещё не
-подключены: работа идёт на реалистичных seed-данных (см. `docs/project-status.md`).
+**Статус:** этап 2А — рыночный фундамент. Подключены официальные API ЦБ РФ
+(ключевая ставка) и MOEX ISS (облигации эмитентов, кривая ОФЗ), метрики
+материализованы в БД, сортировка и пагинация выполняются в SQL. Скраперы ОИС,
+ГИР БО и LLM-извлечение — этап 2Б (см. `docs/project-status.md`).
 
 ## Что внутри
 
 | Слой | Технологии |
 | --- | --- |
-| Backend | Python 3.12, `uv`, FastAPI, SQLAlchemy 2.0 (async + asyncpg), Alembic, Pydantic v2, structlog |
-| Домен | чистая логика без I/O: ИНН, графики платежей, XIRR, НДФЛ, спред, риск-скоринг |
+| Backend | Python 3.12, `uv`, FastAPI, SQLAlchemy 2.0 (async + asyncpg), Alembic, Pydantic v2, structlog, httpx |
+| Домен | чистая логика без I/O: ИНН, графики платежей, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, спред, риск-скоринг |
+| Коннекторы | `ingestion/`: ЦБ РФ DailyInfo (SOAP), MOEX ISS (JSON), ретраи/backoff, контур Raw (sha256) |
 | Инфраструктура | PostgreSQL 16, Redis 7 (Docker Compose, healthcheck) |
 | Frontend | Next.js 16 (App Router), React 19, TypeScript `strict`, Tailwind CSS 4, TanStack Query, TanStack Table |
 | Контракт | OpenAPI из Pydantic → `openapi-typescript` → типы TS (единый источник правды) |
-| Качество | ruff, mypy `--strict`, pytest (66 тестов), eslint, `tsc --noEmit`, `next build` |
+| Качество | ruff, mypy `--strict`, pytest (127 тестов, включая интеграционные на PostgreSQL), eslint, `tsc --noEmit`, `next build` |
 
 ## Быстрый старт (3 команды)
 
@@ -32,6 +34,13 @@ Copy-Item .env.example .env          # 1. конфигурация
 ```powershell
 ./scripts/dev.ps1 backend     # API   -> http://127.0.0.1:8000/docs
 ./scripts/dev.ps1 frontend    # Web   -> http://localhost:3000
+```
+
+Живые рыночные данные (ЦБ РФ + MOEX ISS) подтягиваются одной командой:
+
+```powershell
+./scripts/dev.ps1 sync-market        # ЦБ РФ → MOEX ISS → пересчёт метрик
+./scripts/dev.ps1 recompute          # только пересчёт метрик (без сети)
 ```
 
 Первичная установка зависимостей (один раз):
@@ -76,6 +85,27 @@ cd frontend; npm install; cd ..
 | `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8000` | адрес API для браузера |
 | `API_BASE_URL` | `http://localhost:8000` | адрес API для SSR (в Docker — внутренний) |
 | `FRONTEND_PORT` | `3000` | порт Next.js |
+| `MARKET_HTTP_TIMEOUT_SECONDS` | `25` | таймаут запроса к ЦБ РФ / MOEX ISS |
+| `MARKET_HTTP_MAX_RETRIES` | `3` | повторы при сетевой ошибке / 429 / 5xx |
+| `MARKET_HTTP_BACKOFF_SECONDS` | `0.7` | базовая пауза экспоненциального backoff |
+| `MARKET_HTTP_VERIFY_TLS` | `true` | проверка TLS (отключать только осознанно) |
+| `MARKET_HTTP_CA_BUNDLE` | — | PEM с дополнительным корневым сертификатом (см. ниже) |
+| `CBR_KEY_RATE_HISTORY_DAYS` | `730` | глубина истории ключевой ставки |
+| `MOEX_BONDS_PER_ISSUER` | `10` | сколько облигаций эмитента загружать |
+| `MOEX_REQUEST_PAUSE_SECONDS` | `0.15` | пауза между запросами к MOEX ISS |
+
+### TLS для iss.moex.com (важно на Windows)
+
+Цепочка сертификатов Мосбиржи выпущена УЦ Минцифры («Russian Trusted Root CA»),
+которого нет ни в `certifi`, ни в стандартном хранилище Windows. Без него запрос
+к `https://iss.moex.com` падает с `CERTIFICATE_VERIFY_FAILED`.
+
+1. Получите официальный корневой сертификат (например, с `gu-st.ru`).
+2. Положите PEM в `backend/certs/russian_trusted_root_ca.pem` (папка в `.gitignore`).
+3. Укажите в `.env`: `MARKET_HTTP_CA_BUNDLE=backend/certs/russian_trusted_root_ca.pem`.
+
+Сертификат **добавляется** к стандартному набору `certifi` — доверие к публичным
+корням не отключается. ЦБ РФ (`www.cbr.ru`) работает со стандартным набором.
 
 ## API
 
@@ -83,22 +113,26 @@ cd frontend; npm install; cd ..
 | --- | --- | --- |
 | GET | `/health/live` | liveness |
 | GET | `/health/ready` | readiness: `SELECT 1` в Postgres + `PING` в Redis |
-| GET | `/api/v1/issues` | скринер: фильтры (ОИС, тип купона, риск, доступность неквалам, поиск), сортировка, пагинация |
-| GET | `/api/v1/issuers/{inn}` | карточка эмитента: финансы, факторы риска, выпуски ЦФА, облигации MOEX |
+| GET | `/api/v1/issues` | скринер: фильтры, серверная сортировка (`sort_by`/`sort_dir`), `limit`/`offset`, `total` |
+| GET | `/api/v1/issuers/{inn}` | карточка эмитента: финансы, риски, выпуски ЦФА, живые облигации MOEX и выбранный бенчмарк |
 | GET | `/api/v1/meta/filters` | справочники для фильтров |
+| GET | `/api/v1/meta/market` | рыночная шапка: ключевая ставка ЦБ, кривая ОФЗ, статусы `sync_runs`, объёмы базы |
 
 Особенности контракта:
 
 - все денежные и процентные величины — **строки** (`"18.4200"`), чтобы клиенты не
   теряли точность в `number`;
-- доходность считается как **XIRR** в `Decimal` (ACT/365, эффективная годовая);
-- `spread_to_benchmark_bps` — премия «до налога» к YTM облигации эмитента
-  с ближайшей датой погашения (YTM Мосбиржи публикуется до НДФЛ).
+- доходность считается как **XIRR** в `Decimal` (ACT/365) и материализуется в
+  `issue_metrics` (`gross_xirr`, `net_xirr_13`, `net_xirr_15`);
+- `spread_to_benchmark_bps` — премия к YTM торгуемой облигации эмитента
+  (ликвидность → близость срока); `spread_to_ofz_bps` — G-spread к кривой ОФЗ;
+- сортировка с `NULLS LAST`: выпуски без бенчмарка/кривой не попадают в топ.
 
-Пример:
+Примеры:
 
 ```powershell
-curl.exe "http://127.0.0.1:8000/api/v1/issues?coupon_type=floater&sort_by=yield_net&sort_order=desc"
+curl.exe "http://127.0.0.1:8000/api/v1/issues?coupon_type=floater&sort_by=spread_to_ofz_bps&sort_dir=desc&limit=10"
+curl.exe "http://127.0.0.1:8000/api/v1/meta/market"
 ```
 
 ## Структура репозитория
@@ -110,18 +144,20 @@ curl.exe "http://127.0.0.1:8000/api/v1/issues?coupon_type=floater&sort_by=yield_
 ├── scripts/dev.ps1         все команды разработки
 ├── docker-compose.yml      PostgreSQL 16 + Redis 7
 ├── backend/
-│   ├── alembic/            001-я миграция и окружение (async)
-│   ├── src/domain/         ЧИСТАЯ логика: ИНН, графики, XIRR, НДФЛ, скоринг
+│   ├── alembic/            миграции 0001 (схема), 0002 (рынок и метрики)
+│   ├── certs/              локальные корневые сертификаты (в .gitignore)
+│   ├── src/domain/         ЧИСТАЯ логика: графики, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, скоринг
 │   ├── src/core/           config, logging, time (UTC/MSK), storage (FileStorage)
+│   ├── src/ingestion/      коннекторы ЦБ РФ и MOEX ISS, контур Raw, журнал sync_runs
 │   ├── src/db/             модели SQLAlchemy 2.0 и сессии
-│   ├── src/services/       сценарии: запросы, метрики, презентация
+│   ├── src/services/       сценарии: скринер (SQL), метрики, карточка, презентация
 │   ├── src/api/            FastAPI: роутеры, схемы, зависимости
-│   ├── src/scripts/        seed.py, export_openapi.py
-│   └── tests/unit/         юнит-тесты домена и smoke-тесты API
+│   ├── src/scripts/        seed.py, sync_market.py, recompute.py, export_openapi.py
+│   └── tests/              unit (парсеры/домен) + integration (PostgreSQL) + fixtures
 └── frontend/
     └── src/
         ├── app/            App Router: / и /issuers/[inn]
-        ├── components/     таблица выпусков, фильтры, бейджи
+        ├── components/     рыночная шапка, таблица выпусков, фильтры, бейджи
         ├── lib/            api-клиент и форматирование
         └── api/generated/  типы из OpenAPI (НЕ редактировать вручную)
 ```
@@ -130,12 +166,14 @@ curl.exe "http://127.0.0.1:8000/api/v1/issues?coupon_type=floater&sort_by=yield_
 
 ```powershell
 ./scripts/dev.ps1 help         # полный список
+./scripts/dev.ps1 sync-market  # ЦБ РФ → MOEX ISS → пересчёт метрик (живые данные)
+./scripts/dev.ps1 recompute    # пересчёт метрик без сети
 ./scripts/dev.ps1 check        # ruff + mypy + pytest + tsc --noEmit + eslint
 ./scripts/dev.ps1 check -WithBuild   # + next build
 ./scripts/dev.ps1 gen-api      # openapi.json -> TS-типы
 ./scripts/dev.ps1 status       # контейнеры, порты, количество строк в таблицах
 ./scripts/dev.ps1 reset        # пересоздать окружение с нуля
-cd frontend; npm run ui:check  # UI smoke-проверка в headless Chrome (22 проверки)
+cd frontend; npm run ui:check  # UI smoke-проверка в headless Chrome (34 проверки)
 ```
 
 ## Документация
@@ -143,15 +181,16 @@ cd frontend; npm run ui:check  # UI smoke-проверка в headless Chrome (2
 - [`docs/architecture.md`](docs/architecture.md) — карта модулей, поток данных, схема БД;
 - [`docs/domain-glossary.md`](docs/domain-glossary.md) — термины ЦФА и имена полей в коде;
 - [`docs/project-status.md`](docs/project-status.md) — что готово, что дальше;
-- [`docs/adr/`](docs/adr) — архитектурные решения (модульный монолит, тонкий Next.js, Decimal);
+- [`docs/adr/`](docs/adr) — архитектурные решения (монолит, тонкий Next.js, Decimal,
+  материализация метрик);
 - [`.clinerules/`](.clinerules) — обязательные правила для разработки.
 
 ## Ограничения текущего этапа
 
-- данные демонстрационные (`backend/src/scripts/seed_data.py`), скраперов нет;
-- сортировка по доходности/премии выполняется в памяти после расчёта домена
-  (объём мал; материализация метрик — этап 3);
-- `FileStorage` реализован только для локальной папки;
-- флоатеры моделируются по допущению о ключевой ставке (`assumed_key_rate`).
+- выпуски ЦФА берутся из seed-данных: скраперы ОИС и нормализатор — этап 2Б;
+- облигации MOEX ищутся по названию эмитента (ISS не индексирует ИНН в поиске);
+- синхронизация рыночных данных запускается вручную (`sync-market`), планировщик — этап 2В;
+- `issue_metrics` хранит текущий срез, истории доходностей пока нет;
+- `FileStorage` реализован только для локальной папки.
 
 Не является инвестиционной рекомендацией.

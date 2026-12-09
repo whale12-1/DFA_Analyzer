@@ -9,9 +9,10 @@
 domain/     ← чистая логика: математика, валидаторы, скоринг. НИКАКОГО I/O.
 core/       ← инфраструктурные примитивы: config, logging, time, storage (FileStorage)
 db/         ← SQLAlchemy 2.0 (async): модели, сессии; alembic живёт в backend/alembic/
+ingestion/  ← коннекторы официальных API (ЦБ РФ, MOEX ISS), контур Raw, sync_runs
 services/   ← прикладные сценарии: запросы к БД + вызовы домена + презентация
 api/        ← FastAPI: роутеры, схемы (Pydantic v2), зависимости, мидлварь
-scripts/    ← CLI: seed.py, export_openapi.py
+scripts/    ← CLI: seed.py, sync_market.py, recompute.py, export_openapi.py
 ```
 
 **Разрешённые направления импортов (сверху вниз, не наоборот):**
@@ -20,15 +21,17 @@ scripts/    ← CLI: seed.py, export_openapi.py
 api → services → db → domain
 api → core            (настройки, логи, хранилище)
 services → domain     (расчёты, типы)
+ingestion → db, core, domain (пишет нормализованные рыночные таблицы)
 db → domain           (перечисления CouponType/FlowType/RiskLevel)
-scripts → api, services, db, core, domain
+scripts → api, services, ingestion, db, core, domain
 ```
 
 **Запрещено:**
 
 - `domain` не импортирует `sqlalchemy`, `fastapi`, `httpx`, `redis`, `asyncpg`,
-  `api.*`, `db.*`, `services.*`, `core.config`;
+  `api.*`, `db.*`, `services.*`, `ingestion.*`, `core.config`;
 - `db` не импортирует `fastapi` и `api.*`;
+- `ingestion` не импортирует `fastapi`, `api.*`, `services.*`;
 - `services` не импортирует `fastapi` (кроме случаев, когда сервис возвращает
   HTTPException — так делать не нужно: HTTP-специфика живёт в `api/routers`);
 - бизнес-расчёт, живущий в роутере или в ORM-модели (расчёты — только в `domain`).

@@ -50,6 +50,27 @@ class Settings(BaseSettings):
     storage_backend: Literal["local", "s3"] = "local"
     storage_dir: Path = BACKEND_DIR.parent / "storage"
 
+    # --- Внешние рыночные источники (ЦБ РФ DailyInfo, MOEX ISS) ---
+    #: Таймаут одного HTTP-запроса коннекторов, секунды.
+    market_http_timeout_seconds: float = 25.0
+    #: Сколько раз повторять запрос при сетевой ошибке / 429 / 5xx.
+    market_http_max_retries: int = 3
+    #: Базовая пауза экспоненциального backoff между попытками, секунды.
+    market_http_backoff_seconds: float = 0.7
+    #: Явный User-Agent: официальные API просят идентифицировать клиента.
+    market_http_user_agent: str = "DFA-Analyzer/0.1 (+https://example.local/dfa-analyzer)"
+    #: Проверять TLS-сертификат. Отключать только осознанно (dev, самоподписанный прокси).
+    market_http_verify_tls: bool = True
+    #: Дополнительный CA-bundle (PEM). Нужен для iss.moex.com на чистом Windows:
+    #: цепочка Мосбиржи выпущена УЦ Минцифры («Russian Trusted Root CA»).
+    market_http_ca_bundle: Path | None = None
+    #: Глубина истории ключевой ставки при синхронизации, дней.
+    cbr_key_rate_history_days: int = 730
+    #: Сколько облигаций эмитента максимум загружать из MOEX ISS.
+    moex_bonds_per_issuer: int = 10
+    #: Пауза между запросами к MOEX ISS (вежливость к бесплатному API), секунды.
+    moex_request_pause_seconds: float = 0.15
+
     # --- Финансовые константы (используются в расчётах и подписях UI) ---
     ndfl_base_rate: Decimal = Decimal("0.13")
     ndfl_progressive_rate: Decimal = Decimal("0.15")
@@ -69,6 +90,15 @@ class Settings(BaseSettings):
         if not directory.is_absolute():
             directory = (REPO_ROOT / directory).resolve()
         return directory
+
+    @property
+    def resolved_market_ca_bundle(self) -> Path | None:
+        """Абсолютный путь к дополнительному CA-bundle (если задан и существует)."""
+        bundle = self.market_http_ca_bundle
+        if bundle is None:
+            return None
+        path = bundle if bundle.is_absolute() else (REPO_ROOT / bundle)
+        return path if path.is_file() else None
 
     @property
     def database_dsn(self) -> str:

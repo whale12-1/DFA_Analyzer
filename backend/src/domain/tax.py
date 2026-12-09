@@ -91,6 +91,42 @@ def net_position(position: InvestmentPosition) -> InvestmentPosition:
     )
 
 
+def net_receipts_flat(position: InvestmentPosition, *, rate: Decimal) -> tuple[CashFlow, ...]:
+    """Выплаты после НДФЛ по **плоской** ставке (сценарии 13% и 15% без прогрессии).
+
+    Используется для материализованных метрик ``net_xirr_13`` / ``net_xirr_15``:
+    инвестор видит доходность при обеих граничных ставках и сам оценивает, в какую
+    ступень прогрессии попадёт его доход. Налоговая база — та же, что и в
+    :func:`net_receipts` (купон целиком, погашение — только дисконт).
+    """
+    flat_rate = ensure_decimal(rate, field="rate")
+    if not ZERO <= flat_rate <= 1:
+        msg = f"Ставка НДФЛ должна быть долей в [0, 1], получено {flat_rate}"
+        raise ValueError(msg)
+    invested = position.invested_amount
+    result: list[CashFlow] = []
+    for flow in sorted(position.receipts, key=lambda item: item.payment_date):
+        taxable = _taxable_base(flow, invested_amount=invested)
+        tax = (taxable * flat_rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        result.append(
+            CashFlow(
+                payment_date=flow.payment_date,
+                amount=flow.amount - tax,
+                flow_type=flow.flow_type,
+            )
+        )
+    return tuple(result)
+
+
+def net_position_flat(position: InvestmentPosition, *, rate: Decimal) -> InvestmentPosition:
+    """Позиция после НДФЛ по плоской ставке (``13%`` или ``15%``)."""
+    return InvestmentPosition(
+        invested_amount=position.invested_amount,
+        acquisition_date=position.acquisition_date,
+        receipts=net_receipts_flat(position, rate=rate),
+    )
+
+
 def tax_burden_by_date(position: InvestmentPosition) -> Mapping[date, Decimal]:
     """Справочно: сумма удержанного налога по датам выплат."""
     gross = {flow.payment_date: flow.amount for flow in position.receipts}

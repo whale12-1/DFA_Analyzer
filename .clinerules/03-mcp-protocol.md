@@ -36,17 +36,26 @@ ad-hoc скрипты.
 
 ```sql
 -- Схема применилась, дрейфа нет
-select version_num from alembic_version;                 -- ожидается 0001
+select version_num from alembic_version;                 -- ожидается 0002
 -- Сидирование идемпотентно
 select count(*) from issuers;            -- 4
 select count(*) from dfa_issues;         -- 5
 select count(*) from cashflows;          -- 21
-select count(*) from moex_bonds;         -- 3
-select count(*) from raw_documents;      -- 3
+select count(*) from moex_bonds;         -- 4 (демо + живые), is_traded=1 → 1
+select count(*) from raw_documents;      -- seed 3 + живые снимки ЦБ/MOEX
+select count(*) from cbr_key_rates;      -- ~11 изменений ставки за 2 года
+select count(*) from ofz_yield_curve;    -- 11 точек на дату кривой
+select count(*) from issue_metrics;      -- = числу выпусков (5)
+select source, status, records_processed from sync_runs order by started_at desc limit 6;
 -- График выплат выпуска
 select i.external_id, c.payment_date, c.flow_type, c.amount
 from dfa_issues i join cashflows c on c.issue_id = i.id
 where i.external_id = 'ATZ-NN-01-2026' order by c.payment_date;
+-- Материализованные метрики и спреды
+select i.external_id, m.cbr_key_rate_used, m.gross_xirr, m.net_xirr_13,
+       m.moex_benchmark_secid, m.spread_to_moex_bps, m.spread_to_ofz_bps
+from issue_metrics m join dfa_issues i on i.id = m.issue_id
+order by m.spread_to_ofz_bps desc nulls last;
 -- Кириллический поиск работает (locale C.UTF-8)
 select lower('СЕВЕРСТАЛЬ');               -- северсталь
 ```
@@ -65,12 +74,15 @@ select lower('СЕВЕРСТАЛЬ');               -- северсталь
 **Чек-лист для скринера `/`:**
 
 1. `browser_navigate` → `http://localhost:3000/`;
-2. `browser_snapshot` — таблица отрисована, строки совпадают с API
-   (`curl http://127.0.0.1:8000/api/v1/issues`);
+2. `browser_snapshot` — рыночная шапка (ключевая ставка ЦБ и время синхронизаций),
+   таблица отрисована, строки совпадают с API (`curl http://127.0.0.1:8000/api/v1/issues`);
 3. фильтры: сменить ОИС/тип купона/риск → число строк меняется;
-4. сортировка по доходности: клик по заголовку → порядок меняется;
-5. переход на карточку эмитента → `/issuers/<inn>` открывается;
-6. `browser_console_messages(level="error")` — **пусто** (ни ошибок, ни
+4. серверная сортировка: клик по «Доходность»/«Спред к ОФЗ» → порядок меняется
+   (в запросе меняются `sort_by`/`sort_dir`; `NULLS LAST` — строки без бенчмарка
+   в конце);
+5. пагинация: счётчик «строки 1–N из M», кнопки «Назад»/«Вперёд» работают;
+6. переход на карточку эмитента → `/issuers/<inn>` открывается;
+7. `browser_console_messages(level="error")` — **пусто** (ни ошибок, ни
    предупреждений React о key/hydration).
 
 **Чек-лист для карточки `/issuers/[inn]`:**
@@ -78,8 +90,10 @@ select lower('СЕВЕРСТАЛЬ');               -- северсталь
 1. заголовок содержит имя эмитента и ИНН;
 2. блок финансов показывает год и показатели;
 3. причины риска перечислены;
-4. таблица сравнения содержит и ЦФА, и облигации Мосбиржи;
-5. `generateMetadata` работает: в `<title>` — имя эмитента (проверяется через
+4. таблица выпусков содержит и ЦФА, и спред к ОФЗ;
+5. блок облигаций MOEX: тикер, YTM, погашение, ликвидность (оборот/сделки),
+   время обновления, подсветка выбранного бенчмарка и отметка «не торгуется»;
+6. `generateMetadata` работает: в `<title>` — имя эмитента (проверяется через
    `browser_snapshot` или `curl` HTML).
 
 **Правила:**
@@ -92,7 +106,7 @@ select lower('СЕВЕРСТАЛЬ');               -- северсталь
 проверку из репозитория:
 
 ```powershell
-cd frontend; npm run ui:check      # headless Chrome через Playwright, 22 проверки
+cd frontend; npm run ui:check      # headless Chrome через Playwright, 34 проверки
 ```
 
 Скрипт `frontend/scripts/ui-check.mjs` проверяет рендер данных из БД, сортировку,

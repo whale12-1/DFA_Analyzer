@@ -82,6 +82,25 @@ class MoexBondSeed:
     ytm: Decimal
     maturity_date: date
     liquidity_tier: LiquidityTier
+    turnover_rub: Decimal | None = None
+    num_trades: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KeyRateSeed:
+    """Строка истории ключевой ставки ЦБ РФ."""
+
+    effective_date: date
+    rate: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class OfzCurveSeed:
+    """Точка кривой бескупонной доходности ОФЗ."""
+
+    curve_date: date
+    tenor_years: Decimal
+    ytm: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,6 +290,8 @@ MOEX_BONDS: tuple[MoexBondSeed, ...] = (
         ytm=Decimal("16.100000"),
         maturity_date=date(2028, 6, 15),
         liquidity_tier=LiquidityTier.HIGH,
+        turnover_rub=Decimal("48200000.00"),
+        num_trades=312,
     ),
     MoexBondSeed(
         secid="CHMF02",
@@ -279,6 +300,8 @@ MOEX_BONDS: tuple[MoexBondSeed, ...] = (
         ytm=Decimal("16.850000"),
         maturity_date=date(2027, 11, 20),
         liquidity_tier=LiquidityTier.HIGH,
+        turnover_rub=Decimal("21700000.00"),
+        num_trades=148,
     ),
     MoexBondSeed(
         secid="GAZP10",
@@ -287,7 +310,44 @@ MOEX_BONDS: tuple[MoexBondSeed, ...] = (
         ytm=Decimal("15.400000"),
         maturity_date=date(2029, 2, 10),
         liquidity_tier=LiquidityTier.MEDIUM,
+        turnover_rub=Decimal("4300000.00"),
+        num_trades=42,
     ),
+)
+
+# ---------------------------------------------------------------------------
+# Fallback рыночных данных: локальный старт без интернета
+# ---------------------------------------------------------------------------
+# Снимок реальных значений на дату этапа 2А (ключевая ставка ЦБ РФ — изменения
+# 2026 года, кривая ОФЗ — MOEX ISS zcyc). Заполняется только при пустых таблицах,
+# затем `./scripts/dev.ps1 sync-market` заменяет эти данные живыми.
+FALLBACK_KEY_RATES: tuple[KeyRateSeed, ...] = (
+    KeyRateSeed(effective_date=date(2026, 4, 27), rate=Decimal("14.500000")),
+    KeyRateSeed(effective_date=date(2026, 6, 22), rate=Decimal("14.250000")),
+    KeyRateSeed(effective_date=date(2026, 7, 27), rate=Decimal("14.000000")),
+)
+
+FALLBACK_OFZ_CURVE_DATE = date(2026, 12, 9)
+
+FALLBACK_OFZ_CURVE: tuple[OfzCurveSeed, ...] = tuple(
+    OfzCurveSeed(
+        curve_date=FALLBACK_OFZ_CURVE_DATE,
+        tenor_years=Decimal(tenor),
+        ytm=Decimal(value),
+    )
+    for tenor, value in (
+        ("0.25", "14.7825"),
+        ("0.50", "14.6377"),
+        ("0.75", "14.6258"),
+        ("1.00", "14.6974"),
+        ("2.00", "15.2931"),
+        ("3.00", "15.8927"),
+        ("5.00", "16.6896"),
+        ("7.00", "17.0986"),
+        ("10.00", "17.3533"),
+        ("15.00", "17.4735"),
+        ("20.00", "17.5363"),
+    )
 )
 
 # ---------------------------------------------------------------------------

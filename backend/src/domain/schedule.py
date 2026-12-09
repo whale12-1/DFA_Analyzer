@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
@@ -153,6 +154,69 @@ def floater_rate_percent(
     key_rate = ensure_decimal(key_rate_percent, field="key_rate_percent")
     spread = ensure_decimal(spread_percent, field="spread_percent")
     return key_rate + spread
+
+
+def rescale_coupon_flows(
+    flows: Sequence[CashFlow],
+    *,
+    nominal: Decimal | int | str,
+    annual_rate_percent: Decimal | int | str,
+    acquisition_date: date,
+) -> tuple[CashFlow, ...]:
+    """Пересчитать купонные выплаты под новую ставку, сохранив даты графика.
+
+    Используется для флоатеров: живая ключевая ставка ЦБ меняет размер купонов,
+    но не календарь выплат (он уже нормализован с переносами на рабочий день и
+    при необходимости обрезан по call-опциону). Погашение остаётся неизменным.
+
+    Купон за период = номинал × ставка × (фактические дни периода / 365), ровно
+    та же конвенция, что и в :func:`build_coupon_schedule`.
+    """
+    par = ensure_decimal(nominal, field="nominal")
+    if par <= ZERO:
+        msg = f"Номинал должен быть положительным, получено {par}"
+        raise ScheduleError(msg)
+    rate = percent_to_fraction(ensure_decimal(annual_rate_percent, field="annual_rate_percent"))
+    if rate < ZERO:
+        msg = f"Ставка купона не может быть отрицательной: {annual_rate_percent}"
+        raise ScheduleError(msg)
+
+    ordered = sorted(
+        flows, key=lambda flow: (flow.payment_date, 0 if flow.flow_type is FlowType.COUPON else 1)
+    )
+    previous = acquisition_date
+    result: list[CashFlow] = []
+    for flow in ordered:
+        if flow.payment_date < acquisition_date:
+            msg = (
+                "Выплата не может быть раньше даты приобретения: "
+                f"{flow.payment_date} < {acquisition_date}"
+            )
+            raise ScheduleError(msg)
+        if flow.flow_type is FlowType.COUPON:
+            days = (flow.payment_date - previous).days
+            amount = quantize_money(par * rate * Decimal(days) / DAYS_IN_YEAR)
+            if amount > ZERO:
+                result.append(
+                    CashFlow(
+                        payment_date=flow.payment_date,
+                        amount=amount,
+                        flow_type=FlowType.COUPON,
+                    )
+                )
+        else:
+            result.append(
+                CashFlow(
+                    payment_date=flow.payment_date,
+                    amount=quantize_money(flow.amount),
+                    flow_type=FlowType.REDEMPTION,
+                )
+            )
+        previous = flow.payment_date
+    if not result:  # pragma: no cover - защита от вырожденного набора
+        msg = "После пересчёта не осталось ни одной выплаты"
+        raise ScheduleError(msg)
+    return tuple(result)
 
 
 def placement_investment(

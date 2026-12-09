@@ -24,6 +24,8 @@ htmlcov/
 storage/
 !storage/.gitkeep
 backend/storage/
+# Дополнительные корневые сертификаты (получаются локально, см. README)
+backend/certs/
 *.log
 logs/
 

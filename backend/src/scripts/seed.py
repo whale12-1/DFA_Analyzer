@@ -29,7 +29,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import get_settings
 from core.logging import configure_logging
 from core.storage import FileStorage, dump_payload, get_file_storage, make_storage_key
-from db.models import CashFlowRecord, DfaIssue, Issuer, IssuerFinancial, MoexBond, RawDocument
+from core.time import moscow_today, now_utc
+from db.models import (
+    CashFlowRecord,
+    CbrKeyRate,
+    DfaIssue,
+    Issuer,
+    IssuerFinancial,
+    MoexBond,
+    OfzYieldCurve,
+    RawDocument,
+)
 from db.session import create_engine, create_session_factory, session_scope
 from domain.cashflow import CashFlow
 from domain.inn import validate_inn
@@ -37,6 +47,8 @@ from domain.schedule import build_coupon_schedule, build_discount_schedule, floa
 from domain.scoring import IssuerRiskInput, assess_issuer_risk
 from domain.types import CouponType, FlowType, RiskLevel
 from scripts.seed_data import (
+    FALLBACK_KEY_RATES,
+    FALLBACK_OFZ_CURVE,
     ISSUERS,
     ISSUES,
     MOEX_BONDS,
@@ -45,6 +57,7 @@ from scripts.seed_data import (
     IssueSeed,
     RawDocumentSeed,
 )
+from services.metrics import recompute_metrics
 
 logger = structlog.get_logger(__name__)
 
@@ -65,6 +78,9 @@ class SeedReport:
     moex_bonds_upserted: int = 0
     raw_documents_created: int = 0
     raw_documents_skipped: int = 0
+    key_rates_inserted: int = 0
+    ofz_points_inserted: int = 0
+    metrics_written: int = 0
 
     def as_lines(self) -> list[str]:
         """Человекочитаемый отчёт."""
@@ -81,6 +97,11 @@ class SeedReport:
                 f"сырые документы: новых {self.raw_documents_created}, "
                 f"уже было {self.raw_documents_skipped}"
             ),
+            (
+                "рыночный fallback: ключевых ставок "
+                f"{self.key_rates_inserted}, точек кривой ОФЗ {self.ofz_points_inserted}"
+            ),
+            f"материализованные метрики: {self.metrics_written}",
         ]
 
 
@@ -292,6 +313,9 @@ async def _upsert_moex_bonds(session: AsyncSession, report: SeedReport) -> None:
                     ytm=bond.ytm,
                     maturity_date=bond.maturity_date,
                     liquidity_tier=bond.liquidity_tier,
+                    is_traded=True,
+                    turnover_rub=bond.turnover_rub,
+                    num_trades=bond.num_trades,
                 )
             )
         else:
@@ -300,7 +324,45 @@ async def _upsert_moex_bonds(session: AsyncSession, report: SeedReport) -> None:
             existing.ytm = bond.ytm
             existing.maturity_date = bond.maturity_date
             existing.liquidity_tier = bond.liquidity_tier
+            existing.is_traded = True
+            existing.turnover_rub = bond.turnover_rub
+            existing.num_trades = bond.num_trades
         report.moex_bonds_upserted += 1
+
+
+async def _ensure_market_fallback(session: AsyncSession, report: SeedReport) -> None:
+    """Заполнить ключевую ставку и кривую ОФЗ, если таблицы пусты.
+
+    Нужно, чтобы локальный запуск без интернета работал «из коробки»: метрики
+    считаются от этих значений, а `./scripts/dev.ps1 sync-market` позже заменит
+    их живыми данными ЦБ РФ и MOEX ISS.
+    """
+    fetched_at = now_utc()
+    has_key_rates = await session.scalar(select(CbrKeyRate.effective_date).limit(1))
+    if has_key_rates is None:
+        for point in FALLBACK_KEY_RATES:
+            session.add(
+                CbrKeyRate(
+                    effective_date=point.effective_date,
+                    rate=point.rate,
+                    fetched_at=fetched_at,
+                )
+            )
+            report.key_rates_inserted += 1
+
+    has_curve = await session.scalar(select(OfzYieldCurve.curve_date).limit(1))
+    if has_curve is None:
+        for curve_point in FALLBACK_OFZ_CURVE:
+            session.add(
+                OfzYieldCurve(
+                    curve_date=curve_point.curve_date,
+                    tenor_years=curve_point.tenor_years,
+                    ytm=curve_point.ytm,
+                    fetched_at=fetched_at,
+                )
+            )
+            report.ofz_points_inserted += 1
+    await session.flush()
 
 
 async def _upsert_raw_document(
@@ -354,6 +416,11 @@ async def seed_all(session: AsyncSession, storage: FileStorage) -> SeedReport:
 
     for document_seed in RAW_DOCUMENTS:
         await _upsert_raw_document(session, storage, document_seed, report)
+
+    await _ensure_market_fallback(session, report)
+
+    metrics_report = await recompute_metrics(session, as_of=moscow_today())
+    report.metrics_written = metrics_report.metrics_written
 
     return report
 

@@ -3,10 +3,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RiskBadge } from "@/components/badges";
 import { IssuesTable } from "@/components/issues-table";
+import { MarketHeader } from "@/components/market-header";
 import { fetchIssuer, type IssuerCardResponse } from "@/lib/api";
 import {
+  LIQUIDITY_LABELS,
   RISK_LEVEL_LABELS,
   formatDate,
+  formatDateTime,
   formatMoney,
   formatMoneyCompact,
   formatPercent,
@@ -84,6 +87,8 @@ export default async function IssuerPage({ params }: PageProps) {
         <span aria-hidden="true"> / </span>
         <span className="text-foreground">{issuer.short_name ?? issuer.name}</span>
       </nav>
+
+      <MarketHeader />
 
       <header className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -210,7 +215,7 @@ export default async function IssuerPage({ params }: PageProps) {
           </p>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-            <table className="w-full min-w-[520px] text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead className="bg-surface-muted">
                 <tr className="text-left text-xs text-muted uppercase">
                   <th className="px-3 py-2 font-semibold">SECID</th>
@@ -218,20 +223,60 @@ export default async function IssuerPage({ params }: PageProps) {
                   <th className="px-3 py-2 font-semibold">YTM</th>
                   <th className="px-3 py-2 font-semibold">Погашение</th>
                   <th className="px-3 py-2 font-semibold">Ликвидность</th>
+                  <th className="px-3 py-2 font-semibold">Обновлено</th>
                 </tr>
               </thead>
               <tbody>
-                {issuer.moex_bonds.map((bond) => (
-                  <tr key={bond.secid} className="border-t border-line">
-                    <td className="px-3 py-2 font-mono text-xs">{bond.secid}</td>
-                    <td className="px-3 py-2">{bond.short_name}</td>
-                    <td className="tabular px-3 py-2 font-semibold">
-                      {formatPercent(bond.ytm_percent)}
-                    </td>
-                    <td className="tabular px-3 py-2">{formatDate(bond.maturity_date)}</td>
-                    <td className="px-3 py-2 text-xs text-muted">{bond.liquidity_tier}</td>
-                  </tr>
-                ))}
+                {issuer.moex_bonds.map((bond) => {
+                  const benchmarkFor = bond.benchmark_for ?? [];
+                  const isBenchmark = benchmarkFor.length > 0;
+                  return (
+                    <tr
+                      key={bond.secid}
+                      className={`border-t border-line ${isBenchmark ? "bg-risk-low-bg/40" : ""}`}
+                    >
+                      <td className="px-3 py-2 align-top">
+                        <div className="flex flex-col gap-1">
+                          <span className="font-mono text-xs">{bond.secid}</span>
+                          {isBenchmark ? (
+                            <span
+                              className="w-fit rounded bg-risk-low-bg px-1.5 py-0.5 text-[11px] font-medium text-risk-low ring-1 ring-inset ring-risk-low/30"
+                              title={`Бенчмарк для выпусков: ${benchmarkFor.join(", ")}`}
+                            >
+                              бенчмарк ЦФА
+                            </span>
+                          ) : null}
+                          {bond.is_traded ? null : (
+                            <span className="w-fit rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line">
+                              не торгуется
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 align-top">{bond.short_name}</td>
+                      <td className="tabular px-3 py-2 align-top font-semibold">
+                        {formatPercent(bond.ytm_percent)}
+                      </td>
+                      <td className="tabular px-3 py-2 align-top">
+                        {formatDate(bond.maturity_date)}
+                      </td>
+                      <td className="px-3 py-2 align-top text-xs text-muted">
+                        <div className="flex flex-col gap-0.5">
+                          <span>{LIQUIDITY_LABELS[bond.liquidity_tier] ?? bond.liquidity_tier}</span>
+                          <span className="tabular">
+                            {formatMoneyCompact(bond.turnover_rub)}
+                            {bond.num_trades === null || bond.num_trades === undefined
+                              ? ""
+                              : ` · ${bond.num_trades} сделок`}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="tabular px-3 py-2 align-top text-xs text-muted">
+                        {formatDateTime(bond.updated_at)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -62,3 +62,19 @@ class PremiumClass(StrEnum):
     MODERATE = "moderate_premium"  # 150..399 б.п.
     INLINE = "in_line"  # -50..149 б.п.
     NEGATIVE = "negative_premium"  # < -50 б.п. (ЦФА дешевле облигации)
+
+
+class SyncStatus(StrEnum):
+    """Статус запуска синхронизации с источником (`sync_runs.status`)."""
+
+    RUNNING = "running"
+    SUCCESS = "success"
+    FAILED = "failed"
+
+
+class MarketSource(StrEnum):
+    """Идентификаторы источников рыночных данных в `sync_runs.source`."""
+
+    CBR = "cbr"
+    MOEX = "moex"
+    METRICS = "metrics"

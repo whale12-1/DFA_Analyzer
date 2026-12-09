@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "DFA Analyzer API",
-    "description": "API анализатора и риск-монитора рынка цифровых финансовых активов (ЦФА) РФ.\n\n**Что внутри:**\n\n* скринер выпусков ЦФА: доходность (XIRR) до и после НДФЛ, премия к облигации\n  того же эмитента на Мосбирже;\n* карточка эмитента: финансы (ГИР БО), объяснимые факторы риска, все выпуски ЦФА\n  и облигации для сравнения;\n* health-check с реальной проверкой PostgreSQL и Redis.\n\n**Контракт:** этот OpenAPI — единый источник правды. Типы для фронтенда\nгенерируются командой `./scripts/dev.ps1 gen-api` и не редактируются вручную.",
+    "description": "API анализатора и риск-монитора рынка цифровых финансовых активов (ЦФА) РФ.\n\n**Что внутри:**\n\n* скринер выпусков ЦФА: доходность (XIRR) до и после НДФЛ, G-spread к кривой ОФЗ,\n  премия к облигации того же эмитента на Мосбирже, серверные сортировка и пагинация;\n* карточка эмитента: финансы (ГИР БО), объяснимые факторы риска, все выпуски ЦФА\n  и живые облигации Мосбиржи с выбранным бенчмарком;\n* рыночная сводка: ключевая ставка ЦБ РФ, кривая ОФЗ и статусы синхронизаций;\n* health-check с реальной проверкой PostgreSQL и Redis.\n\n**Контракт:** этот OpenAPI — единый источник правды. Типы для фронтенда\nгенерируются командой `./scripts/dev.ps1 gen-api` и не редактируются вручную.",
     "contact": {
       "name": "DFA Analyzer",
       "url": "https://example.local/dfa-analyzer"
@@ -66,7 +66,7 @@
           "issues"
         ],
         "summary": "Скринер выпусков ЦФА",
-        "description": "Возвращает выпуски ЦФА с рассчитанной эффективной доходностью (XIRR до и после НДФЛ) и премией к доходности облигации того же эмитента на Мосбирже. Фильтры: ОИС, тип купона, уровень риска, доступность неквалифицированным инвесторам, поиск по эмитенту/названию. Сортировка — по доходности, премии, сроку или объёму.",
+        "description": "Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ).",
         "operationId": "list_issues_api_v1_issues_get",
         "parameters": [
           {
@@ -165,23 +165,22 @@
             "required": false,
             "schema": {
               "enum": [
-                "yield_net",
-                "yield_gross",
-                "premium_bps",
+                "gross_xirr",
+                "net_xirr_13",
+                "spread_to_ofz_bps",
+                "spread_to_moex_bps",
                 "maturity_date",
-                "issue_volume",
-                "issuer_name",
-                "coupon_rate"
+                "risk_level"
               ],
               "type": "string",
               "description": "Поле сортировки",
-              "default": "yield_net",
+              "default": "net_xirr_13",
               "title": "Sort By"
             },
             "description": "Поле сортировки"
           },
           {
-            "name": "sort_order",
+            "name": "sort_dir",
             "in": "query",
             "required": false,
             "schema": {
@@ -192,7 +191,7 @@
               "type": "string",
               "description": "Направление сортировки",
               "default": "desc",
-              "title": "Sort Order"
+              "title": "Sort Dir"
             },
             "description": "Направление сортировки"
           },
@@ -217,11 +216,11 @@
             "schema": {
               "type": "integer",
               "minimum": 0,
-              "description": "Смещение",
+              "description": "Смещение от начала выборки",
               "default": 0,
               "title": "Offset"
             },
-            "description": "Смещение"
+            "description": "Смещение от начала выборки"
           }
         ],
         "responses": {
@@ -304,6 +303,28 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IssueFiltersResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/meta/market": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "summary": "Рыночная сводка (шапка UI)",
+        "description": "Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics) и объёмы базы.",
+        "operationId": "get_market_meta_api_v1_meta_market_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketMetaResponse"
                 }
               }
             }
@@ -598,14 +619,52 @@
             "$ref": "#/components/schemas/ValidationStatus"
           },
           "yield_gross_percent": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Yield Gross Percent",
             "description": "Эффективная доходность (XIRR) до НДФЛ, %"
           },
           "yield_net_percent": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Yield Net Percent",
-            "description": "Эффективная доходность (XIRR) после НДФЛ, %"
+            "description": "Эффективная доходность (XIRR) после НДФЛ 13%, %"
+          },
+          "yield_net_15_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yield Net 15 Percent",
+            "description": "Эффективная доходность (XIRR) после НДФЛ 15%, %"
+          },
+          "days_to_maturity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Maturity",
+            "description": "Дней до погашения на момент расчёта метрик"
           },
           "benchmark_secid": {
             "anyOf": [
@@ -617,7 +676,7 @@
               }
             ],
             "title": "Benchmark Secid",
-            "description": "Облигация-бенчмарк на Мосбирже"
+            "description": "Облигация-бенчмарк эмитента на Мосбирже"
           },
           "benchmark_ytm_percent": {
             "anyOf": [
@@ -642,6 +701,30 @@
             ],
             "title": "Spread To Benchmark Bps",
             "description": "Премия ЦФА к облигации эмитента, базисные пункты"
+          },
+          "ofz_benchmark_ytm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofz Benchmark Ytm",
+            "description": "Интерполированная доходность ОФЗ сопоставимого срока (G-curve), %"
+          },
+          "spread_to_ofz_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread To Ofz Bps",
+            "description": "G-spread ЦФА к кривой ОФЗ, базисные пункты"
           },
           "premium_class": {
             "anyOf": [
@@ -673,9 +756,7 @@
           "maturity_date",
           "is_qualified_only",
           "has_call_option",
-          "validation_status",
-          "yield_gross_percent",
-          "yield_net_percent"
+          "validation_status"
         ],
         "title": "IssueListItem",
         "description": "Строка скринера: выпуск + эмитент + рассчитанная доходность и спред."
@@ -913,6 +994,42 @@
         "title": "IssuerOption",
         "description": "Элемент справочника эмитентов для фильтров."
       },
+      "KeyRateSchema": {
+        "properties": {
+          "value_percent": {
+            "type": "string",
+            "title": "Value Percent",
+            "description": "Ключевая ставка, % годовых"
+          },
+          "effective_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Effective Date",
+            "description": "Дата вступления ставки в силу (МСК)"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "Момент получения (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value_percent",
+          "effective_date"
+        ],
+        "title": "KeyRateSchema",
+        "description": "Действующая ключевая ставка Банка России."
+      },
       "LiquidityTier": {
         "type": "string",
         "enum": [
@@ -922,6 +1039,78 @@
         ],
         "title": "LiquidityTier",
         "description": "Уровень ликвидности облигации на Мосбирже."
+      },
+      "MarketMetaResponse": {
+        "properties": {
+          "key_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeyRateSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Актуальная ключевая ставка ЦБ РФ (если синхронизирована)"
+          },
+          "ofz_curve_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofz Curve Date",
+            "description": "Дата последней кривой ОФЗ"
+          },
+          "ofz_curve_points": {
+            "type": "integer",
+            "title": "Ofz Curve Points",
+            "description": "Количество точек кривой ОФЗ",
+            "default": 0
+          },
+          "latest_syncs": {
+            "items": {
+              "$ref": "#/components/schemas/SyncRunSchema"
+            },
+            "type": "array",
+            "title": "Latest Syncs",
+            "description": "Последний запуск по каждому источнику"
+          },
+          "issues_total": {
+            "type": "integer",
+            "title": "Issues Total",
+            "description": "Выпусков ЦФА в базе",
+            "default": 0
+          },
+          "issuers_total": {
+            "type": "integer",
+            "title": "Issuers Total",
+            "description": "Эмитентов в базе",
+            "default": 0
+          },
+          "moex_bonds_total": {
+            "type": "integer",
+            "title": "Moex Bonds Total",
+            "description": "Облигаций Мосбиржи в базе",
+            "default": 0
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generated_at"
+        ],
+        "title": "MarketMetaResponse",
+        "description": "Рыночная шапка: ставка ЦБ, кривая ОФЗ, статусы источников и объёмы базы."
       },
       "MoexBondItem": {
         "properties": {
@@ -944,6 +1133,57 @@
           },
           "liquidity_tier": {
             "$ref": "#/components/schemas/LiquidityTier"
+          },
+          "is_traded": {
+            "type": "boolean",
+            "title": "Is Traded",
+            "description": "Торгуется ли бумага на дату выгрузки",
+            "default": true
+          },
+          "turnover_rub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Rub",
+            "description": "Дневной оборот, ₽"
+          },
+          "num_trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Num Trades",
+            "description": "Количество сделок за день"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "Момент обновления рыночных данных (UTC)"
+          },
+          "benchmark_for": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Benchmark For",
+            "description": "Идентификаторы выпусков ЦФА, для которых бумага выбрана бенчмарком"
           }
         },
         "additionalProperties": false,
@@ -1038,6 +1278,72 @@
         "title": "RiskLevel",
         "description": "Уровень риска эмитента/выпуска («светофор»)."
       },
+      "SyncRunSchema": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Источник: cbr / moex / metrics"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SyncStatus"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "records_processed": {
+            "type": "integer",
+            "title": "Records Processed",
+            "description": "Сколько записей обработано"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "Текст ошибки, если запуск неуспешен"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "status",
+          "started_at",
+          "records_processed"
+        ],
+        "title": "SyncRunSchema",
+        "description": "Последний запуск синхронизации по источнику."
+      },
+      "SyncStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "success",
+          "failed"
+        ],
+        "title": "SyncStatus",
+        "description": "Статус запуска синхронизации с источником (`sync_runs.status`)."
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -1098,7 +1404,7 @@
     },
     {
       "name": "issues",
-      "description": "Выпуски ЦФА: скринер и доходность"
+      "description": "Выпуски ЦФА: скринер, метрики и спреды"
     },
     {
       "name": "issuers",
@@ -1106,7 +1412,7 @@
     },
     {
       "name": "meta",
-      "description": "Справочники для фильтров"
+      "description": "Справочники фильтров и рыночная сводка"
     }
   ]
 }

@@ -1,7 +1,7 @@
 # Архитектура DFA Analyzer
 
-Документ описывает модульный монолит на этапе 1 (walking skeleton): что где
-живёт, как данные идут от источника до экрана и какие границы нельзя нарушать.
+Документ описывает модульный монолит после этапа 2А: что где живёт, как данные
+идут от источника до экрана и какие границы нельзя нарушать.
 Правила в жёсткой форме — в [`.clinerules/01-architecture.md`](../.clinerules/01-architecture.md).
 
 ## 1. Принципы
@@ -25,15 +25,18 @@
 ```
 backend/src/
 ├── domain/                  ← ЧИСТАЯ ЛОГИКА (без БД, HTTP, файлов)
-│   ├── types.py             CouponType, FlowType, RiskLevel, ValidationStatus, PremiumClass
+│   ├── types.py             CouponType, FlowType, RiskLevel, ValidationStatus, PremiumClass,
+│   │                        SyncStatus, MarketSource
 │   ├── money.py             Decimal-примитивы: ensure_decimal (запрет float), квантование
 │   ├── inn.py               валидация контрольной суммы ИНН (10/12 цифр)
 │   ├── calendar.py          производственный календарь РФ, переносы на рабочий день
 │   ├── cashflow.py          MoneyFlow / CashFlow / InvestmentPosition
-│   ├── schedule.py          построение графиков выплат (фикс/флоатер/дисконт)
+│   ├── schedule.py          графики выплат (фикс/флоатер/дисконт), пересчёт купонов флоатера
 │   ├── xirr.py              XIRR в Decimal: NPV, discount_factor, бисекция
-│   ├── tax.py               НДФЛ 13%/15%, налоговая база по типам выплат
+│   ├── tax.py               НДФЛ 13%/15% (прогрессия и плоские сценарии), база по типам выплат
 │   ├── returns.py           доходность до/после налога, спред в б.п., класс премии
+│   ├── ofz.py               кривая ОФЗ (G-curve): интерполяция, clamping, G-spread
+│   ├── benchmark.py         выбор облигации-бенчмарка MOEX (ликвидность → срок)
 │   └── scoring.py           объяснимый риск-скоринг (правила + причины)
 │
 ├── core/                    ← инфраструктура
@@ -42,15 +45,25 @@ backend/src/
 │   ├── time.py              UTC в БД, Europe/Moscow в бизнес-расчётах
 │   └── storage.py           FileStorage (Protocol) + LocalFileStorage
 │
+├── ingestion/               ← КОННЕКТОРЫ ОФИЦИАЛЬНЫХ API (этап 2А)
+│   ├── http.py              MarketHttpClient: таймауты, ретраи/backoff, User-Agent, TLS
+│   ├── raw.py               идемпотентная запись снимков в raw_documents (sha256)
+│   ├── cbr.py               ЦБ РФ DailyInfo (SOAP KeyRateXML) → cbr_key_rates
+│   ├── moex.py              MOEX ISS: облигации эмитентов, ZCYC ОФЗ → moex_bonds, ofz_yield_curve
+│   └── runs.py              журнал sync_runs и обвязка шага синхронизации
+│
 ├── db/                      ← персистентность
 │   ├── base.py              DeclarativeBase, naming convention, enum_column
 │   ├── session.py           async engine, sessionmaker, session_scope
-│   └── models/              raw.py, issuer.py, issue.py, cashflow.py, moex.py
+│   └── models/              raw.py, issuer.py, issue.py, cashflow.py, moex.py,
+│                            rates.py (cbr_key_rates, ofz_yield_curve),
+│                            metrics.py (issue_metrics), sync.py (sync_runs)
 │
 ├── services/                ← прикладные сценарии
-│   ├── issues.py            фильтры/сортировка/пагинация скринера
+│   ├── issues.py            фильтры/сортировка/пагинация скринера в SQL
 │   ├── issuers.py           карточка эмитента + пересчёт риска
-│   ├── metrics.py           ORM → домен: позиция инвестора, XIRR, спред, бенчмарк
+│   ├── metrics.py           материализация метрик: XIRR, G-spread, бенчмарк → issue_metrics
+│   ├── market.py            рыночная сводка для шапки UI
 │   └── presenters.py        домен/ORM → Pydantic-схемы (Decimal → строка)
 │
 ├── api/                     ← HTTP
@@ -58,9 +71,10 @@ backend/src/
 │   ├── deps.py              зависимости (settings, session, redis, storage)
 │   ├── middleware.py        X-Request-ID + структурный лог запроса
 │   ├── routers/             health.py, issues.py, issuers.py, meta.py
-│   └── schemas/             common.py, health.py, issues.py, issuers.py
+│   └── schemas/             common.py, health.py, issues.py, issuers.py, market.py
 │
-└── scripts/                 seed.py (идемпотентно), seed_data.py, export_openapi.py
+└── scripts/                 seed.py, seed_data.py, sync_market.py, recompute.py,
+                             export_openapi.py
 ```
 
 ### Направления зависимостей
@@ -68,29 +82,32 @@ backend/src/
 ```
 scripts ──────────────► api ──► services ──► db ──► domain
    │                     │         │          │        ▲
-   └─────────────────────┴─────────┴──────────┘        │
-                        core ◄─────────────────────────┘ (только stdlib-совместимое)
+   └──────► ingestion ───┴─────────┴──────────┘        │
+                  │                                    │
+                  └──────────► core ───────────────────┘
 ```
 
 - `domain` не знает ни о чём, кроме стандартной библиотеки.
 - `db` знает `domain` (перечисления), но не `api`.
+- `ingestion` знает `db` (пишет нормализованные рыночные таблицы), `core` и `domain`.
 - `api` знает `services` и `core`, но не содержит расчётов.
 - `core.storage` не знает про БД и домен.
 
 ## 3. Поток данных
 
 ```
-Источник (ОИС / ЕГРЮЛ / ГИР БО / Мосбиржа)
-        │  скрапер (этап 2): httpx + playwright, нормализация ответа
+Источники (этап 2А: ЦБ РФ DailyInfo, MOEX ISS; этап 2Б: ОИС, ГИР БО, ЕГРЮЛ)
+        │  ingestion: MarketHttpClient (ретраи, backoff, User-Agent) → парсеры (Decimal)
         ▼
 raw_documents  ── raw_payload JSONB + sha256 + FileStorage (./storage)
-        │  Extraction (этап 2): парсинг, LLM-извлечение, ручная проверка
+        │  нормализация в коннекторе (строгая проверка схемы источника)
         ▼
-Нормализованные таблицы: issuers, issuer_financials, dfa_issues, cashflows, moex_bonds
-        │  services.metrics: ORM → domain (InvestmentPosition)
+Нормализованные таблицы: issuers, issuer_financials, dfa_issues, cashflows,
+                         moex_bonds, cbr_key_rates, ofz_yield_curve
+        │  services.metrics.recompute_metrics (по расписанию/CLI, один раз на срез)
         ▼
-domain: XIRR (gross/net), НДФЛ, спред к бенчмарку, риск-скоринг
-        │  services.presenters: Decimal → строки, сборка схем
+issue_metrics  ── XIRR (gross/13%/15%), G-spread к ОФЗ, премия к бонду MOEX
+        │  services.issues: фильтры + ORDER BY ... NULLS LAST + LIMIT/OFFSET в SQL
         ▼
 FastAPI /api/v1  ──OpenAPI──►  Next.js (SSR + TanStack Query/Table)  ──►  браузер
                                        └──►  будущий Flutter/Dart-клиент
@@ -98,11 +115,13 @@ FastAPI /api/v1  ──OpenAPI──►  Next.js (SSR + TanStack Query/Table)  �
 
 Ключевые инварианты потока:
 
-1. скраперы **никогда** не пишут в аналитические таблицы напрямую — только в
-   `raw_documents`;
-2. API читает **только** аналитические таблицы;
+1. скраперы и коннекторы **никогда** не пишут в `issue_metrics` — только в
+   `raw_documents` и нормализованные таблицы;
+2. API читает **только** аналитические таблицы и `issue_metrics`;
 3. UI получает готовые метрики и не пересчитывает их;
-4. любая метрика воспроизводима: одинаковые данные → одинаковый ответ.
+4. любая метрика воспроизводима: одинаковые данные → одинаковый ответ
+   (`issue_metrics.computed_at` фиксирует срез);
+5. каждый запуск синхронизации фиксируется в `sync_runs` (running/success/failed).
 
 ## 4. Схема базы данных
 
@@ -110,9 +129,13 @@ FastAPI /api/v1  ──OpenAPI──►  Next.js (SSR + TanStack Query/Table)  �
 issuers (ИНН — уникальный ключ)
   ├── issuer_financials (issuer_inn, year)         — отчётность по годам
   ├── dfa_issues (ois_name, external_id)           — выпуски ЦФА
-  │      └── cashflows (issue_id, payment_date, flow_type)
+  │      ├── cashflows (issue_id, payment_date, flow_type)
+  │      └── issue_metrics (issue_id)              — материализованные метрики
   └── moex_bonds (secid)                           — облигации-бенчмарки
 
+cbr_key_rates (effective_date)                     — ключевая ставка ЦБ РФ
+ofz_yield_curve (curve_date, tenor_years)          — кривая бескупонной доходности ОФЗ
+sync_runs (id, source, started_at)                 — журнал запусков синхронизации
 raw_documents (source, external_id, sha256)        — сырьё, отдельный контур
 ```
 
@@ -201,7 +224,65 @@ XIRR дисконтного выпуска и форвардная доходн�
 | `short_name` | VARCHAR(256) | название |
 | `ytm` | NUMERIC(10,6) | доходность к погашению, % годовых (до НДФЛ) |
 | `maturity_date` | DATE | погашение |
-| `liquidity_tier` | VARCHAR(16) | `high` / `medium` / `low` |
+| `liquidity_tier` | VARCHAR(16) | `high` / `medium` / `low` (по обороту и числу сделок) |
+| `is_traded` | BOOLEAN | торгуется ли бумага на дату выгрузки MOEX |
+| `turnover_rub` | NUMERIC(20,2) | дневной оборот `VALTODAY`, ₽ |
+| `num_trades` | INT | число сделок за день |
+
+Бумаги, которых нет в свежей выгрузке, помечаются `is_traded = false`
+(погашены/сняты с торгов) и исключаются из подбора бенчмарка.
+
+### `cbr_key_rates` — ключевая ставка ЦБ РФ
+
+| Колонка | Тип | Смысл |
+| --- | --- | --- |
+| `effective_date` | DATE PK | дата вступления ставки в силу (МСК) |
+| `rate` | NUMERIC(10,6) | ставка, % годовых |
+| `fetched_at` | TIMESTAMPTZ | момент получения (UTC) |
+
+Источник: SOAP `KeyRateXML` веб-сервиса `cbr.ru/DailyInfoWebServ`.
+Хранятся только **изменения** ставки (ежедневные повторы схлопываются).
+
+### `ofz_yield_curve` — кривая бескупонной доходности ОФЗ (G-curve)
+
+| Колонка | Тип | Смысл |
+| --- | --- | --- |
+| `curve_date` | DATE PK | дата кривой (день торгов MOEX) |
+| `tenor_years` | NUMERIC(8,4) PK | срок, лет (0.25 … 20/30) |
+| `ytm` | NUMERIC(10,6) | доходность, % годовых |
+| `fetched_at` | TIMESTAMPTZ | момент получения (UTC) |
+
+Источник: MOEX ISS `/iss/engines/stock/zcyc.json` (блок `yearyields`).
+
+### `issue_metrics` — материализованные метрики выпуска
+
+| Колонка | Тип | Смысл |
+| --- | --- | --- |
+| `issue_id` | BIGINT PK, FK → `dfa_issues.id` (CASCADE) | выпуск |
+| `cbr_key_rate_used` | NUMERIC(10,6) | ставка ЦБ, применённая к флоатеру |
+| `gross_xirr` | NUMERIC(10,6) | XIRR до НДФЛ, % |
+| `net_xirr_13` / `net_xirr_15` | NUMERIC(10,6) | XIRR после НДФЛ по плоским ставкам 13% / 15% |
+| `days_to_maturity` | INT | дней до погашения на дату расчёта |
+| `moex_benchmark_secid`, `moex_benchmark_ytm` | VARCHAR(32), NUMERIC(10,6) | выбранный бенчмарк |
+| `spread_to_moex_bps` | NUMERIC(10,2) | премия к облигации эмитента, б.п. |
+| `ofz_benchmark_ytm` | NUMERIC(10,6) | интерполированная доходность ОФЗ, % |
+| `spread_to_ofz_bps` | NUMERIC(10,2) | G-spread к кривой ОФЗ, б.п. |
+| `computed_at` | TIMESTAMPTZ | момент расчёта (UTC) |
+
+Индексы (B-tree) — по `gross_xirr`, `net_xirr_13`, `spread_to_ofz_bps`,
+`spread_to_moex_bps`, `days_to_maturity` (ровно поля серверной сортировки).
+Обоснование — ADR [0004](adr/0004-materialized-issue-metrics.md).
+
+### `sync_runs` — журнал синхронизаций
+
+| Колонка | Тип | Смысл |
+| --- | --- | --- |
+| `id` | BIGSERIAL PK | — |
+| `source` | VARCHAR(64) | `cbr` / `moex` / `metrics` |
+| `started_at`, `finished_at` | TIMESTAMPTZ | границы запуска (UTC) |
+| `status` | VARCHAR(16) | `running` / `success` / `failed` |
+| `records_processed` | INT | сколько записей обработано |
+| `error_message` | TEXT | текст ошибки при неуспехе |
 
 Все временные метки (`created_at`, `updated_at`, `fetched_at`) — `TIMESTAMPTZ`
 в UTC; календарные даты выплат — `DATE` по Москве (осознанное разделение).
@@ -209,18 +290,28 @@ XIRR дисконтного выпуска и форвардная доходн�
 ## 5. Расчётный конвейер метрик
 
 ```
-cashflows ──┐
-            ├─► InvestmentPosition(invested = nominal × price/100, acquisition_date)
-placement ──┘              │
-                           ├─► xirr(flows)                    → yield_gross_percent
-                           ├─► net_position(flows) → xirr     → yield_net_percent
-                           └─► spread_to_benchmark_bps(gross, benchmark.ytm) → б.п.
+cbr_key_rates ──► ставка КС (последняя ≤ даты расчёта) ─┐
+ofz_yield_curve ─► интерполяция на срок выпуска (G-curve)│
+cashflows ──────────────────────────────────────────────┤
+placement_price ─► invested = nominal × price/100 ──────┘
+        │
+        ├─► (флоатер) rescale_coupon_flows(КС + спред) ─► расходы по графику
+        ├─► xirr(flows)                                  → gross_xirr
+        ├─► net_position_flat(13%) → xirr                → net_xirr_13
+        ├─► net_position_flat(15%) → xirr                → net_xirr_15
+        ├─► spread(gross, ofz_benchmark_ytm)             → spread_to_ofz_bps
+        └─► spread(gross, moex_benchmark.ytm)            → spread_to_moex_bps
 ```
 
-- **Бенчмарк** — облигация эмитента с минимальной разницей в дате погашения;
-  при равенстве — более ликвидная (`services.metrics.select_benchmark`).
+- **Бенчмарк MOEX** (`domain.benchmark.select_benchmark`): только торгуемые
+  бумаги с валидной YTM и непогашенным сроком; приоритет — ликвидность
+  (`high > medium > low`), затем близость срока погашения к сроку ЦФА.
+- **Кривая ОФЗ** (`domain.ofz.interpolate_ofz_yield`): линейная интерполяция
+  между точками, на краях — clamping к ближайшей точке (без ложной точности
+  экстраполяции).
 - **НДФЛ**: 13% до 5 млн ₽ дохода в год, 15% сверх; для погашения налоговая база =
-  погашение − вложения (дисконт), купоны облагаются полностью.
+  погашение − вложения (дисконт), купоны облагаются полностью. Плоские сценарии
+  13% и 15% показываются как границы прогрессии.
 - **Риск-скоринг**: правила и пороги — в `domain/scoring.py`, описаны в глоссарии;
   уровень = «светофор», причины возвращаются массивом строк.
 
@@ -231,32 +322,43 @@ placement ──┘              │
 - Ошибки: 422 — невалидные параметры/ИНН, 404 — эмитент не найден,
   503 — readiness при недоступной зависимости.
 - Любое изменение контракта требует `./scripts/dev.ps1 gen-api`.
+- Скринер: `sort_by` (`gross_xirr` / `net_xirr_13` / `spread_to_ofz_bps` /
+  `spread_to_moex_bps` / `maturity_date` / `risk_level`), `sort_dir`
+  (`asc`/`desc`), `limit`, `offset`; `NULLS LAST` на стороне SQL.
+- `GET /api/v1/meta/market` — рыночная шапка: ключевая ставка, кривая ОФЗ,
+  последние запуски `sync_runs`, объёмы базы.
 
 ## 7. Frontend
 
 ```
 src/app/page.tsx (RSC, force-dynamic)
+     ├── <MarketHeader />                        (RSC: /api/v1/meta/market)
      └── <Screener initialData filters />        (client)
-             ├── фильтры → TanStack Query → GET /api/v1/issues
-             └── <IssuesTable />                 TanStack Table, клиентская сортировка
+             ├── фильтры, сортировка, страница → TanStack Query → GET /api/v1/issues
+             └── <IssuesTable manualSorting />    серверный порядок, TanStack Table
 
 src/app/issuers/[inn]/page.tsx (RSC + generateMetadata)
+     ├── <MarketHeader />
      ├── финансы, факторы риска
      ├── <IssuesTable items={issuer.issues} />
-     └── таблица облигаций MOEX
+     └── таблица облигаций MOEX: тикер, YTM, погашение, ликвидность,
+         оборот, время обновления, подсветка выбранного бенчмарка
 ```
 
 - `page.tsx` — серверные компоненты: получают данные из FastAPI (`cache: "no-store"`).
 - `Screener`, `IssuesTable`, бейджи — клиентские компоненты (интерактив).
+- Сортировка/пагинация — серверные: таблица не пересортировывает данные
+  (`manualSorting`), а меняет параметры запроса.
 - Мета-теги карточки эмитента генерируются на сервере (`generateMetadata`).
 
-## 8. Известные ограничения этапа 1
+## 8. Известные ограничения
 
 | Ограничение | Причина | План |
 | --- | --- | --- |
-| Сортировка по доходности в памяти | метрики считаются доменом, в БД их нет | материализовать `issue_metrics` (этап 3) |
-| Флоатеры по допущению ключевой ставки | нет прогноза ЦБ и истории ставок | подключить ставки ЦБ + сценарии |
-| Нет скраперов и LLM-извлечения | приоритет — фундамент | этап 2 |
+| Облигации MOEX ищутся по названию эмитента | ISS не индексирует ИНН в поиске | сопоставление по ЕГРЮЛ/ISIN на этапе 2Б |
+| Живые данные ЦБ/МОEX синхронизируются вручную (`sync-market`) | нет планировщика | APScheduler/ARQ + Redis на этапе 2В |
+| История `issue_metrics` не хранится | пересчёт перезаписывает строку | история доходностей на этапе 3 |
+| Нет скраперов ОИС и LLM-извлечения | приоритет — рыночный фундамент | этап 2Б |
 | `FileStorage` только локальный | dev-режим | S3/MinIO в прод-конфигурации |
 | Нет аутентификации | внутренний инструмент | OIDC на этапе 4 |
 | Производственный календарь за 2025–2027 | вручную поддерживаемый список | интеграция с API календаря |

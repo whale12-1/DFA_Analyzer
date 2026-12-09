@@ -5,14 +5,21 @@ from __future__ import annotations
 from db.models.cashflow import CashFlowRecord
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
+from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
+from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.raw import RawDocument
+from db.models.sync import SyncRun
 
 __all__ = [
     "CashFlowRecord",
+    "CbrKeyRate",
     "DfaIssue",
+    "IssueMetrics",
     "Issuer",
     "IssuerFinancial",
     "MoexBond",
+    "OfzYieldCurve",
     "RawDocument",
+    "SyncRun",
 ]

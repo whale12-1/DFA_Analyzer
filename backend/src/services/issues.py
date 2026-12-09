@@ -1,40 +1,49 @@
-"""Запросы по выпускам ЦФА: фильтрация, сортировка, расчёт метрик."""
+"""Запросы по выпускам ЦФА: фильтрация, серверная сортировка и пагинация.
+
+Все метрики (XIRR, спреды, срок) уже материализованы в ``issue_metrics``, поэтому
+сортировка и пагинация выполняются в SQL, а не в памяти процесса. `NULLS LAST`
+обязателен: выпуск без бенчмарка не должен «всплывать» в топ по спреду.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any, Literal
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, noload, selectinload
+from sqlalchemy.orm import joinedload, raiseload, selectinload
 
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
-from domain.money import ZERO
+from db.models.metrics import IssueMetrics
 from domain.types import CouponType, RiskLevel
-from services.metrics import IssueMetrics, safe_compute_metrics
 
 SortField = Literal[
-    "yield_net",
-    "yield_gross",
-    "premium_bps",
+    "gross_xirr",
+    "net_xirr_13",
+    "spread_to_ofz_bps",
+    "spread_to_moex_bps",
     "maturity_date",
-    "issue_volume",
-    "issuer_name",
-    "coupon_rate",
+    "risk_level",
 ]
 SortOrder = Literal["asc", "desc"]
 
 SORT_FIELDS: tuple[SortField, ...] = (
-    "yield_net",
-    "yield_gross",
-    "premium_bps",
+    "gross_xirr",
+    "net_xirr_13",
+    "spread_to_ofz_bps",
+    "spread_to_moex_bps",
     "maturity_date",
-    "issue_volume",
-    "issuer_name",
-    "coupon_rate",
+    "risk_level",
+)
+DEFAULT_SORT: SortField = "net_xirr_13"
+
+#: Числовой вес уровня риска для SQL-сортировки (low < medium < high).
+RISK_SEVERITY = case(
+    (Issuer.risk_level == RiskLevel.LOW, 1),
+    (Issuer.risk_level == RiskLevel.MEDIUM, 2),
+    else_=3,
 )
 
 
@@ -54,7 +63,7 @@ class IssueQuery:
     """Параметры запроса скринера (фильтры + сортировка + страница)."""
 
     filters: IssueFilters = field(default_factory=IssueFilters)
-    sort_by: SortField = "yield_net"
+    sort_by: SortField = DEFAULT_SORT
     sort_order: SortOrder = "desc"
     limit: int = 50
     offset: int = 0
@@ -62,13 +71,16 @@ class IssueQuery:
 
 @dataclass(frozen=True, slots=True)
 class IssueRow:
-    """Строка результата: выпуск + рассчитанная аналитика."""
+    """Строка результата: выпуск + его материализованные метрики."""
 
     issue: DfaIssue
-    metrics: IssueMetrics
+    metrics: IssueMetrics | None
 
 
-def _apply_filters(stmt: Select[Any], filters: IssueFilters) -> Select[Any]:
+#: `Select` может выбирать одну сущность, кортеж сущностей или count —
+#: параметризуем вариативно, чтобы фильтры не теряли исходный тип выборки.
+def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) -> Select[*SelectTs]:
+    """Применить фильтры скринера к запросу (условия не меняют тип выборки)."""
     if filters.ois_name:
         stmt = stmt.where(DfaIssue.ois_name == filters.ois_name)
     if filters.coupon_type is not None:
@@ -91,70 +103,67 @@ def _apply_filters(stmt: Select[Any], filters: IssueFilters) -> Select[Any]:
     return stmt
 
 
-def _sort_key(row: IssueRow, sort_by: SortField) -> tuple[Decimal, int]:
-    summary = row.metrics.summary
-    if sort_by == "yield_gross":
-        return (summary.yield_gross_percent, 0)
-    if sort_by == "premium_bps":
-        spread = row.metrics.spread_bps
-        return (spread if spread is not None else Decimal("-100000"), 0)
+def sort_expression(sort_by: SortField) -> Any:
+    """SQL-выражение для поля сортировки скринера."""
+    if sort_by == "gross_xirr":
+        return IssueMetrics.gross_xirr
+    if sort_by == "net_xirr_13":
+        return IssueMetrics.net_xirr_13
+    if sort_by == "spread_to_ofz_bps":
+        return IssueMetrics.spread_to_ofz_bps
+    if sort_by == "spread_to_moex_bps":
+        return IssueMetrics.spread_to_moex_bps
     if sort_by == "maturity_date":
-        return (Decimal(row.issue.maturity_date.toordinal()), 0)
-    if sort_by == "issue_volume":
-        return (Decimal(row.issue.issue_volume), 0)
-    if sort_by == "coupon_rate":
-        return (row.issue.coupon_rate if row.issue.coupon_rate is not None else ZERO, 0)
-    if sort_by == "issuer_name":
-        return (Decimal(0), 0)
-    return (summary.yield_net_percent, 0)
+        return DfaIssue.maturity_date
+    return RISK_SEVERITY
+
+
+def _order_by(sort_by: SortField, sort_order: SortOrder) -> tuple[Any, ...]:
+    """ORDER BY с ``NULLS LAST`` и стабильным tie-breaker по id."""
+    column = sort_expression(sort_by)
+    primary = column.desc() if sort_order == "desc" else column.asc()
+    return (primary.nulls_last(), DfaIssue.id.asc())
 
 
 async def fetch_issues(session: AsyncSession, query: IssueQuery) -> tuple[list[IssueRow], int]:
     """Получить страницу выпусков и общее количество по фильтру.
 
-    Особенность walking skeleton: доходность и премия считаются в домене, поэтому
-    сортировка по ним выполняется в памяти на ограниченном наборе (см.
-    `docs/architecture.md`, раздел «Известные ограничения»). Материализация
-    метрик в таблицу появится на этапе 3.
+    Сортировка и пагинация выполняются БД (LEFT JOIN ``issue_metrics``):
+    выпуски без материализованных метрик остаются в выдаче и уходят в конец
+    при сортировке по метрикам (``NULLS LAST``).
     """
-    stmt = (
-        select(DfaIssue)
+    base = (
+        select(DfaIssue, IssueMetrics)
         .join(Issuer, Issuer.inn == DfaIssue.issuer_inn)
+        .outerjoin(IssueMetrics, IssueMetrics.issue_id == DfaIssue.id)
         .options(
             selectinload(DfaIssue.cashflows),
             joinedload(DfaIssue.issuer).options(
                 selectinload(Issuer.moex_bonds),
-                noload(Issuer.issues),
-                noload(Issuer.financials),
+                raiseload(Issuer.issues),
+                raiseload(Issuer.financials),
             ),
         )
     )
-    stmt = _apply_filters(stmt, query.filters)
-
-    count_stmt = (
-        select(func.count()).select_from(DfaIssue).join(Issuer, Issuer.inn == DfaIssue.issuer_inn)
+    statement = (
+        _apply_filters(base, query.filters)
+        .order_by(*_order_by(query.sort_by, query.sort_order))
+        .limit(query.limit)
+        .offset(query.offset)
     )
-    count_stmt = _apply_filters(count_stmt, query.filters)
 
-    total = await session.scalar(count_stmt) or 0
-    issues = list((await session.scalars(stmt.limit(1000))).unique().all())
+    count_statement: Select[Any] = _apply_filters(
+        select(func.count())
+        .select_from(DfaIssue)
+        .join(Issuer, Issuer.inn == DfaIssue.issuer_inn)
+        .outerjoin(IssueMetrics, IssueMetrics.issue_id == DfaIssue.id),
+        query.filters,
+    )
 
-    rows = []
-    for issue in issues:
-        metrics = safe_compute_metrics(issue, issue.issuer.moex_bonds)
-        if metrics is None:
-            continue
-        rows.append(IssueRow(issue=issue, metrics=metrics))
-
-    if query.sort_by == "issuer_name":
-        rows.sort(
-            key=lambda row: row.issue.issuer.name.lower(),
-            reverse=query.sort_order == "desc",
-        )
-    else:
-        rows.sort(key=lambda row: _sort_key(row, query.sort_by), reverse=query.sort_order == "desc")
-
-    return rows[query.offset : query.offset + query.limit], total
+    total = int(await session.scalar(count_statement) or 0)
+    result = await session.execute(statement)
+    rows = [IssueRow(issue=issue, metrics=metrics) for issue, metrics in result.unique().all()]
+    return rows, total
 
 
 async def fetch_filter_options(

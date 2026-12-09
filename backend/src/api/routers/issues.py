@@ -1,4 +1,4 @@
-"""Скринер ЦФА: `GET /api/v1/issues`."""
+"""Скринер ЦФА: `GET /api/v1/issues` (фильтры + серверная сортировка + пагинация)."""
 
 from __future__ import annotations
 
@@ -21,10 +21,10 @@ router = APIRouter(prefix="/issues", tags=["issues"])
     response_model=IssueListResponse,
     summary="Скринер выпусков ЦФА",
     description=(
-        "Возвращает выпуски ЦФА с рассчитанной эффективной доходностью (XIRR до и после НДФЛ) "
-        "и премией к доходности облигации того же эмитента на Мосбирже. "
-        "Фильтры: ОИС, тип купона, уровень риска, доступность неквалифицированным инвесторам, "
-        "поиск по эмитенту/названию. Сортировка — по доходности, премии, сроку или объёму."
+        "Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ "
+        "и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же "
+        "эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, "
+        "сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ)."
     ),
 )
 async def list_issues(
@@ -39,14 +39,14 @@ async def list_issues(
         Query(description="true — только доступные неквалифицированным инвесторам"),
     ] = None,
     search: Annotated[str | None, Query(description="Поиск по эмитенту, названию или ИНН")] = None,
-    sort_by: Annotated[SortField, Query(description="Поле сортировки")] = "yield_net",
-    sort_order: Annotated[Literal["asc", "desc"], Query(description="Направление сортировки")] = (
+    sort_by: Annotated[SortField, Query(description="Поле сортировки")] = "net_xirr_13",
+    sort_dir: Annotated[Literal["asc", "desc"], Query(description="Направление сортировки")] = (
         "desc"
     ),
     limit: Annotated[int, Query(ge=1, le=200, description="Размер страницы")] = 50,
-    offset: Annotated[int, Query(ge=0, description="Смещение")] = 0,
+    offset: Annotated[int, Query(ge=0, description="Смещение от начала выборки")] = 0,
 ) -> IssueListResponse:
-    """Список выпусков по фильтрам."""
+    """Страница выпусков по фильтрам с сортировкой и пагинацией на стороне БД."""
     query = IssueQuery(
         filters=IssueFilters(
             ois_name=ois_name,
@@ -56,7 +56,7 @@ async def list_issues(
             search=search,
         ),
         sort_by=sort_by,
-        sort_order=sort_order,
+        sort_order=sort_dir,
         limit=limit,
         offset=offset,
     )

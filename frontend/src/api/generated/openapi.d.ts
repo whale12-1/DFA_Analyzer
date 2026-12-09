@@ -53,7 +53,7 @@ export interface paths {
         };
         /**
          * Скринер выпусков ЦФА
-         * @description Возвращает выпуски ЦФА с рассчитанной эффективной доходностью (XIRR до и после НДФЛ) и премией к доходности облигации того же эмитента на Мосбирже. Фильтры: ОИС, тип купона, уровень риска, доступность неквалифицированным инвесторам, поиск по эмитенту/названию. Сортировка — по доходности, премии, сроку или объёму.
+         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ).
          */
         get: operations["list_issues_api_v1_issues_get"];
         put?: never;
@@ -96,6 +96,26 @@ export interface paths {
          * @description Список ОИС, поддерживаемых типов купона, уровней риска и эмитентов.
          */
         get: operations["get_filters_api_v1_meta_filters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/meta/market": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Рыночная сводка (шапка UI)
+         * @description Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics) и объёмы базы.
+         */
+        get: operations["get_market_meta_api_v1_meta_market_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -271,15 +291,25 @@ export interface components {
              * Yield Gross Percent
              * @description Эффективная доходность (XIRR) до НДФЛ, %
              */
-            yield_gross_percent: string;
+            yield_gross_percent?: string | null;
             /**
              * Yield Net Percent
-             * @description Эффективная доходность (XIRR) после НДФЛ, %
+             * @description Эффективная доходность (XIRR) после НДФЛ 13%, %
              */
-            yield_net_percent: string;
+            yield_net_percent?: string | null;
+            /**
+             * Yield Net 15 Percent
+             * @description Эффективная доходность (XIRR) после НДФЛ 15%, %
+             */
+            yield_net_15_percent?: string | null;
+            /**
+             * Days To Maturity
+             * @description Дней до погашения на момент расчёта метрик
+             */
+            days_to_maturity?: number | null;
             /**
              * Benchmark Secid
-             * @description Облигация-бенчмарк на Мосбирже
+             * @description Облигация-бенчмарк эмитента на Мосбирже
              */
             benchmark_secid?: string | null;
             /**
@@ -292,6 +322,16 @@ export interface components {
              * @description Премия ЦФА к облигации эмитента, базисные пункты
              */
             spread_to_benchmark_bps?: string | null;
+            /**
+             * Ofz Benchmark Ytm
+             * @description Интерполированная доходность ОФЗ сопоставимого срока (G-curve), %
+             */
+            ofz_benchmark_ytm?: string | null;
+            /**
+             * Spread To Ofz Bps
+             * @description G-spread ЦФА к кривой ОФЗ, базисные пункты
+             */
+            spread_to_ofz_bps?: string | null;
             /** @description Класс премии для подсветки в UI */
             premium_class?: components["schemas"]["PremiumClass"] | null;
         };
@@ -393,11 +433,80 @@ export interface components {
             risk_level: components["schemas"]["RiskLevel"];
         };
         /**
+         * KeyRateSchema
+         * @description Действующая ключевая ставка Банка России.
+         */
+        KeyRateSchema: {
+            /**
+             * Value Percent
+             * @description Ключевая ставка, % годовых
+             */
+            value_percent: string;
+            /**
+             * Effective Date
+             * Format: date
+             * @description Дата вступления ставки в силу (МСК)
+             */
+            effective_date: string;
+            /**
+             * Fetched At
+             * @description Момент получения (UTC)
+             */
+            fetched_at?: string | null;
+        };
+        /**
          * LiquidityTier
          * @description Уровень ликвидности облигации на Мосбирже.
          * @enum {string}
          */
         LiquidityTier: "high" | "medium" | "low";
+        /**
+         * MarketMetaResponse
+         * @description Рыночная шапка: ставка ЦБ, кривая ОФЗ, статусы источников и объёмы базы.
+         */
+        MarketMetaResponse: {
+            /** @description Актуальная ключевая ставка ЦБ РФ (если синхронизирована) */
+            key_rate?: components["schemas"]["KeyRateSchema"] | null;
+            /**
+             * Ofz Curve Date
+             * @description Дата последней кривой ОФЗ
+             */
+            ofz_curve_date?: string | null;
+            /**
+             * Ofz Curve Points
+             * @description Количество точек кривой ОФЗ
+             * @default 0
+             */
+            ofz_curve_points: number;
+            /**
+             * Latest Syncs
+             * @description Последний запуск по каждому источнику
+             */
+            latest_syncs?: components["schemas"]["SyncRunSchema"][];
+            /**
+             * Issues Total
+             * @description Выпусков ЦФА в базе
+             * @default 0
+             */
+            issues_total: number;
+            /**
+             * Issuers Total
+             * @description Эмитентов в базе
+             * @default 0
+             */
+            issuers_total: number;
+            /**
+             * Moex Bonds Total
+             * @description Облигаций Мосбиржи в базе
+             * @default 0
+             */
+            moex_bonds_total: number;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
         /**
          * MoexBondItem
          * @description Облигация эмитента на Мосбирже — эталон доходности.
@@ -415,6 +524,32 @@ export interface components {
              */
             maturity_date: string;
             liquidity_tier: components["schemas"]["LiquidityTier"];
+            /**
+             * Is Traded
+             * @description Торгуется ли бумага на дату выгрузки
+             * @default true
+             */
+            is_traded: boolean;
+            /**
+             * Turnover Rub
+             * @description Дневной оборот, ₽
+             */
+            turnover_rub?: string | null;
+            /**
+             * Num Trades
+             * @description Количество сделок за день
+             */
+            num_trades?: number | null;
+            /**
+             * Updated At
+             * @description Момент обновления рыночных данных (UTC)
+             */
+            updated_at?: string | null;
+            /**
+             * Benchmark For
+             * @description Идентификаторы выпусков ЦФА, для которых бумага выбрана бенчмарком
+             */
+            benchmark_for?: string[];
         };
         /**
          * PremiumClass
@@ -458,6 +593,41 @@ export interface components {
          * @enum {string}
          */
         RiskLevel: "low" | "medium" | "high";
+        /**
+         * SyncRunSchema
+         * @description Последний запуск синхронизации по источнику.
+         */
+        SyncRunSchema: {
+            /**
+             * Source
+             * @description Источник: cbr / moex / metrics
+             */
+            source: string;
+            status: components["schemas"]["SyncStatus"];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Records Processed
+             * @description Сколько записей обработано
+             */
+            records_processed: number;
+            /**
+             * Error Message
+             * @description Текст ошибки, если запуск неуспешен
+             */
+            error_message?: string | null;
+        };
+        /**
+         * SyncStatus
+         * @description Статус запуска синхронизации с источником (`sync_runs.status`).
+         * @enum {string}
+         */
+        SyncStatus: "running" | "success" | "failed";
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -547,12 +717,12 @@ export interface operations {
                 /** @description Поиск по эмитенту, названию или ИНН */
                 search?: string | null;
                 /** @description Поле сортировки */
-                sort_by?: "yield_net" | "yield_gross" | "premium_bps" | "maturity_date" | "issue_volume" | "issuer_name" | "coupon_rate";
+                sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "maturity_date" | "risk_level";
                 /** @description Направление сортировки */
-                sort_order?: "asc" | "desc";
+                sort_dir?: "asc" | "desc";
                 /** @description Размер страницы */
                 limit?: number;
-                /** @description Смещение */
+                /** @description Смещение от начала выборки */
                 offset?: number;
             };
             header?: never;
@@ -634,6 +804,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueFiltersResponse"];
+                };
+            };
+        };
+    };
+    get_market_meta_api_v1_meta_market_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketMetaResponse"];
                 };
             };
         };

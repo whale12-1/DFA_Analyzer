@@ -10,10 +10,10 @@ from sqlalchemy.orm import selectinload
 
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
+from db.models.metrics import IssueMetrics
 from domain.scoring import IssuerRiskInput, RiskReason, assess_issuer_risk
 from domain.types import RiskLevel
 from services.issues import IssueRow
-from services.metrics import safe_compute_metrics
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +31,24 @@ class IssuerCardData:
         """Причины риска в формате «формулировка (+балл)»."""
         return tuple(f"{reason.text} (+{reason.points})" for reason in self.risk_reasons)
 
+    @property
+    def benchmark_map(self) -> dict[str, tuple[str, ...]]:
+        """`SECID` облигации → выпуски ЦФА, для которых она выбрана бенчмарком."""
+        mapping: dict[str, list[str]] = {}
+        for row in self.issue_rows:
+            secid = row.metrics.moex_benchmark_secid if row.metrics is not None else None
+            if secid:
+                mapping.setdefault(secid, []).append(row.issue.external_id)
+        return {secid: tuple(issues) for secid, issues in mapping.items()}
+
+
+async def _load_metrics(session: AsyncSession, issue_ids: list[int]) -> dict[int, IssueMetrics]:
+    """Прочитать материализованные метрики выпусков одним запросом."""
+    if not issue_ids:
+        return {}
+    rows = await session.scalars(select(IssueMetrics).where(IssueMetrics.issue_id.in_(issue_ids)))
+    return {row.issue_id: row for row in rows}
+
 
 async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData | None:
     """Загрузить эмитента со всеми зависимостями и пересчитать риск.
@@ -43,10 +61,7 @@ async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData |
         .options(
             selectinload(Issuer.financials),
             selectinload(Issuer.moex_bonds),
-            selectinload(Issuer.issues).options(
-                selectinload(DfaIssue.cashflows),
-                selectinload(DfaIssue.issuer).options(selectinload(Issuer.moex_bonds)),
-            ),
+            selectinload(Issuer.issues).options(selectinload(DfaIssue.cashflows)),
         )
     )
     issuer = await session.scalar(stmt)
@@ -66,16 +81,13 @@ async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData |
     )
     assessment = assess_issuer_risk(risk_input)
 
-    issue_rows: list[IssueRow] = []
-    for issue in sorted(issuer.issues, key=lambda item: item.maturity_date):
-        metrics = safe_compute_metrics(issue, issuer.moex_bonds)
-        if metrics is None:
-            continue
-        issue_rows.append(IssueRow(issue=issue, metrics=metrics))
+    issues = sorted(issuer.issues, key=lambda item: item.maturity_date)
+    metrics = await _load_metrics(session, [issue.id for issue in issues])
+    issue_rows = tuple(IssueRow(issue=issue, metrics=metrics.get(issue.id)) for issue in issues)
 
     return IssuerCardData(
         issuer=issuer,
-        issue_rows=tuple(issue_rows),
+        issue_rows=issue_rows,
         risk_level=assessment.level,
         risk_score=assessment.score,
         risk_reasons=assessment.reasons,

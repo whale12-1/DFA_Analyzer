@@ -19,12 +19,15 @@ export type CouponType = components["schemas"]["CouponType"];
 export type RiskLevel = components["schemas"]["RiskLevel"];
 export type PremiumClass = components["schemas"]["PremiumClass"];
 export type ValidationStatus = components["schemas"]["ValidationStatus"];
+export type MarketMetaResponse = components["schemas"]["MarketMetaResponse"];
+export type KeyRateInfo = components["schemas"]["KeyRateSchema"];
+export type SyncRunInfo = components["schemas"]["SyncRunSchema"];
 
 type IssueQueryParamsGenerated = NonNullable<
   paths["/api/v1/issues"]["get"]["parameters"]["query"]
 >;
 export type SortField = NonNullable<IssueQueryParamsGenerated["sort_by"]>;
-export type SortOrder = NonNullable<IssueQueryParamsGenerated["sort_order"]>;
+export type SortOrder = NonNullable<IssueQueryParamsGenerated["sort_dir"]>;
 
 /** Адрес API для браузера (публичный) и для SSR (может быть внутренним в Docker). */
 const PUBLIC_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
@@ -64,7 +67,7 @@ export interface IssuesQuery {
   availableToNonQualified?: boolean;
   search?: string;
   sortBy?: SortField;
-  sortOrder?: SortOrder;
+  sortDir?: SortOrder;
   limit?: number;
   offset?: number;
 }
@@ -90,8 +93,8 @@ export function buildIssuesQuery(query: IssuesQuery): string {
   if (query.sortBy) {
     search.set("sort_by", query.sortBy);
   }
-  if (query.sortOrder) {
-    search.set("sort_order", query.sortOrder);
+  if (query.sortDir) {
+    search.set("sort_dir", query.sortDir);
   }
   if (query.limit !== undefined) {
     search.set("limit", String(query.limit));
@@ -109,6 +112,11 @@ export async function fetchIssues(query: IssuesQuery = {}): Promise<IssueListRes
 
 export async function fetchFilters(): Promise<IssueFiltersResponse> {
   return requestJson<IssueFiltersResponse>("/api/v1/meta/filters");
+}
+
+/** Рыночная сводка: ключевая ставка ЦБ, кривая ОФЗ, статусы синхронизаций. */
+export async function fetchMarketMeta(): Promise<MarketMetaResponse> {
+  return requestJson<MarketMetaResponse>("/api/v1/meta/market");
 }
 
 /**

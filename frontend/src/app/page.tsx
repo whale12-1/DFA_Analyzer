@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { MarketHeader } from "@/components/market-header";
 import { Screener } from "@/components/screener";
 import { fetchFilters, fetchIssues, type IssueFiltersResponse, type IssueListResponse } from "@/lib/api";
 
@@ -33,5 +34,10 @@ export default async function HomePage() {
     return <ApiUnavailable message={error instanceof Error ? error.message : "неизвестная ошибка"} />;
   }
 
-  return <Screener initialData={issues} filters={filters} />;
+  return (
+    <div className="flex flex-col gap-4">
+      <MarketHeader />
+      <Screener initialData={issues} filters={filters} />
+    </div>
+  );
 }

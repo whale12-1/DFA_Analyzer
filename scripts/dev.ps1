@@ -10,6 +10,8 @@
     infra    — поднять PostgreSQL 16 + Redis 7 и дождаться healthy
     migrate  — применить миграции Alembic и проверить отсутствие дрейфа
     seed     — залить демо-данные (идемпотентно)
+    sync-market — синхронизация ЦБ РФ → MOEX ISS → пересчёт метрик
+    recompute — пересчёт материализованных метрик без сетевых запросов
     backend  — запустить API (uvicorn --reload) на BACKEND_PORT
     frontend — запустить Next.js dev на FRONTEND_PORT
     gen-api  — экспортировать openapi.json и сгенерировать типы TS
@@ -23,6 +25,7 @@
 
 .EXAMPLE
     ./scripts/dev.ps1 infra
+    ./scripts/dev.ps1 sync-market
     ./scripts/dev.ps1 check -WithBuild
     ./scripts/dev.ps1 test -TestArgs "tests/unit/test_xirr.py -q"
 #>
@@ -30,7 +33,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet(
-        'infra', 'migrate', 'seed', 'backend', 'frontend', 'gen-api',
+        'infra', 'migrate', 'seed', 'sync-market', 'recompute', 'backend', 'frontend', 'gen-api',
         'check', 'test', 'lint', 'format', 'reset', 'status', 'help'
     )]
     [string]$Command = 'help',
@@ -136,6 +139,22 @@ function Invoke-Seed {
     Invoke-Checked 'Идемпотентный seed демо-данных' {
         Push-Location $BackendDir
         try { uv run python -m scripts.seed } finally { Pop-Location }
+    }
+}
+
+function Invoke-SyncMarket {
+    Import-DotEnv
+    Invoke-Checked 'Синхронизация рыночных данных (ЦБ РФ → MOEX ISS → метрики)' {
+        Push-Location $BackendDir
+        try { uv run python -m scripts.sync_market } finally { Pop-Location }
+    }
+}
+
+function Invoke-Recompute {
+    Import-DotEnv
+    Invoke-Checked 'Пересчёт материализованных метрик (без сети)' {
+        Push-Location $BackendDir
+        try { uv run python -m scripts.recompute } finally { Pop-Location }
     }
 }
 
@@ -272,6 +291,7 @@ function Invoke-Status {
     ) | ForEach-Object { Write-Host ("    {0,-10} {1}" -f $_.Name, $_.Url) }
     Write-Step 'Данные'
     docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from issuers) as issuers, (select count(*) from dfa_issues) as issues, (select count(*) from cashflows) as cashflows, (select count(*) from moex_bonds) as moex_bonds, (select count(*) from raw_documents) as raw_documents;"
+    docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from cbr_key_rates) as key_rates, (select count(*) from ofz_yield_curve) as ofz_points, (select count(*) from issue_metrics) as issue_metrics, (select count(*) from sync_runs) as sync_runs;"
 }
 
 function Show-Help {
@@ -281,6 +301,8 @@ DFA Analyzer — команды разработки
   ./scripts/dev.ps1 infra       поднять PostgreSQL 16 + Redis 7 (healthcheck)
   ./scripts/dev.ps1 migrate     alembic upgrade head + проверка дрейфа
   ./scripts/dev.ps1 seed        демо-данные (идемпотентно)
+  ./scripts/dev.ps1 sync-market ЦБ РФ + MOEX ISS -> пересчёт метрик
+  ./scripts/dev.ps1 recompute   пересчёт метрик без сетевых запросов
   ./scripts/dev.ps1 backend     API на http://127.0.0.1:8000 (+ /docs)
   ./scripts/dev.ps1 frontend    Next.js на http://localhost:3000
   ./scripts/dev.ps1 gen-api     openapi.json -> frontend/src/api/generated
@@ -300,6 +322,8 @@ switch ($Command) {
     'infra' { Invoke-Infra }
     'migrate' { Invoke-Migrate }
     'seed' { Invoke-Seed }
+    'sync-market' { Invoke-SyncMarket }
+    'recompute' { Invoke-Recompute }
     'backend' { Invoke-Backend }
     'frontend' { Invoke-Frontend }
     'gen-api' { Invoke-GenApi }

@@ -18,11 +18,15 @@ from core.config import get_settings
 from db.base import Base
 from db.models import (  # noqa: F401  — регистрирует все таблицы в Base.metadata
     CashFlowRecord,
+    CbrKeyRate,
     DfaIssue,
+    IssueMetrics,
     Issuer,
     IssuerFinancial,
     MoexBond,
+    OfzYieldCurve,
     RawDocument,
+    SyncRun,
 )
 
 config = context.config

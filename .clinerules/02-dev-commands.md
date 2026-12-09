@@ -9,13 +9,16 @@ PowerShell 5.1+, Docker Desktop, `uv` (`winget install astral-sh.uv`), Node.js 2
 Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 infra            # Postgres 16 + Redis 7 (healthcheck)
 ./scripts/dev.ps1 migrate          # alembic upgrade head
-./scripts/dev.ps1 seed             # идемпотентные демо-данные
+./scripts/dev.ps1 seed             # идемпотентные демо-данные + fallback рынка
+./scripts/dev.ps1 sync-market      # ЦБ РФ → MOEX ISS → пересчёт метрик
+./scripts/dev.ps1 recompute        # только пересчёт метрик (без сети)
 ./scripts/dev.ps1 backend          # API на http://127.0.0.1:8000
 ./scripts/dev.ps1 frontend         # Next.js на http://localhost:3000
 ```
 
-`dev.ps1` поддерживает: `infra`, `migrate`, `seed`, `backend`, `frontend`,
-`gen-api`, `check`, `test`, `lint`, `format`, `reset`, `status`, `help`.
+`dev.ps1` поддерживает: `infra`, `migrate`, `seed`, `sync-market`, `recompute`,
+`backend`, `frontend`, `gen-api`, `check`, `test`, `lint`, `format`, `reset`,
+`status`, `help`.
 
 ## Первичная установка
 
@@ -52,6 +55,8 @@ cd ..
 | Откатить последнюю миграцию | `cd backend; uv run alembic downgrade -1` |
 | Полный откат | `cd backend; uv run alembic downgrade base` |
 | Seed (идемпотентно) | `cd backend; uv run python -m scripts.seed` |
+| Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
+| Пересчёт метрик | `cd backend; uv run python -m scripts.recompute` |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
 | API (без reload) | `cd backend; uv run uvicorn api.main:app --port 8000` |
 | Экспорт OpenAPI | `cd backend; uv run python -m scripts.export_openapi` |
@@ -99,6 +104,18 @@ cd ..
 6. **Postgres locale.** `POSTGRES_INITDB_ARGS` содержит `--locale=C.UTF-8`, иначе
    `lower()`/`ILIKE` не работают с кириллицей (поиск по эмитенту ломается).
    После изменения параметров нужен `docker compose down -v` (пересоздание кластера).
+7. **TLS Мосбиржи.** `iss.moex.com` отдаёт цепочку УЦ Минцифры: без корневого
+   сертификата запрос падает с `CERTIFICATE_VERIFY_FAILED`. Положите PEM в
+   `backend/certs/russian_trusted_root_ca.pem` и задайте
+   `MARKET_HTTP_CA_BUNDLE=backend/certs/russian_trusted_root_ca.pem`.
+   `www.cbr.ru` работает со стандартным набором `certifi`.
+8. **`httpx`, а не `httpx2`.** Коннекторы используют официальный `httpx` (async).
+   `starlette.testclient` в установленной версии требует форк `httpx2` и кидает
+   deprecation-warning, поэтому smoke-тесты API ходят через
+   `httpx.ASGITransport`, а не через `TestClient`.
+9. **Интеграционные тесты** (`tests/integration/`) создают БД `dfa_analyzer_test`
+   (переопределяется `TEST_POSTGRES_DB`) и пропускаются, если PostgreSQL недоступен:
+   `uv run pytest` остаётся зелёным и без Docker.
 
 ## Диагностика
 

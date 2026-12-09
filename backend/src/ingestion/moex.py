@@ -1,0 +1,572 @@
+"""Коннектор MOEX ISS: облигации эмитентов и кривая бескупонной доходности ОФЗ.
+
+Бесплатный JSON API ``https://iss.moex.com/iss/``. Каждый ответ ISS — это набор
+именованных блоков ``{"columns": [...], "data": [[...]]}``; парсеры ниже
+превращают их в типизированные структуры с ``Decimal``/``date``.
+
+Используемые эндпоинты:
+
+* ``/iss/securities.json?q=<имя>&group_by=group&group_by_filter=stock_bonds`` —
+  поиск бумаг эмитента (в ответе есть ``emitent_inn`` — фильтруем строго по ИНН);
+* ``/iss/engines/stock/markets/bonds/securities/{secid}.json`` — режим торгов,
+  YTM (``YIELD`` / ``EFFECTIVEYIELD``), дата погашения, оборот ``VALTODAY``;
+* ``/iss/engines/stock/zcyc.json`` — точки G-curve ОФЗ (блок ``yearyields``).
+
+Погашенные бумаги и бумаги без валидной доходности **не пишутся** в
+``moex_bonds``: бенчмарк должен быть живым (см. `domain.benchmark`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import structlog
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.storage import FileStorage
+from core.time import now_utc
+from db.models.issuer import Issuer
+from db.models.moex import MoexBond
+from db.models.rates import OfzYieldCurve
+from domain.money import ensure_decimal
+from domain.types import LiquidityTier
+from ingestion.http import MarketHttpClient
+from ingestion.raw import (
+    SOURCE_MOEX_BOND,
+    SOURCE_MOEX_SECURITIES,
+    SOURCE_MOEX_ZCYC,
+    json_payload,
+    store_raw_document,
+)
+
+logger = structlog.get_logger(__name__)
+
+MOEX_ISS_BASE_URL = "https://iss.moex.com/iss"
+BOND_GROUP = "stock_bonds"
+#: Порог «высокой» ликвидности: оборот ≥ 10 млн ₽ или ≥ 100 сделок за день.
+HIGH_LIQUIDITY_TURNOVER = Decimal("10000000")
+HIGH_LIQUIDITY_TRADES = 100
+#: Порог «средней» ликвидности: оборот ≥ 1 млн ₽ или ≥ 10 сделок за день.
+MEDIUM_LIQUIDITY_TURNOVER = Decimal("1000000")
+MEDIUM_LIQUIDITY_TRADES = 10
+
+
+class MoexParseError(ValueError):
+    """Ответ MOEX ISS не соответствует ожидаемой схеме."""
+
+
+@dataclass(frozen=True, slots=True)
+class MoexSecurityRef:
+    """Ссылка на бумагу из поиска ISS."""
+
+    secid: str
+    short_name: str
+    emitent_inn: str | None
+    is_traded: bool
+    primary_boardid: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class MoexBondQuote:
+    """Рыночные данные облигации на дату выгрузки."""
+
+    secid: str
+    short_name: str
+    ytm_percent: Decimal | None
+    maturity_date: date | None
+    turnover_rub: Decimal | None
+    num_trades: int | None
+    is_traded: bool
+    board_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class OfzCurvePoint:
+    """Точка кривой ОФЗ из блока ``yearyields``."""
+
+    curve_date: date
+    tenor_years: Decimal
+    ytm_percent: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class MoexSyncResult:
+    """Итог синхронизации облигаций эмитентов."""
+
+    issuers_processed: int
+    bonds_found: int
+    bonds_saved: int
+    bonds_skipped: int
+    bonds_stale_marked: int
+    raw_documents_created: int
+
+
+@dataclass(frozen=True, slots=True)
+class OfzSyncResult:
+    """Итог синхронизации кривой ОФЗ."""
+
+    curve_date: date | None
+    points_saved: int
+    raw_document_created: bool
+
+
+def _block(payload: Mapping[str, Any], name: str) -> tuple[list[str], list[list[Any]]]:
+    """Достать блок ISS: ``(columns, data)`` с нормализацией имён колонок."""
+    section = payload.get(name)
+    if not isinstance(section, Mapping):
+        return [], []
+    columns = [str(column).lower() for column in section.get("columns") or []]
+    rows = [row for row in (section.get("data") or []) if isinstance(row, list)]
+    return columns, rows
+
+
+def _row_dict(columns: Sequence[str], row: Sequence[Any]) -> dict[str, Any]:
+    """Собрать словарь «колонка → значение» для строки ISS."""
+    return {column: row[index] for index, column in enumerate(columns) if index < len(row)}
+
+
+def _to_decimal(value: Any, *, field: str) -> Decimal | None:
+    """Привести значение ISS к ``Decimal``; ``None`` для пустых/null.
+
+    ISS отдаёт числа как JSON-числа (в Python это ``float``), а домен запрещает
+    ``float``: значение переводится в ``Decimal`` **через строку**, поэтому
+    двоичная погрешность не попадает в расчёты.
+    """
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return value
+    try:
+        return ensure_decimal(str(value), field=field)
+    except ValueError:
+        return None
+
+
+def _to_date(value: Any) -> date | None:
+    """Разобрать дату ISS (``YYYY-MM-DD``); ``0000-00-00`` — нет даты."""
+    if not isinstance(value, str) or not value or value.startswith("0000"):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _to_int(value: Any) -> int | None:
+    """Привести значение ISS к целому; ``None`` для пустых/null."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def liquidity_tier(*, turnover_rub: Decimal | None, num_trades: int | None) -> LiquidityTier:
+    """Оценить ликвидность облигации по дневному обороту и числу сделок."""
+    turnover = turnover_rub if turnover_rub is not None else Decimal(0)
+    trades = num_trades if num_trades is not None else 0
+    if turnover >= HIGH_LIQUIDITY_TURNOVER or trades >= HIGH_LIQUIDITY_TRADES:
+        return LiquidityTier.HIGH
+    if turnover >= MEDIUM_LIQUIDITY_TURNOVER or trades >= MEDIUM_LIQUIDITY_TRADES:
+        return LiquidityTier.MEDIUM
+    return LiquidityTier.LOW
+
+
+def parse_securities_search(payload: Mapping[str, Any]) -> tuple[MoexSecurityRef, ...]:
+    """Разобрать ответ ``/iss/securities.json`` (поиск бумаг эмитента)."""
+    columns, rows = _block(payload, "securities")
+    if not columns:
+        msg = "В ответе MOEX ISS нет блока securities"
+        raise MoexParseError(msg)
+    result: list[MoexSecurityRef] = []
+    for row in rows:
+        item = _row_dict(columns, row)
+        secid = item.get("secid")
+        if not isinstance(secid, str) or not secid:
+            continue
+        result.append(
+            MoexSecurityRef(
+                secid=secid,
+                short_name=str(item.get("shortname") or item.get("name") or secid),
+                emitent_inn=_optional_str(item.get("emitent_inn")),
+                is_traded=bool(_to_int(item.get("is_traded"))),
+                primary_boardid=_optional_str(item.get("primary_boardid")),
+            )
+        )
+    return tuple(result)
+
+
+def _optional_str(value: Any) -> str | None:
+    """Строка или ``None`` для пустых значений ISS."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def parse_bond_detail(payload: Mapping[str, Any]) -> MoexBondQuote | None:
+    """Разобрать карточку режима торгов облигацией (securities + marketdata).
+
+    Приоритет источников YTM: ``YIELD`` (текущая сделка/расчёт) →
+    ``EFFECTIVEYIELD`` (блок ``marketdata_yields``) → ``CLOSEYIELD`` (закрытие).
+    :returns: ``None``, если в ответе нет данных по бумаге.
+    """
+    sec_columns, sec_rows = _block(payload, "securities")
+    if not sec_columns or not sec_rows:
+        return None
+    securities = _row_dict(sec_columns, sec_rows[0])
+    secid = _optional_str(securities.get("secid"))
+    if secid is None:
+        return None
+
+    market_columns, market_rows = _block(payload, "marketdata")
+    market = _row_dict(market_columns, market_rows[0]) if market_columns and market_rows else {}
+    yields_columns, yields_rows = _block(payload, "marketdata_yields")
+    yields = _row_dict(yields_columns, yields_rows[0]) if yields_columns and yields_rows else {}
+
+    ytm = (
+        _to_decimal(market.get("yield"), field="yield")
+        or _to_decimal(yields.get("effectiveyield"), field="effectiveyield")
+        or _to_decimal(market.get("closeyield"), field="closeyield")
+    )
+    turnover = _to_decimal(market.get("valtoday"), field="valtoday")
+    if turnover is None:
+        turnover = _to_decimal(market.get("valtoday_rur"), field="valtoday_rur")
+
+    return MoexBondQuote(
+        secid=secid,
+        short_name=_optional_str(securities.get("shortname")) or secid,
+        ytm_percent=ytm,
+        maturity_date=_to_date(securities.get("matdate")),
+        turnover_rub=turnover,
+        num_trades=_to_int(market.get("numtrades")),
+        is_traded=(_optional_str(market.get("tradingstatus")) or "").upper() != "N",
+        board_id=_optional_str(securities.get("boardid")),
+    )
+
+
+def parse_zcyc(payload: Mapping[str, Any]) -> tuple[OfzCurvePoint, ...]:
+    """Разобрать ответ ``/iss/engines/stock/zcyc.json`` (блок ``yearyields``)."""
+    columns, rows = _block(payload, "yearyields")
+    if not columns:
+        msg = "В ответе MOEX ISS нет блока yearyields (кривая ОФЗ)"
+        raise MoexParseError(msg)
+    result: list[OfzCurvePoint] = []
+    for row in rows:
+        item = _row_dict(columns, row)
+        curve_date = _to_date(item.get("tradedate"))
+        tenor = _to_decimal(item.get("period"), field="period")
+        value = _to_decimal(item.get("value"), field="value")
+        if curve_date is None or tenor is None or value is None or tenor <= 0:
+            continue
+        result.append(OfzCurvePoint(curve_date=curve_date, tenor_years=tenor, ytm_percent=value))
+    if not result:
+        msg = "Кривая ОФЗ в ответе MOEX ISS пуста"
+        raise MoexParseError(msg)
+    return tuple(result)
+
+
+def securities_search_url(*, issuer_query: str, limit: int) -> tuple[str, dict[str, str]]:
+    """URL и параметры поиска облигаций эмитента по названию."""
+    return (
+        f"{MOEX_ISS_BASE_URL}/securities.json",
+        {
+            "q": issuer_query,
+            "group_by": "group",
+            "group_by_filter": BOND_GROUP,
+            "limit": str(limit),
+            "iss.meta": "off",
+        },
+    )
+
+
+def bond_detail_url(*, secid: str) -> tuple[str, dict[str, str]]:
+    """URL и параметры карточки режима торгов облигацией."""
+    return (
+        f"{MOEX_ISS_BASE_URL}/engines/stock/markets/bonds/securities/{secid}.json",
+        {"iss.meta": "off"},
+    )
+
+
+def zcyc_url(*, curve_date: date | None = None) -> tuple[str, dict[str, str]]:
+    """URL и параметры кривой бескупонной доходности ОФЗ."""
+    params = {"iss.meta": "off"}
+    if curve_date is not None:
+        params["date"] = curve_date.isoformat()
+    return f"{MOEX_ISS_BASE_URL}/engines/stock/zcyc.json", params
+
+
+async def sync_ofz_curve(
+    session: AsyncSession,
+    *,
+    client: MarketHttpClient,
+    storage: FileStorage,
+    curve_date: date | None = None,
+) -> OfzSyncResult:
+    """Загрузить актуальную кривую ОФЗ и идемпотентно сохранить её точки."""
+    url, params = zcyc_url(curve_date=curve_date)
+    body = await client.get_text(url, params=params)
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        msg = f"MOEX ISS вернул не-JSON в zcyc: {exc}"
+        raise MoexParseError(msg) from exc
+    points = parse_zcyc(payload)
+    fetched_at = now_utc()
+    curve_day = points[0].curve_date
+
+    created_raw = await store_raw_document(
+        session,
+        storage,
+        source=SOURCE_MOEX_ZCYC,
+        external_id=f"zcyc:{curve_day.isoformat()}",
+        content_type="application/json",
+        payload=json_payload(source_url=url, document=payload),
+        fetched_at=fetched_at,
+    )
+
+    statement = pg_insert(OfzYieldCurve).values(
+        [
+            {
+                "curve_date": point.curve_date,
+                "tenor_years": point.tenor_years,
+                "ytm": point.ytm_percent,
+                "fetched_at": fetched_at,
+            }
+            for point in points
+        ]
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=[OfzYieldCurve.curve_date, OfzYieldCurve.tenor_years],
+        set_={"ytm": statement.excluded.ytm, "fetched_at": statement.excluded.fetched_at},
+    )
+    await session.execute(statement)
+
+    logger.info(
+        "moex_ofz_curve_synced",
+        curve_date=str(curve_day),
+        points=len(points),
+        raw_created=created_raw,
+    )
+    return OfzSyncResult(
+        curve_date=curve_day,
+        points_saved=len(points),
+        raw_document_created=created_raw,
+    )
+
+
+def issuer_search_queries(issuer: Issuer) -> tuple[str, ...]:
+    """Поисковые строки для эмитента: MOEX ищет по тексту, а не по ИНН.
+
+    ИНН в поиске ISS не индексируется, поэтому ищем по краткому и полному
+    названию, а результат фильтруем по ``emitent_inn`` — это строгая проверка
+    принадлежности бумаги эмитенту.
+    """
+    queries: list[str] = []
+    for candidate in (issuer.short_name, issuer.name):
+        text = (candidate or "").strip()
+        if text and text not in queries:
+            queries.append(text)
+    return tuple(queries)
+
+
+async def _search_issuer_bonds(
+    session: AsyncSession,
+    *,
+    client: MarketHttpClient,
+    storage: FileStorage,
+    issuer: Issuer,
+    limit: int,
+) -> tuple[list[MoexSecurityRef], int]:
+    """Найти облигации эмитента по ИНН (может потребоваться несколько запросов)."""
+    found: dict[str, MoexSecurityRef] = {}
+    raw_created = 0
+    for query in issuer_search_queries(issuer):
+        url, params = securities_search_url(issuer_query=query, limit=max(50, limit * 10))
+        body = await client.get_text(url, params=params)
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError as exc:
+            msg = f"MOEX ISS вернул не-JSON в поиске бумаг: {exc}"
+            raise MoexParseError(msg) from exc
+        raw_created += int(
+            await store_raw_document(
+                session,
+                storage,
+                source=SOURCE_MOEX_SECURITIES,
+                external_id=f"securities:{issuer.inn}:{query}",
+                content_type="application/json",
+                payload=json_payload(source_url=url, document=payload),
+                fetched_at=now_utc(),
+            )
+        )
+        for ref in parse_securities_search(payload):
+            if ref.emitent_inn != issuer.inn:
+                continue
+            found.setdefault(ref.secid, ref)
+    return list(found.values()), raw_created
+
+
+def _rank_candidates(refs: Sequence[MoexSecurityRef]) -> list[MoexSecurityRef]:
+    """Сначала торгуемые бумаги, затем — по режиму торгов и тикеру."""
+    board_priority = {"TQCB": 0, "TQOB": 1, "TQTC": 2}
+
+    def key(ref: MoexSecurityRef) -> tuple[int, int, str]:
+        return (
+            0 if ref.is_traded else 1,
+            board_priority.get(ref.primary_boardid or "", 5),
+            ref.secid,
+        )
+
+    return sorted(refs, key=key)
+
+
+async def _mark_stale_bonds(
+    session: AsyncSession, *, issuer_inn: str, fresh_secids: set[str]
+) -> int:
+    """Пометить неторгуемыми бумаги эмитента, которых нет в свежей выгрузке.
+
+    Так погашенные/снятые с торгов выпуски (и устаревшие демо-строки) перестают
+    участвовать в подборе бенчмарка, но остаются в БД для истории.
+    """
+    statement = update(MoexBond).where(
+        MoexBond.issuer_inn == issuer_inn, MoexBond.is_traded.is_(True)
+    )
+    if fresh_secids:
+        statement = statement.where(MoexBond.secid.notin_(fresh_secids))
+    result = await session.execute(statement.values(is_traded=False))
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def sync_moex_bonds(
+    session: AsyncSession,
+    *,
+    client: MarketHttpClient,
+    storage: FileStorage,
+    as_of: date,
+    bonds_per_issuer: int = 10,
+    request_pause_seconds: float = 0.15,
+) -> MoexSyncResult:
+    """Синхронизировать облигации всех эмитентов из ``issuers``.
+
+    Погашенные бумаги и бумаги без валидной YTM пропускаются: они не должны
+    попадать в бенчмарк. Повторный прогон обновляет те же строки по ``secid``.
+    """
+    issuers = list(await session.scalars(select(Issuer).order_by(Issuer.inn)))
+    raw_created = 0
+    bonds_found = 0
+    bonds_saved = 0
+    bonds_skipped = 0
+    bonds_stale_marked = 0
+    limit = max(1, bonds_per_issuer)
+
+    for issuer in issuers:
+        refs, created = await _search_issuer_bonds(
+            session, client=client, storage=storage, issuer=issuer, limit=limit
+        )
+        raw_created += created
+        candidates = _rank_candidates(refs)[:limit]
+        bonds_found += len(candidates)
+        fresh_secids: set[str] = set()
+
+        for ref in candidates:
+            await asyncio.sleep(max(0.0, request_pause_seconds))
+            url, params = bond_detail_url(secid=ref.secid)
+            body = await client.get_text(url, params=params)
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError as exc:
+                msg = f"MOEX ISS вернул не-JSON в карточке {ref.secid}: {exc}"
+                raise MoexParseError(msg) from exc
+            raw_created += int(
+                await store_raw_document(
+                    session,
+                    storage,
+                    source=SOURCE_MOEX_BOND,
+                    external_id=f"bond:{ref.secid}",
+                    content_type="application/json",
+                    payload=json_payload(source_url=url, document=payload),
+                    fetched_at=now_utc(),
+                )
+            )
+
+            quote = parse_bond_detail(payload)
+            if (
+                quote is None
+                or not ref.is_traded
+                or quote.ytm_percent is None
+                or quote.ytm_percent <= 0
+                or quote.maturity_date is None
+                or quote.maturity_date <= as_of
+            ):
+                bonds_skipped += 1
+                logger.info(
+                    "moex_bond_skipped",
+                    secid=ref.secid,
+                    issuer_inn=issuer.inn,
+                    reason="неторгуемая, погашена или без валидной YTM",
+                    ytm=str(quote.ytm_percent) if quote else None,
+                    maturity=str(quote.maturity_date) if quote else None,
+                )
+                continue
+
+            statement = pg_insert(MoexBond).values(
+                secid=quote.secid,
+                issuer_inn=issuer.inn,
+                short_name=quote.short_name or ref.short_name,
+                ytm=quote.ytm_percent,
+                maturity_date=quote.maturity_date,
+                liquidity_tier=liquidity_tier(
+                    turnover_rub=quote.turnover_rub, num_trades=quote.num_trades
+                ),
+                is_traded=True,
+                turnover_rub=quote.turnover_rub,
+                num_trades=quote.num_trades,
+            )
+            statement = statement.on_conflict_do_update(
+                index_elements=[MoexBond.secid],
+                set_={
+                    "issuer_inn": statement.excluded.issuer_inn,
+                    "short_name": statement.excluded.short_name,
+                    "ytm": statement.excluded.ytm,
+                    "maturity_date": statement.excluded.maturity_date,
+                    "liquidity_tier": statement.excluded.liquidity_tier,
+                    "is_traded": statement.excluded.is_traded,
+                    "turnover_rub": statement.excluded.turnover_rub,
+                    "num_trades": statement.excluded.num_trades,
+                },
+            )
+            await session.execute(statement)
+            bonds_saved += 1
+            fresh_secids.add(ref.secid)
+
+        bonds_stale_marked += await _mark_stale_bonds(
+            session, issuer_inn=issuer.inn, fresh_secids=fresh_secids
+        )
+
+    logger.info(
+        "moex_bonds_synced",
+        issuers=len(issuers),
+        bonds_found=bonds_found,
+        bonds_saved=bonds_saved,
+        bonds_skipped=bonds_skipped,
+        bonds_stale_marked=bonds_stale_marked,
+        raw_created=raw_created,
+    )
+    return MoexSyncResult(
+        issuers_processed=len(issuers),
+        bonds_found=bonds_found,
+        bonds_saved=bonds_saved,
+        bonds_skipped=bonds_skipped,
+        bonds_stale_marked=bonds_stale_marked,
+        raw_documents_created=raw_created,
+    )

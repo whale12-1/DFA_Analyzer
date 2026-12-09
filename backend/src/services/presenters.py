@@ -3,6 +3,9 @@
 Все Decimal-величины конвертируются в канонические строки
 (`api.schemas.common.money_to_str` / `percent_to_str`), чтобы клиенты не
 сталкивались с потерей точности в JSON-числах.
+
+Здесь нет расчётов доходности: значения берутся из материализованной
+``issue_metrics`` (XIRR, спреды) и только форматируются.
 """
 
 from __future__ import annotations
@@ -17,16 +20,17 @@ from api.schemas.issuers import (
 )
 from api.schemas.issues import IssueListItem
 from db.models.issuer import IssuerFinancial
+from db.models.moex import MoexBond
 from domain.money import safe_divide
+from domain.returns import classify_premium
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
 
 
 def issue_list_item(row: IssueRow) -> IssueListItem:
-    """Строка скринера из выпуска и его метрик."""
+    """Строка скринера из выпуска и его материализованных метрик."""
     issue = row.issue
     metrics = row.metrics
-    benchmark = metrics.benchmark
     return IssueListItem(
         id=issue.id,
         ois_name=issue.ois_name,
@@ -47,12 +51,16 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
         is_qualified_only=issue.is_qualified_only,
         has_call_option=issue.has_call_option,
         validation_status=issue.validation_status,
-        yield_gross_percent=percent_to_str(metrics.summary.yield_gross_percent) or "0.0000",
-        yield_net_percent=percent_to_str(metrics.summary.yield_net_percent) or "0.0000",
-        benchmark_secid=benchmark.secid if benchmark else None,
-        benchmark_ytm_percent=percent_to_str(benchmark.ytm) if benchmark else None,
-        spread_to_benchmark_bps=bps_to_str(metrics.spread_bps),
-        premium_class=metrics.premium_class,
+        yield_gross_percent=percent_to_str(metrics.gross_xirr) if metrics else None,
+        yield_net_percent=percent_to_str(metrics.net_xirr_13) if metrics else None,
+        yield_net_15_percent=percent_to_str(metrics.net_xirr_15) if metrics else None,
+        days_to_maturity=metrics.days_to_maturity if metrics else None,
+        benchmark_secid=metrics.moex_benchmark_secid if metrics else None,
+        benchmark_ytm_percent=percent_to_str(metrics.moex_benchmark_ytm) if metrics else None,
+        spread_to_benchmark_bps=bps_to_str(metrics.spread_to_moex_bps) if metrics else None,
+        ofz_benchmark_ytm=percent_to_str(metrics.ofz_benchmark_ytm) if metrics else None,
+        spread_to_ofz_bps=bps_to_str(metrics.spread_to_ofz_bps) if metrics else None,
+        premium_class=classify_premium(metrics.spread_to_moex_bps) if metrics else None,
     )
 
 
@@ -72,6 +80,22 @@ def financial_item(financials: IssuerFinancial) -> IssuerFinancialItem:
     )
 
 
+def moex_bond_item(bond: MoexBond, benchmarks: dict[str, tuple[str, ...]]) -> MoexBondItem:
+    """Строка таблицы облигаций эмитента с отметкой выбранного бенчмарка."""
+    return MoexBondItem(
+        secid=bond.secid,
+        short_name=bond.short_name,
+        ytm_percent=percent_to_str(bond.ytm) or "0.0000",
+        maturity_date=bond.maturity_date,
+        liquidity_tier=bond.liquidity_tier,
+        is_traded=bond.is_traded,
+        turnover_rub=money_to_str(bond.turnover_rub),
+        num_trades=bond.num_trades,
+        updated_at=bond.updated_at,
+        benchmark_for=list(benchmarks.get(bond.secid, ())),
+    )
+
+
 def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
     """Полная карточка эмитента."""
     issuer = data.issuer
@@ -80,6 +104,7 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         for item in (issuer.risk_reasons or [])
         if isinstance(item, dict)
     ]
+    benchmarks = data.benchmark_map
     return IssuerCardResponse(
         inn=issuer.inn,
         name=issuer.name,
@@ -96,14 +121,8 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         financials=[financial_item(item) for item in issuer.financials],
         issues=[issue_list_item(row) for row in data.issue_rows],
         moex_bonds=[
-            MoexBondItem(
-                secid=bond.secid,
-                short_name=bond.short_name,
-                ytm_percent=percent_to_str(bond.ytm) or "0.0000",
-                maturity_date=bond.maturity_date,
-                liquidity_tier=bond.liquidity_tier,
-            )
-            for bond in issuer.moex_bonds
+            moex_bond_item(bond, benchmarks)
+            for bond in sorted(issuer.moex_bonds, key=lambda item: item.maturity_date)
         ],
         generated_at=utc_now(),
     )
