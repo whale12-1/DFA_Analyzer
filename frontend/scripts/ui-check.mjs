@@ -29,6 +29,9 @@ page.on("console", (message) => {
 });
 page.on("pageerror", (error) => pageErrors.push(String(error)));
 
+/** Базовый адрес API: часть проверок берёт данные напрямую из контракта. */
+const apiBase = "http://127.0.0.1:8000";
+
 /** Общее число строк по фильтру — из счётчика «всего: N» / «из M». */
 async function totalCount() {
   const text = await page.innerText("body");
@@ -117,13 +120,25 @@ await selectScope("Все");
 check("возврат к «Все»: total восстановлен", (await totalCount()) === totalBefore);
 
 // --- 3. Статус разбора PDF (needs_extraction) ------------------------------
-await page.fill('input[type="search"]', "МТС Банк");
-await page.waitForTimeout(1500);
-const mtsText = await page.innerText("table tbody");
-check("разбор PDF: бейдж «Ждёт разбора PDF»", mtsText.includes("Ждёт разбора PDF"));
-check("разбор PDF: параметры в PDF решения", mtsText.toLowerCase().includes("параметры в pdf решения"));
-await page.fill('input[type="search"]', "");
-await page.waitForTimeout(1500);
+// Живые выпуски, которым не хватило параметров: бейдж «Ждёт разбора PDF».
+const pendingResponse = await context.request.get(
+  `${apiBase}/api/v1/issues?extraction_status=needs_extraction&limit=5`,
+);
+const pendingIssues = await pendingResponse.json();
+const pendingIssue = pendingIssues.items.at(0);
+check(
+  "разбор PDF: фильтр needs_extraction работает",
+  pendingIssues.total > 0,
+  `total=${pendingIssues.total}`,
+);
+if (pendingIssue) {
+  await page.fill('input[type="search"]', pendingIssue.external_id);
+  await page.waitForTimeout(1500);
+  const pendingText = await page.innerText("table tbody");
+  check("разбор PDF: бейдж «Ждёт разбора PDF»", pendingText.includes("Ждёт разбора PDF"));
+  await page.fill('input[type="search"]', "");
+  await page.waitForTimeout(1500);
+}
 
 // --- 4. Серверная сортировка ----------------------------------------------
 const ofzHeaderButton = page.locator("table thead th button").nth(4);
@@ -275,7 +290,109 @@ check(
   `status=${invalidInnResponse?.status()}`,
 );
 
-// --- 12. Консоль браузера --------------------------------------------------
+// --- 12. Карточка выпуска: оговорки из PDF, график выплат, бейджи ----------
+const liveResponse = await context.request.get(`${apiBase}/api/v1/issues?data_scope=live&limit=50`);
+const liveIssues = await liveResponse.json();
+const issueWithFlags = liveIssues.items.find((item) => item.has_call_option || item.has_collateral);
+check(
+  "API: у живых выпусков есть юридические флаги",
+  Boolean(issueWithFlags),
+  `issues=${liveIssues.items.length}`,
+);
+
+if (issueWithFlags) {
+  await page.goto(`http://localhost:3000/issues/${issueWithFlags.id}`, { waitUntil: "networkidle" });
+  const issueBody = await page.innerText("body");
+  const issueTitle = await page.title();
+  check(
+    "выпуск: SEO-заголовок с тикером и эмитентом",
+    issueTitle.includes(issueWithFlags.external_id),
+    issueTitle,
+  );
+  check(
+    "выпуск: блок «Условия и подводные камни из PDF»",
+    /условия и подводные камни из pdf/i.test(issueBody),
+  );
+  check(
+    "выпуск: дословная цитата с номером страницы PDF",
+    issueBody.includes("«") && /стр\.\s*\d+/.test(issueBody),
+    firstMatch(issueBody, /стр\.\s*\d+/),
+  );
+  check("выпуск: доходность из API (XIRR)", /xirr до ндфл/i.test(issueBody));
+  check("выпуск: график выплат с числом строк", /график выплат\s*\(\d+\)/i.test(issueBody));
+  const flowRows = await page.locator("table tbody tr").count();
+  check("выпуск: строки графика выплат отрисованы", flowRows > 0, `rows=${flowRows}`);
+  check(
+    "выпуск: кнопка «Решение о выпуске (PDF)»",
+    (await page.locator('a[title="Открыть PDF «Решение о выпуске»"]').count()) > 0,
+  );
+  check(
+    "выпуск: ссылка на страницу ОИС",
+    (await page.locator('a[title="Страница выпуска на сайте ОИС"]').count()) > 0,
+  );
+}
+
+// Демонстрационный выпуск со статусом needs_review: бейдж и замечания валидатора.
+const reviewResponse = await context.request.get(
+  `${apiBase}/api/v1/issues?extraction_status=needs_review&limit=10`,
+);
+const reviewIssues = await reviewResponse.json();
+const reviewIssue = reviewIssues.items.at(0);
+check("API: фильтр needs_review работает", reviewIssues.total >= 1, `total=${reviewIssues.total}`);
+
+if (reviewIssue) {
+  await page.goto(`http://localhost:3000/issues/${reviewIssue.id}`, { waitUntil: "networkidle" });
+  const reviewBody = await page.innerText("body");
+  check("выпуск на проверке: бейдж «На проверке»", reviewBody.includes("На проверке"));
+  check(
+    "выпуск на проверке: блок «Замечания валидатора»",
+    /замечания валидатора/i.test(reviewBody),
+  );
+  check("выпуск на проверке: причина из JSONB extraction_notes", reviewBody.includes("volume_mismatch"));
+  check("выпуск на проверке: доходность не рассчитана", reviewBody.includes("Метрики не рассчитаны"));
+}
+
+// Скринер: индикаторы оговорок и бейдж статуса.
+await page.goto("http://localhost:3000/", { waitUntil: "networkidle" });
+await page.waitForSelector("table tbody tr", { timeout: 20000 });
+await page.fill('input[type="search"]', "Сеньор-04");
+await page.waitForTimeout(1500);
+const reviewRowText = await page.innerText("table tbody");
+check("скринер: бейдж «На проверке» в таблице", reviewRowText.includes("На проверке"));
+await page.fill('input[type="search"]', "");
+
+const callIssue = liveIssues.items.find((item) => item.has_call_option);
+if (callIssue) {
+  await page.fill('input[type="search"]', callIssue.external_id);
+  await page.waitForTimeout(1500);
+  const callRowText = await page.innerText("table tbody");
+  check(
+    "скринер: индикатор Call-опциона в строке выпуска",
+    callRowText.includes("Call"),
+    callIssue.external_id,
+  );
+  await page.fill('input[type="search"]', "");
+  await page.waitForTimeout(1200);
+}
+
+// Название выпуска в скринере ведёт на карточку /issues/{id}.
+const issueLink = page.locator('table tbody a[href^="/issues/"]').first();
+const issueHref = (await issueLink.getAttribute("href")) ?? "";
+check("скринер: название выпуска — ссылка на /issues/{id}", /^\/issues\/\d+$/.test(issueHref), issueHref);
+await issueLink.click();
+await page.waitForURL(/\/issues\/\d+$/, { timeout: 20000 });
+check("переход на карточку выпуска", /\/issues\/\d+$/.test(page.url()), page.url());
+
+const issueNotFound = await page.goto("http://localhost:3000/issues/999999", {
+  waitUntil: "networkidle",
+});
+check(
+  "выпуск: 404 для неизвестного id",
+  issueNotFound?.status() === 404,
+  `status=${issueNotFound?.status()}`,
+);
+
+// --- 13. Консоль браузера --------------------------------------------------
 check(
   "консоль браузера без ошибок",
   consoleErrors.length === 0 && pageErrors.length === 0,

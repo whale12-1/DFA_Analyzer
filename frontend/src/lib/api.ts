@@ -8,6 +8,11 @@ import type { components, paths } from "@/api/generated/openapi";
 
 export type IssueListItem = components["schemas"]["IssueListItem"];
 export type IssueListResponse = components["schemas"]["IssueListResponse"];
+export type IssueCardResponse = components["schemas"]["IssueCardResponse"];
+export type IssueMetrics = components["schemas"]["IssueMetricsSchema"];
+export type IssueCashFlowItem = components["schemas"]["IssueCashFlowItem"];
+export type LegalClauseItem = components["schemas"]["LegalClauseItem"];
+export type ExtractionNoteItem = components["schemas"]["ExtractionNoteItem"];
 export type IssueFiltersResponse = components["schemas"]["IssueFiltersResponse"];
 export type IssuerCardResponse = components["schemas"]["IssuerCardResponse"];
 export type IssuerOption = components["schemas"]["IssuerOption"];
@@ -128,6 +133,21 @@ export async function fetchFilters(): Promise<IssueFiltersResponse> {
 /** Рыночная сводка: ключевая ставка ЦБ, кривая ОФЗ, статусы синхронизаций. */
 export async function fetchMarketMeta(): Promise<MarketMetaResponse> {
   return requestJson<MarketMetaResponse>("/api/v1/meta/market");
+}
+
+/**
+ * Карточка выпуска ЦФА. `null` — выпуск не найден (404): страница отдаст 404
+ * через `notFound()`.
+ */
+export async function fetchIssueCard(issueId: number): Promise<IssueCardResponse | null> {
+  try {
+    return await requestJson<IssueCardResponse>(`/api/v1/issues/${issueId}`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /**

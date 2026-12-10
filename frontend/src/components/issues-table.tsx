@@ -12,7 +12,14 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { useState } from "react";
-import { CouponBadge, DemoBadge, ExtractionBadge, PremiumBadge, RiskBadge } from "@/components/badges";
+import {
+  CouponBadge,
+  DemoBadge,
+  ExtractionBadge,
+  LegalFlags,
+  PremiumBadge,
+  RiskBadge,
+} from "@/components/badges";
 import { issueDocumentUrl, type IssueListItem } from "@/lib/api";
 import {
   couponDescription,
@@ -66,11 +73,6 @@ const columns = [
                 только квалы
               </span>
             ) : null}
-            {issue.has_call_option ? (
-              <span className="rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] text-risk-medium ring-1 ring-inset ring-risk-medium/30">
-                call-опцион
-              </span>
-            ) : null}
           </div>
         </div>
       );
@@ -82,10 +84,21 @@ const columns = [
       const issue = info.row.original;
       return (
         <div className="flex flex-col gap-0.5">
-          <span className="font-mono text-xs text-foreground">{issue.external_id}</span>
+          <Link
+            href={`/issues/${issue.id}`}
+            className="font-mono text-xs text-foreground underline-offset-2 hover:text-accent hover:underline"
+            title={`Карточка выпуска: ${issue.title}`}
+          >
+            {issue.external_id}
+          </Link>
           <span className="text-xs text-muted" title={issue.title}>
-            {issue.ois_name}
+            {issue.ois_name} · {issue.title}
           </span>
+          <LegalFlags
+            hasCallOption={issue.has_call_option}
+            hasPutOption={issue.has_put_option}
+            hasCollateral={issue.has_collateral}
+          />
         </div>
       );
     },

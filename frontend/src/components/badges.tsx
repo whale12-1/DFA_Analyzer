@@ -55,18 +55,81 @@ export function DemoBadge() {
 /**
  * Статус разбора «Решения о выпуске»: у живых каталогов ОИС часть параметров
  * (номинал, ставка, график) есть только в PDF — такие выпуски честно помечаются.
+ * `needs_review` — параметры извлечены, но валидатор нашёл противоречия.
  */
 export function ExtractionBadge({ status }: { status: ExtractionStatus }) {
   if (status === "complete") {
     return null;
   }
-  const label = status === "needs_extraction" ? "Ждёт разбора PDF" : "Ошибка разбора";
+  const label =
+    status === "needs_extraction"
+      ? "Ждёт разбора PDF"
+      : status === "needs_review"
+        ? "На проверке"
+        : "Ошибка разбора";
   return (
     <span
       className="rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] text-risk-medium ring-1 ring-inset ring-risk-medium/30"
       title={`Статус данных: ${EXTRACTION_STATUS_LABELS[status] ?? status}`}
     >
       {label}
+    </span>
+  );
+}
+
+/**
+ * Компактные индикаторы юридических оговорок для скринера.
+ * `has_*` приходит из API (`has_call_option` / `has_put_option` / `has_collateral`):
+ * `null` означает «в решении о выпуске не упомянуто» и не показывается.
+ */
+export function LegalFlags({
+  hasCallOption,
+  hasPutOption,
+  hasCollateral,
+}: {
+  hasCallOption: boolean;
+  hasPutOption: boolean | null | undefined;
+  hasCollateral: boolean | null | undefined;
+}) {
+  const flags: { key: string; label: string; title: string; className: string }[] = [];
+  if (hasCallOption) {
+    flags.push({
+      key: "call",
+      label: "Call",
+      title: "Досрочный выкуп/погашение по инициативе эмитента",
+      className: "bg-risk-medium-bg text-risk-medium ring-risk-medium/30",
+    });
+  }
+  if (hasPutOption) {
+    flags.push({
+      key: "put",
+      label: "Put",
+      title: "Досрочное погашение по требованию владельца",
+      className: "bg-surface-muted text-foreground ring-line",
+    });
+  }
+  if (hasCollateral) {
+    flags.push({
+      key: "collateral",
+      label: "Обеспечение",
+      title: "Выпуск обеспечен залогом или поручительством",
+      className: "bg-risk-low-bg text-risk-low ring-risk-low/30",
+    });
+  }
+  if (flags.length === 0) {
+    return null;
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {flags.map((flag) => (
+        <span
+          key={flag.key}
+          title={flag.title}
+          className={`rounded px-1.5 py-0.5 text-[11px] ring-1 ring-inset ${flag.className}`}
+        >
+          {flag.label}
+        </span>
+      ))}
     </span>
   );
 }

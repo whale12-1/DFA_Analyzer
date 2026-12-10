@@ -150,12 +150,27 @@ export const SYNC_SOURCE_LABELS: Record<string, string> = {
   ois_tokeon: "ОИС Токеон",
   ois_cfahub: "ОИС ЦФА Хаб",
   moex_issuer_link: "ИНН эмитентов (MOEX)",
+  pdf_extraction: "Разбор PDF решений",
 };
 
 export const EXTRACTION_STATUS_LABELS: Record<string, string> = {
   complete: "параметры разобраны",
   needs_extraction: "ждёт разбора PDF",
+  needs_review: "на проверке",
   failed: "ошибка разбора",
+};
+
+/** Коды юридических оговорок из PDF «Решение о выпуске». */
+export const LEGAL_CLAUSE_LABELS: Record<string, string> = {
+  call_option: "Call-опцион",
+  put_option: "Put-опцион",
+  collateral_or_guarantee: "Обеспечение",
+  default_terms: "Ответственность эмитента",
+};
+
+export const FLOW_TYPE_LABELS: Record<string, string> = {
+  coupon: "купон",
+  redemption: "погашение",
 };
 
 export const SYNC_STATUS_LABELS: Record<string, string> = {
