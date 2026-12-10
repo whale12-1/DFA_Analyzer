@@ -155,6 +155,30 @@ class MarketHttpClient:
         response = await self._request("GET", url, params=params, headers=headers)
         return response.content
 
+    async def get_response(
+        self,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+        raise_for_status: bool = True,
+    ) -> httpx.Response:
+        """GET и вернуть ответ целиком: статус, финальный URL, заголовки, тело.
+
+        Обычным коннекторам достаточно ``get_text``/``get_bytes``. Полный ответ
+        нужен диагностике — разведке площадок (`scripts.recon_ois`): она должна
+        видеть реальный статус (включая 403 от WAF), адрес после редиректов и
+        ``Content-Type``. ``raise_for_status=False`` превращает ошибочный статус
+        в обычный ответ вместо исключения; TLS-проверка и ретраи не меняются.
+        """
+        return await self._request(
+            "GET",
+            url,
+            params=params,
+            headers=headers,
+            raise_for_status=raise_for_status,
+        )
+
     async def post_text(
         self,
         url: str,
@@ -174,8 +198,10 @@ class MarketHttpClient:
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         content: str | None = None,
+        raise_for_status: bool = True,
     ) -> httpx.Response:
         last_error: Exception | None = None
+        last_response: httpx.Response | None = None
         for attempt in range(1, self._settings.max_retries + 1):
             try:
                 response = await self._client.request(
@@ -196,8 +222,9 @@ class MarketHttpClient:
                     detail=str(exc),
                 )
             else:
+                last_response = response
                 if response.status_code not in RETRYABLE_STATUS_CODES:
-                    if response.is_error:
+                    if raise_for_status and response.is_error:
                         msg = f"{method} {url} -> HTTP {response.status_code}"
                         raise MarketHttpError(msg)
                     logger.debug(
@@ -220,6 +247,11 @@ class MarketHttpClient:
 
             if attempt < self._settings.max_retries:
                 await asyncio.sleep(self._settings.backoff_seconds * (2 ** (attempt - 1)))
+
+        if not raise_for_status and last_response is not None:
+            # Диагностический режим: исчерпанные ретраи отдают последний ответ,
+            # чтобы вызывающий увидел настоящий статус (429/503), а не исключение.
+            return last_response
 
         msg = (
             f"{method} {url}: не удалось получить ответ после {self._settings.max_retries} попыток"
