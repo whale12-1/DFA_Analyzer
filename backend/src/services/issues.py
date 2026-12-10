@@ -85,6 +85,30 @@ class IssueRow:
     metrics: IssueMetrics | None
 
 
+async def fetch_issue_card(session: AsyncSession, issue_id: int) -> IssueRow | None:
+    """Полная карточка выпуска: сам выпуск (с графиком и эмитентом) + метрики."""
+    statement = (
+        select(DfaIssue, IssueMetrics)
+        .outerjoin(IssueMetrics, IssueMetrics.issue_id == DfaIssue.id)
+        .where(DfaIssue.id == issue_id)
+        .options(
+            selectinload(DfaIssue.cashflows),
+            joinedload(DfaIssue.issuer).options(
+                selectinload(Issuer.moex_bonds),
+                raiseload(Issuer.issues),
+                raiseload(Issuer.financials),
+            ),
+        )
+        # Карточка всегда отражает БД, даже если объект уже в identity map сессии.
+        .execution_options(populate_existing=True)
+    )
+    row = (await session.execute(statement)).unique().first()
+    if row is None:
+        return None
+    issue, metrics = row
+    return IssueRow(issue=issue, metrics=metrics)
+
+
 #: `Select` может выбирать одну сущность, кортеж сущностей или count —
 #: параметризуем вариативно, чтобы фильтры не теряли исходный тип выборки.
 def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) -> Select[*SelectTs]:

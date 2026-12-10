@@ -18,6 +18,7 @@ dependencies = [
     "httpx>=0.28.0",
     # zoneinfo на Windows не имеет системной базы tzdata (Europe/Moscow)
     "tzdata>=2024.2",
+    "pymupdf>=2.2",
 ]
 
 [build-system]
@@ -40,6 +41,7 @@ packages = [
     "src/core",
     "src/db",
     "src/domain",
+    "src/extraction",
     "src/ingestion",
     "src/scripts",
     "src/services",
@@ -83,11 +85,14 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S105", "S106", "ANN201"]
+# PT018 в тестах: компактная запись `assert value is not None and value.field == x`
+# одновременно сужает Optional и проверяет значение — читается лучше, чем
+# разнесённые на две строки утверждения.
+"tests/**/*.py" = ["S105", "S106", "ANN201", "PT018"]
 "src/scripts/*.py" = ["T20"] # CLI-скрипты печатают отчёт в консоль
 
 [tool.ruff.lint.isort]
-known-first-party = ["api", "core", "db", "domain", "ingestion", "scripts", "services"]
+known-first-party = ["api", "core", "db", "domain", "extraction", "ingestion", "scripts", "services"]
 
 # ---------------------------------------------------------------------------
 # mypy — строгая типизация, корень импортов = src/
@@ -104,6 +109,14 @@ exclude = ["^alembic/", "^\\.venv/"]
 [[tool.mypy.overrides]]
 module = ["asyncpg.*"]
 ignore_missing_imports = true
+
+# PyMuPDF (2.x) не поставляет полных аннотаций: вызывать его API из
+# типизированного кода приходится через `Any`. Изоляция — только в
+# `extraction/reader.py`; домен библиотеку не импортирует.
+[[tool.mypy.overrides]]
+module = ["pymupdf.*", "pymupdf", "fitz.*", "fitz"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 # ---------------------------------------------------------------------------
 # pytest

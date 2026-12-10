@@ -51,12 +51,15 @@ class ExtractionStatus(StrEnum):
 
     ``complete`` — параметров достаточно, чтобы построить график выплат и считать
     доходность; ``needs_extraction`` — часть параметров (ставка, график) есть только
-    в PDF «Решения о выпуске» (этап 2В — LLM/извлечение); ``failed`` — источник
+    в PDF «Решения о выпуске»; ``needs_review`` — параметры извлечены, но валидатор
+    нашёл противоречия (невалидный ИНН/ОГРН, несходящаяся арифметика, даты,
+    PDF-скан без текстового слоя) — нужна ручная проверка; ``failed`` — источник
     отдал противоречивые данные, выпуск сохранён только для диагностики.
     """
 
     COMPLETE = "complete"
     NEEDS_EXTRACTION = "needs_extraction"
+    NEEDS_REVIEW = "needs_review"
     FAILED = "failed"
 
 
@@ -97,3 +100,5 @@ class MarketSource(StrEnum):
     OIS_CFAHUB = "ois_cfahub"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
+    #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).
+    PDF_EXTRACTION = "pdf_extraction"

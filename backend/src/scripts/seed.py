@@ -45,7 +45,7 @@ from domain.cashflow import CashFlow
 from domain.inn import validate_inn
 from domain.schedule import build_coupon_schedule, build_discount_schedule, floater_rate_percent
 from domain.scoring import IssuerRiskInput, assess_issuer_risk
-from domain.types import CouponType, ExtractionStatus, FlowType, RiskLevel
+from domain.types import CouponType, FlowType, RiskLevel
 from scripts.seed_data import (
     FALLBACK_KEY_RATES,
     FALLBACK_OFZ_CURVE,
@@ -284,8 +284,12 @@ async def _upsert_issue(
             maturity_date=seed.maturity_date,
             is_qualified_only=seed.is_qualified_only,
             has_call_option=seed.has_call_option,
+            has_put_option=seed.has_put_option,
+            has_collateral=seed.has_collateral,
+            legal_terms=list(seed.legal_terms) or None,
+            extraction_notes=list(seed.extraction_notes) or None,
             validation_status=seed.validation_status,
-            extraction_status=ExtractionStatus.COMPLETE,
+            extraction_status=seed.extraction_status,
             is_demo=True,
         )
         session.add(issue)
@@ -306,13 +310,18 @@ async def _upsert_issue(
         issue.maturity_date = seed.maturity_date
         issue.is_qualified_only = seed.is_qualified_only
         issue.has_call_option = seed.has_call_option
+        issue.has_put_option = seed.has_put_option
+        issue.has_collateral = seed.has_collateral
+        issue.legal_terms = list(seed.legal_terms) or None
+        issue.extraction_notes = list(seed.extraction_notes) or None
         issue.validation_status = seed.validation_status
-        issue.extraction_status = ExtractionStatus.COMPLETE
+        issue.extraction_status = seed.extraction_status
         issue.is_demo = True
         await session.flush()
         report.issues_updated += 1
 
-    await _sync_cashflows(session, issue, build_issue_cashflows(seed), report)
+    flows = build_issue_cashflows(seed) if seed.build_cashflows else ()
+    await _sync_cashflows(session, issue, flows, report)
     return issue
 
 

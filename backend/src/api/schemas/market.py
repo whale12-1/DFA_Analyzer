@@ -50,4 +50,10 @@ class MarketMetaResponse(ApiModel):
     needs_extraction_count: int = Field(
         default=0, description="Выпусков, параметры которых ждут разбора PDF"
     )
+    needs_review_count: int = Field(
+        default=0, description="Выпусков, требующих ручной проверки после разбора PDF"
+    )
+    last_pdf_extraction: SyncRunSchema | None = Field(
+        default=None, description="Последний запуск разбора PDF «Решений о выпуске»"
+    )
     generated_at: datetime

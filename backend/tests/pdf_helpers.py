@@ -1,0 +1,74 @@
+"""Общие помощники тестов: текстовые фикстуры решений о выпуске и их PDF-рендер.
+
+Текстовые фикстуры лежат в ``tests/fixtures/*.txt`` и разделены маркером
+``=== PAGE ===``. Для проверки полного PDF-пути текст рендерится в настоящий
+PDF встроенным шрифтом PyMuPDF (``cjk`` — покрывает кириллицу).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pymupdf
+
+from extraction.reader import PdfDocument
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PAGE_SEPARATOR = "=== PAGE ==="
+
+#: PDF-фикстуры решений о выпуске (реалистичные фрагменты двух ОИС).
+CFAHUB_COMPLETE = "cfahub_decision_wbi.txt"
+CFAHUB_OZON = "cfahub_decision_ozon.txt"
+CFAHUB_BROKEN = "cfahub_decision_broken.txt"
+TOKEON_FLOATER = "tokeon_decision_gtlk.txt"
+TOKEON_SPECIAL = "tokeon_special_medbank.txt"
+
+
+def load_pages(name: str) -> list[str]:
+    """Страницы текстовой фикстуры (разделитель ``=== PAGE ===``)."""
+    raw = (FIXTURES / name).read_text(encoding="utf-8")
+    return [chunk.strip("\n") for chunk in raw.split(PAGE_SEPARATOR)]
+
+
+def load_document(name: str) -> PdfDocument:
+    """PdfDocument из текстовой фикстуры (без реального PDF)."""
+    return PdfDocument.from_text_pages(load_pages(name))
+
+
+def render_pdf(pages: list[str]) -> bytes:
+    """Отрендерить страницы в PDF встроенным шрифтом с поддержкой кириллицы."""
+    font = pymupdf.Font("cjk")
+    document = pymupdf.open()
+    try:
+        for text in pages:
+            page = document.new_page()
+            page.insert_font(fontname="F0", fontbuffer=font.buffer)
+            page.insert_textbox(
+                pymupdf.Rect(40, 40, 540, 800),
+                text,
+                fontname="F0",
+                fontsize=10,
+            )
+        return bytes(document.tobytes())
+    finally:
+        document.close()
+
+
+def render_fixture_pdf(name: str) -> bytes:
+    """PDF-байты фикстуры (текст → PDF)."""
+    return render_pdf(load_pages(name))
+
+
+__all__ = [
+    "CFAHUB_BROKEN",
+    "CFAHUB_COMPLETE",
+    "CFAHUB_OZON",
+    "FIXTURES",
+    "PAGE_SEPARATOR",
+    "TOKEON_FLOATER",
+    "TOKEON_SPECIAL",
+    "load_document",
+    "load_pages",
+    "render_fixture_pdf",
+    "render_pdf",
+]

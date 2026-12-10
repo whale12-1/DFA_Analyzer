@@ -8,11 +8,18 @@ from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 
 from api.deps import SessionDep, StorageDep
 from api.schemas.common import utc_now
-from api.schemas.issues import IssueListResponse
+from api.schemas.issues import IssueCardResponse, IssueListResponse
 from domain.types import CouponType, ExtractionStatus, RiskLevel
 from services.documents import fetch_issue_document
-from services.issues import DataScope, IssueFilters, IssueQuery, SortField, fetch_issues
-from services.presenters import issue_list_item
+from services.issues import (
+    DataScope,
+    IssueFilters,
+    IssueQuery,
+    SortField,
+    fetch_issue_card,
+    fetch_issues,
+)
+from services.presenters import issue_card_response, issue_list_item
 
 router = APIRouter(prefix="/issues", tags=["issues"])
 
@@ -80,6 +87,33 @@ async def list_issues(
         offset=offset,
         generated_at=utc_now(),
     )
+
+
+@router.get(
+    "/{issue_id}",
+    response_model=IssueCardResponse,
+    summary="Карточка выпуска ЦФА",
+    description=(
+        "Полная информация по выпуску: параметры, материализованные метрики "
+        "(XIRR до/после НДФЛ, спреды к ОФЗ и облигации MOEX), график выплат, "
+        "юридические оговорки из PDF «Решение о выпуске» с цитатой и номером "
+        "страницы, замечания валидатора и ссылки на документ/страницу ОИС. "
+        "404 — если выпуск не найден."
+    ),
+    responses={status.HTTP_404_NOT_FOUND: {"description": "Выпуск не найден"}},
+)
+async def get_issue_card(
+    session: SessionDep,
+    issue_id: Annotated[int, Path(ge=1, description="Идентификатор выпуска в DFA Analyzer")],
+) -> IssueCardResponse:
+    """Карточка выпуска по внутреннему идентификатору."""
+    row = await fetch_issue_card(session, issue_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Выпуск не найден",
+        )
+    return issue_card_response(row)
 
 
 @router.get(

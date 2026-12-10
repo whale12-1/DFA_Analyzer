@@ -14,7 +14,7 @@ from db.models.issuer import Issuer
 from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.sync import SyncRun
-from domain.types import ExtractionStatus
+from domain.types import ExtractionStatus, MarketSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +31,8 @@ class MarketOverview:
     live_issues_total: int = 0
     demo_issues_total: int = 0
     needs_extraction_total: int = 0
+    needs_review_total: int = 0
+    pdf_extraction_run: SyncRun | None = None
 
 
 async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
@@ -87,6 +89,17 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         )
         or 0
     )
+    needs_review_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(DfaIssue.extraction_status == ExtractionStatus.NEEDS_REVIEW)
+        )
+        or 0
+    )
+    pdf_extraction_run = next(
+        (run for run in latest_runs if run.source == MarketSource.PDF_EXTRACTION.value), None
+    )
 
     return MarketOverview(
         key_rate=key_rate,
@@ -99,4 +112,6 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         live_issues_total=live_issues_total,
         demo_issues_total=demo_issues_total,
         needs_extraction_total=needs_extraction_total,
+        needs_review_total=needs_review_total,
+        pdf_extraction_run=pdf_extraction_run,
     )

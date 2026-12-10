@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     String,
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db.base import MONEY, RATE, Base, TimestampMixin, enum_column
@@ -108,6 +110,31 @@ class DfaIssue(TimestampMixin, Base):
     has_call_option: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="false", doc="Есть call-опцион (досрочный выкуп)"
     )
+    has_put_option: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+        doc="Есть put-опцион (досрочное погашение по требованию владельца); NULL — не упомянут",
+    )
+    has_collateral: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+        doc="Выпуск обеспечен (залог/поручительство); NULL — в документе не указано",
+    )
+    legal_terms: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Юридические оговорки из PDF: [{code, title, detected, quote, page}]",
+    )
+    extraction_notes: Mapped[list[dict[str, str]] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Замечания валидатора извлечённых условий: [{code, message}]",
+    )
+    extracted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Момент последнего разбора PDF «Решение о выпуске» (UTC)",
+    )
     validation_status: Mapped[ValidationStatus] = mapped_column(
         enum_column(ValidationStatus, "validation_status", length=32),
         nullable=False,
@@ -118,7 +145,7 @@ class DfaIssue(TimestampMixin, Base):
         enum_column(ExtractionStatus, "extraction_status", length=32),
         nullable=False,
         server_default=ExtractionStatus.COMPLETE.value,
-        doc="Полнота данных: complete / needs_extraction / failed",
+        doc="Полнота данных: complete / needs_extraction / needs_review / failed",
     )
     is_demo: Mapped[bool] = mapped_column(
         Boolean,

@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/issues/{issue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Карточка выпуска ЦФА
+         * @description Полная информация по выпуску: параметры, материализованные метрики (XIRR до/после НДФЛ, спреды к ОФЗ и облигации MOEX), график выплат, юридические оговорки из PDF «Решение о выпуске» с цитатой и номером страницы, замечания валидатора и ссылки на документ/страницу ОИС. 404 — если выпуск не найден.
+         */
+        get: operations["get_issue_card_api_v1_issues__issue_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/issues/{issue_id}/document": {
         parameters: {
             query?: never;
@@ -176,16 +196,40 @@ export interface components {
          */
         CouponType: "fixed" | "floater" | "discount";
         /**
+         * ExtractionNoteItem
+         * @description Замечание валидатора извлечённых условий.
+         */
+        ExtractionNoteItem: {
+            /**
+             * Code
+             * @description Машинный код замечания
+             */
+            code: string;
+            /**
+             * Message
+             * @description Человекочитаемое пояснение
+             */
+            message: string;
+        };
+        /**
          * ExtractionStatus
          * @description Полнота данных выпуска после нормализации из источника.
          *
          *     ``complete`` — параметров достаточно, чтобы построить график выплат и считать
          *     доходность; ``needs_extraction`` — часть параметров (ставка, график) есть только
-         *     в PDF «Решения о выпуске» (этап 2В — LLM/извлечение); ``failed`` — источник
+         *     в PDF «Решения о выпуске»; ``needs_review`` — параметры извлечены, но валидатор
+         *     нашёл противоречия (невалидный ИНН/ОГРН, несходящаяся арифметика, даты,
+         *     PDF-скан без текстового слоя) — нужна ручная проверка; ``failed`` — источник
          *     отдал противоречивые данные, выпуск сохранён только для диагностики.
          * @enum {string}
          */
-        ExtractionStatus: "complete" | "needs_extraction" | "failed";
+        ExtractionStatus: "complete" | "needs_extraction" | "needs_review" | "failed";
+        /**
+         * FlowType
+         * @description Тип выплаты по выпуску с точки зрения инвестора.
+         * @enum {string}
+         */
+        FlowType: "coupon" | "redemption";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -236,6 +280,103 @@ export interface components {
              * Format: date-time
              */
             checked_at: string;
+        };
+        /**
+         * IssueCardResponse
+         * @description Полная карточка выпуска ЦФА: параметры, метрики, график и оговорки.
+         */
+        IssueCardResponse: {
+            /** Id */
+            id: number;
+            /** Ois Name */
+            ois_name: string;
+            /** External Id */
+            external_id: string;
+            /** Title */
+            title: string;
+            /** Issuer Inn */
+            issuer_inn: string | null;
+            /** Issuer Name */
+            issuer_name: string;
+            /** Issuer Credit Rating */
+            issuer_credit_rating: string | null;
+            risk_level: components["schemas"]["RiskLevel"] | null;
+            coupon_type: components["schemas"]["CouponType"] | null;
+            /** Nominal */
+            nominal: string | null;
+            /** Issue Volume */
+            issue_volume: string | null;
+            /** Placement Price Percent */
+            placement_price_percent: string;
+            /** Coupon Rate */
+            coupon_rate: string | null;
+            /** Floater Spread */
+            floater_spread: string | null;
+            /** Placement Date */
+            placement_date: string | null;
+            /** Maturity Date */
+            maturity_date: string | null;
+            /** Is Qualified Only */
+            is_qualified_only: boolean;
+            /** Has Call Option */
+            has_call_option: boolean;
+            /** Has Put Option */
+            has_put_option: boolean | null;
+            /** Has Collateral */
+            has_collateral: boolean | null;
+            validation_status: components["schemas"]["ValidationStatus"];
+            extraction_status: components["schemas"]["ExtractionStatus"];
+            /** Extraction Notes */
+            extraction_notes?: components["schemas"]["ExtractionNoteItem"][];
+            /** Legal Terms */
+            legal_terms?: components["schemas"]["LegalClauseItem"][];
+            /** Is Demo */
+            is_demo: boolean;
+            /** Source Url */
+            source_url: string | null;
+            /**
+             * Has Document
+             * @description Есть PDF «Решение о выпуске» (/api/v1/issues/{id}/document)
+             */
+            has_document: boolean;
+            /**
+             * Document Url
+             * @description Прямая ссылка на PDF решения о выпуске
+             */
+            document_url?: string | null;
+            /**
+             * Extracted At
+             * @description Момент разбора PDF (UTC)
+             */
+            extracted_at?: string | null;
+            /** Cashflows */
+            cashflows?: components["schemas"]["IssueCashFlowItem"][];
+            /** @description Материализованные метрики (XIRR, спреды) */
+            metrics?: components["schemas"]["IssueMetricsSchema"] | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
+        /**
+         * IssueCashFlowItem
+         * @description Строка графика выплат выпуска.
+         */
+        IssueCashFlowItem: {
+            /**
+             * Payment Date
+             * Format: date
+             * @description Дата выплаты (МСК)
+             */
+            payment_date: string;
+            /**
+             * Amount
+             * @description Сумма на единицу номинала, ₽ (Decimal-строка)
+             */
+            amount: string;
+            /** @description Тип выплаты: coupon или redemption */
+            flow_type: components["schemas"]["FlowType"];
         };
         /**
          * IssueFiltersResponse
@@ -323,10 +464,23 @@ export interface components {
             maturity_date?: string | null;
             /** Is Qualified Only */
             is_qualified_only: boolean;
-            /** Has Call Option */
+            /**
+             * Has Call Option
+             * @description Есть call-опцион (досрочный выкуп)
+             */
             has_call_option: boolean;
+            /**
+             * Has Put Option
+             * @description Есть put-опцион (досрочное погашение по требованию владельца); null — не упомянут
+             */
+            has_put_option?: boolean | null;
+            /**
+             * Has Collateral
+             * @description Выпуск обеспечен (залог/поручительство); null — в документе не указано
+             */
+            has_collateral?: boolean | null;
             validation_status: components["schemas"]["ValidationStatus"];
-            /** @description Полнота данных: complete / needs_extraction / failed */
+            /** @description Полнота данных: complete / needs_extraction / needs_review / failed */
             extraction_status: components["schemas"]["ExtractionStatus"];
             /**
              * Is Demo
@@ -412,6 +566,68 @@ export interface components {
              * Format: date-time
              */
             generated_at: string;
+        };
+        /**
+         * IssueMetricsSchema
+         * @description Материализованные метрики выпуска (срез на `computed_at`).
+         */
+        IssueMetricsSchema: {
+            /**
+             * Gross Xirr
+             * @description XIRR до НДФЛ, %
+             */
+            gross_xirr?: string | null;
+            /**
+             * Net Xirr 13
+             * @description XIRR после НДФЛ 13%, %
+             */
+            net_xirr_13?: string | null;
+            /**
+             * Net Xirr 15
+             * @description XIRR после НДФЛ 15%, %
+             */
+            net_xirr_15?: string | null;
+            /**
+             * Days To Maturity
+             * @description Дней до погашения
+             */
+            days_to_maturity?: number | null;
+            /**
+             * Cbr Key Rate Used
+             * @description Ключевая ставка ЦБ, применённая к флоатеру, %
+             */
+            cbr_key_rate_used?: string | null;
+            /**
+             * Benchmark Secid
+             * @description Облигация-бенчмарк MOEX
+             */
+            benchmark_secid?: string | null;
+            /**
+             * Benchmark Ytm
+             * @description YTM бенчмарка, %
+             */
+            benchmark_ytm?: string | null;
+            /**
+             * Spread To Moex Bps
+             * @description Премия к бенчмарку, б.п.
+             */
+            spread_to_moex_bps?: string | null;
+            /**
+             * Ofz Benchmark Ytm
+             * @description Доходность ОФЗ, %
+             */
+            ofz_benchmark_ytm?: string | null;
+            /**
+             * Spread To Ofz Bps
+             * @description G-spread к ОФЗ, б.п.
+             */
+            spread_to_ofz_bps?: string | null;
+            premium_class?: components["schemas"]["PremiumClass"] | null;
+            /**
+             * Computed At
+             * @description Момент расчёта метрик (UTC)
+             */
+            computed_at?: string | null;
         };
         /**
          * IssuerCardResponse
@@ -511,6 +727,37 @@ export interface components {
             fetched_at?: string | null;
         };
         /**
+         * LegalClauseItem
+         * @description Юридическая оговорка из PDF «Решение о выпуске» (с цитатой).
+         */
+        LegalClauseItem: {
+            /**
+             * Code
+             * @description Код: call_option / put_option / collateral_or_guarantee / default_terms
+             */
+            code: string;
+            /**
+             * Title
+             * @description Человекочитаемый заголовок оговорки
+             */
+            title: string;
+            /**
+             * Detected
+             * @description true — оговорка есть, false — прямо исключена, null — не упомянута
+             */
+            detected?: boolean | null;
+            /**
+             * Quote
+             * @description Короткая точная цитата из документа
+             */
+            quote?: string | null;
+            /**
+             * Page
+             * @description Номер страницы PDF (с 1)
+             */
+            page?: number | null;
+        };
+        /**
          * LiquidityTier
          * @description Уровень ликвидности облигации на Мосбирже.
          * @enum {string}
@@ -575,6 +822,14 @@ export interface components {
              * @default 0
              */
             needs_extraction_count: number;
+            /**
+             * Needs Review Count
+             * @description Выпусков, требующих ручной проверки после разбора PDF
+             * @default 0
+             */
+            needs_review_count: number;
+            /** @description Последний запуск разбора PDF «Решений о выпуске» */
+            last_pdf_extraction?: components["schemas"]["SyncRunSchema"] | null;
             /**
              * Generated At
              * Format: date-time
@@ -817,6 +1072,45 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IssueListResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_issue_card_api_v1_issues__issue_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор выпуска в DFA Analyzer */
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueCardResponse"];
+                };
+            };
+            /** @description Выпуск не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

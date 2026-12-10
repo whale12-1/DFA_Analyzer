@@ -77,5 +77,18 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
         live_issues_count=overview.live_issues_total,
         demo_issues_count=overview.demo_issues_total,
         needs_extraction_count=overview.needs_extraction_total,
+        needs_review_count=overview.needs_review_total,
+        last_pdf_extraction=(
+            SyncRunSchema(
+                source=overview.pdf_extraction_run.source,
+                status=overview.pdf_extraction_run.status,
+                started_at=overview.pdf_extraction_run.started_at,
+                finished_at=overview.pdf_extraction_run.finished_at,
+                records_processed=overview.pdf_extraction_run.records_processed,
+                error_message=overview.pdf_extraction_run.error_message,
+            )
+            if overview.pdf_extraction_run is not None
+            else None
+        ),
         generated_at=utc_now(),
     )

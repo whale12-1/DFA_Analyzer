@@ -1,0 +1,138 @@
+"""CLI-разбор PDF «Решений о выпуске» (локально, без сети и LLM).
+
+Запуск: ``uv run python -m scripts.extract_pdfs --limit 0``
+(или ``./scripts/dev.ps1 extract-pdfs -Limit 0``).
+
+Порядок шагов (каждый — отдельная транзакция и строка ``sync_runs``):
+
+1. **pdf_extraction** — детерминированный экстрактор PyMuPDF по каждому
+   выпуску с сохранённым документом: параметры, ИНН эмитента, юридические
+   оговорки с цитатами → ``dfa_issues``/``issuers``/``cashflows``;
+2. **metrics** — пересчёт материализованных метрик (после разбора PDF
+   выпуски ``complete`` получают доходность и спреды).
+
+Сетевых запросов нет: MOEX-бенчмарки берутся из уже загруженных ``moex_bonds``
+по ИНН эмитента, поэтому ``extract-pdfs`` можно запускать офлайн.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from dataclasses import dataclass
+
+import structlog
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.config import Settings, get_settings
+from core.logging import configure_logging
+from core.storage import FileStorage, get_file_storage
+from db.session import create_engine, create_session_factory
+from domain.types import MarketSource
+from extraction.service import ExtractionReport, extract_pending_documents
+from ingestion.runs import SyncStepResult, run_sync_step
+from services.metrics import recompute_metrics
+
+logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractPdfsReport:
+    """Итог прогона разбора PDF."""
+
+    steps: tuple[SyncStepResult, ...]
+    extraction: ExtractionReport
+    metrics_written: int
+
+    @property
+    def ok(self) -> bool:
+        """Все шаги завершились успешно."""
+        return all(step.ok for step in self.steps)
+
+    def as_lines(self) -> list[str]:
+        """Человекочитаемый отчёт для консоли."""
+        lines = list(self.extraction.as_lines())
+        lines.append(f"метрики выпусков пересчитаны: {self.metrics_written}")
+        for step in self.steps:
+            status = "ok" if step.ok else "FAILED"
+            detail = f" - {step.error_message}" if step.error_message else ""
+            lines.append(f"  [{status}] {step.source}: записей {step.records_processed}{detail}")
+        return lines
+
+
+async def run_extract_pdfs(
+    settings: Settings | None = None,
+    *,
+    limit: int = 0,
+    force: bool = False,
+) -> ExtractPdfsReport:
+    """Разобрать PDF выпусков и пересчитать метрики."""
+    app_settings = settings or get_settings()
+    configure_logging(app_settings)
+    engine = create_engine(app_settings)
+    factory = create_session_factory(engine)
+    storage: FileStorage = get_file_storage(app_settings)
+    reports: list[ExtractionReport] = []
+    details: dict[str, int] = {"metrics_written": 0}
+    steps: list[SyncStepResult] = []
+
+    async def extract(session: AsyncSession) -> int:
+        """Шаг разбора PDF: все выпуски с документом, которым нужен разбор."""
+        report = await extract_pending_documents(
+            session,
+            storage,
+            assumed_key_rate_percent=app_settings.assumed_key_rate_percent,
+            limit=limit,
+            force=force,
+        )
+        reports.append(report)
+        return report.processed
+
+    async def recompute(session: AsyncSession) -> int:
+        """Шаг пересчёта материализованных метрик."""
+        metrics = await recompute_metrics(session)
+        details["metrics_written"] = metrics.metrics_written
+        return metrics.metrics_written
+
+    try:
+        steps.append(
+            await run_sync_step(factory, source=MarketSource.PDF_EXTRACTION, action=extract)
+        )
+        steps.append(await run_sync_step(factory, source=MarketSource.METRICS, action=recompute))
+    finally:
+        await engine.dispose()
+
+    report = ExtractPdfsReport(
+        steps=tuple(steps),
+        extraction=reports[0] if reports else ExtractionReport(),
+        metrics_written=details["metrics_written"],
+    )
+    logger.info("extract_pdfs_finished", ok=report.ok, limit=limit, force=force)
+    return report
+
+
+def main() -> None:
+    """CLI: разбор PDF с печатью отчёта."""
+    parser = argparse.ArgumentParser(description="Разбор PDF «Решений о выпуске» (DFA Analyzer)")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Сколько выпусков разобрать за прогон (0 — без ограничения)",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Разбирать все выпуски с документом, а не только новые и needs_extraction",
+    )
+    args = parser.parse_args()
+    report = asyncio.run(run_extract_pdfs(limit=max(0, args.limit), force=args.force))
+    print("Разбор PDF «Решений о выпуске» DFA Analyzer:")
+    for line in report.as_lines():
+        print(f"  - {line}")
+    if not report.ok:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

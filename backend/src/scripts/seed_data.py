@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from domain.types import CouponType, LiquidityTier, ValidationStatus
+from domain.types import CouponType, ExtractionStatus, LiquidityTier, ValidationStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +70,16 @@ class IssueSeed:
     validation_status: ValidationStatus = ValidationStatus.VALIDATED
     #: Дата предполагаемого исполнения call-опциона (график обрезается по ней)
     call_date: date | None = None
+    #: Полнота данных: complete или needs_review (демонстрация ручной проверки).
+    extraction_status: ExtractionStatus = ExtractionStatus.COMPLETE
+    #: Юридические оговорки из PDF «Решение о выпуске» (демо-цитаты).
+    legal_terms: tuple[dict[str, Any], ...] = ()
+    #: Замечания валидатора (для статуса needs_review).
+    extraction_notes: tuple[dict[str, str], ...] = ()
+    has_put_option: bool | None = None
+    has_collateral: bool | None = None
+    #: Строить ли график выплат: у needs_review-демо он намеренно пуст.
+    build_cashflows: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +286,71 @@ ISSUES: tuple[IssueSeed, ...] = (
         payments_per_year=4,
         is_qualified_only=True,
         validation_status=ValidationStatus.REQUIRES_REVIEW,
+    ),
+    IssueSeed(
+        ois_name="Мастерчейн",
+        external_id="MCH-RTF-REVIEW-04",
+        issuer_inn="7701234560",
+        title="ЦФА «Ритейл Факторинг. Сеньор-04» (нужна ручная проверка PDF)",
+        coupon_type=CouponType.FIXED,
+        nominal=Decimal("1000"),
+        issue_volume=Decimal("90000000"),
+        placement_date=date(2026, 6, 1),
+        maturity_date=date(2026, 12, 1),
+        coupon_rate=Decimal("21.000000"),
+        payments_per_year=12,
+        validation_status=ValidationStatus.REQUIRES_REVIEW,
+        extraction_status=ExtractionStatus.NEEDS_REVIEW,
+        has_put_option=False,
+        has_collateral=False,
+        legal_terms=(
+            {
+                "code": "put_option",
+                "title": "Досрочное погашение по требованию владельца (put-опцион)",
+                "detected": False,
+                "quote": (
+                    "4.5. Возможность досрочного исполнения обязательств, удостоверенных "
+                    "ЦФА, по требованию Владельца: отсутствует. Досрочное погашение "
+                    "выпуска допускается только по инициативе Эмитента в порядке, "
+                    "предусмотренном разделом 6 Решения о выпуске."
+                ),
+                "page": 12,
+            },
+            {
+                "code": "collateral_or_guarantee",
+                "title": "Обеспечение выпуска (залог, поручительство)",
+                "detected": False,
+                "quote": (
+                    "4.6. Обязательства, удостоверенные ЦФА, являются необеспеченными "
+                    "обязательствами Эмитента, то есть не обеспечиваются поручительством, "
+                    "залогом, независимой гарантией или иным способом обеспечения "
+                    "исполнения обязательств."
+                ),
+                "page": 13,
+            },
+            {
+                "code": "default_terms",
+                "title": "Ответственность эмитента при неисполнении обязательств",
+                "detected": True,
+                "quote": (
+                    "11.1. В случае неисполнения Эмитентом обязательства по выплате "
+                    "Номинальной стоимости и (или) Периодического дохода Эмитент "
+                    "уплачивает Кредиторам неустойку в размере 0,05% от суммы "
+                    "неисполненного обязательства за каждый день просрочки."
+                ),
+                "page": 17,
+            },
+        ),
+        extraction_notes=(
+            {
+                "code": "volume_mismatch",
+                "message": (
+                    "Объём выпуска не совпадает с количеством × номиналом: "
+                    "в PDF 90 000 000 ₽, расчёт 100 000 000 ₽."
+                ),
+            },
+        ),
+        build_cashflows=False,
     ),
 )
 
