@@ -14,7 +14,8 @@
 * **ЦФА Хаб** — «Решение о выпуске цифровых финансовых активов № N»;
 * **Токеон** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ПРАВ» и «СПЕЦИАЛЬНЫЕ УСЛОВИЯ»;
 * **СПБ Биржа** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ № N»;
-* **ВТБ** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ <ID>».
+* **ВТБ** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ <ID>»;
+* **Атомайз** — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ № N».
 
 Экстрактор возвращает только найденные значения: если формулировка не
 распознана, поле остаётся ``None``, а валидатор домена переводит выпуск в
@@ -27,6 +28,7 @@ from domain.extraction import ExtractedIssueTerms
 from extraction.base import BasePdfExtractor
 from extraction.reader import PdfDocument
 from extraction.templates import PROFILE_CLASSES, TemplateProfile, resolve_profile_class
+from extraction.templates.atomyze import TEMPLATE as TEMPLATE_ATOMYZE
 from extraction.templates.cfahub import TEMPLATE as TEMPLATE_CFAHUB
 from extraction.templates.common import BaseTermsProfile
 from extraction.templates.spbexchange import TEMPLATE as TEMPLATE_SPBEXCHANGE
@@ -40,14 +42,18 @@ TEMPLATE_UNKNOWN = "unknown"
 #: Маркеры площадок, которые нельзя определить по заголовку решения.
 _SPBEXCHANGE_MARKERS = ("спб биржа",)
 _VTB_MARKERS = ("втб капитал трейдинг", "банк втб", "vtbcapital", "системы распределенного реестра")
+#: Атомайз: заголовок первого листа «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ
+#: ФИНАНСОВЫХ АКТИВОВ № N» (тот же заголовок у «Специальных условий» Токеона —
+#: они отсекаются раньше по маркеру «специальные условия»).
+_ATOMYZE_MARKERS = ("решение о выпуске долговых цифровых финансовых активов",)
 
 
 def detect_template(document: PdfDocument) -> str:
     """Определить шаблон документа по заголовкам первых страниц.
 
-    Площадочные маркеры (СПБ Биржа, ВТБ) проверяются раньше общего заголовка
-    «решение о выпуске цифровых финансовых активов»: он есть у всех трёх
-    шаблонов, а правила разбора у площадок разные.
+    Площадочные маркеры (СПБ Биржа, ВТБ, Атомайз) проверяются раньше общего
+    заголовка «решение о выпуске цифровых финансовых активов»: он есть у всех
+    трёх шаблонов, а правила разбора у площадок разные.
     """
     head = flatten(" ".join(page.text for page in document.pages[:3])).lower()
     if "специальные условия" in head and (
@@ -60,6 +66,12 @@ def detect_template(document: PdfDocument) -> str:
         return TEMPLATE_SPBEXCHANGE
     if any(marker in head for marker in _VTB_MARKERS):
         return TEMPLATE_VTB
+    if any(marker in head for marker in _ATOMYZE_MARKERS):
+        # Заголовок площадки — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ
+        # АКТИВОВ», раздел 2 — «Сведения об Эмитенте», раздел 3 — «Сведения об
+        # Операторе»; у СПБ Биржи и ВТБ заголовок другой, их маркеры проверены
+        # выше.
+        return TEMPLATE_ATOMYZE
     if "решение о выпуске цифровых финансовых активов" in head:
         # Каталог ЦФА Хаб: заголовок однозначно площадочный (в т.ч. вариант
         # «РЕШЕНИЕ О ВЫПУСКЕ ЦИФИНАНСОВЫХ АКТИВОВ» у ОЗОН Капитал).
@@ -105,6 +117,7 @@ class DeterministicPdfExtractor(BasePdfExtractor):
 
 __all__ = [
     "PROFILE_CLASSES",
+    "TEMPLATE_ATOMYZE",
     "TEMPLATE_CFAHUB",
     "TEMPLATE_SPBEXCHANGE",
     "TEMPLATE_TOKEON",

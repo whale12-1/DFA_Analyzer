@@ -193,9 +193,16 @@ function Invoke-SyncIssuers {
 function Invoke-ExtractPdfs {
     Import-DotEnv
     $forceArg = if ($Force) { ' --force' } else { '' }
-    Invoke-Checked "Разбор PDF «Решений о выпуске» (limit=$Limit, force=$([bool]$Force))" {
+    $sourceArg = ''
+    $hint = 'все выпуски с документом'
+    if ($Source.Count -gt 0) {
+        $slugs = ($Source -join ',')
+        $sourceArg = " --source $slugs"
+        $hint = $slugs
+    }
+    Invoke-Checked "Разбор PDF «Решений о выпуске» ($hint, limit=$Limit, force=$([bool]$Force))" {
         Push-Location $BackendDir
-        try { Invoke-Expression "uv run python -m scripts.extract_pdfs --limit $Limit$forceArg" } finally { Pop-Location }
+        try { Invoke-Expression "uv run python -m scripts.extract_pdfs --limit $Limit$forceArg$sourceArg" } finally { Pop-Location }
     }
 }
 

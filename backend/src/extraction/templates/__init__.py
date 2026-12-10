@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from extraction.templates.atomyze import AtomyzeProfile
 from extraction.templates.cfahub import CfahubProfile
 from extraction.templates.common import BaseTermsProfile, TemplateProfile
 from extraction.templates.spbexchange import SpbexchangeProfile
@@ -30,6 +31,7 @@ PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyType(
         TokeonSpecialProfile.name: TokeonSpecialProfile,
         SpbexchangeProfile.name: SpbexchangeProfile,
         VtbProfile.name: VtbProfile,
+        AtomyzeProfile.name: AtomyzeProfile,
     }
 )
 
@@ -40,6 +42,7 @@ OIS_PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyT
         "ЦФА Хаб": CfahubProfile,
         "СПБ Биржа": SpbexchangeProfile,
         "ВТБ": VtbProfile,
+        "Атомайз": AtomyzeProfile,
     }
 )
 
@@ -50,6 +53,7 @@ OIS_TEMPLATES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "ЦФА Хаб": frozenset({CfahubProfile.name}),
         "СПБ Биржа": frozenset({SpbexchangeProfile.name}),
         "ВТБ": frozenset({VtbProfile.name}),
+        "Атомайз": frozenset({AtomyzeProfile.name}),
     }
 )
 
@@ -60,6 +64,7 @@ SLUG_TO_OIS_NAME: Final[Mapping[str, str]] = MappingProxyType(
         "cfahub": "ЦФА Хаб",
         "spbexchange": "СПБ Биржа",
         "vtb": "ВТБ",
+        "atomyze": "Атомайз",
     }
 )
 
@@ -99,6 +104,7 @@ __all__ = [
     "OIS_TEMPLATES",
     "PROFILE_CLASSES",
     "SLUG_TO_OIS_NAME",
+    "AtomyzeProfile",
     "BaseTermsProfile",
     "CfahubProfile",
     "SpbexchangeProfile",

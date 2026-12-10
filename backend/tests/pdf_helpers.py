@@ -26,6 +26,9 @@ TOKEON_SPECIAL = "tokeon_special_medbank.txt"
 SPBEXCHANGE_AKBF = "spbexchange_decision_akbf.txt"
 SPBEXCHANGE_URUS = "spbexchange_decision_urus.txt"
 VTB_VTBFI9 = "vtb_decision_vtbfi9.txt"
+#: Урезанные фрагменты реальных PDF Атомайза (этап 3А-5).
+ATOMYZE_ANTTEK = "atomyze_decision_anttek.txt"
+ATOMYZE_TBANK = "atomyze_decision_tbank.txt"
 
 
 def load_pages(name: str) -> list[str]:
@@ -64,6 +67,8 @@ def render_fixture_pdf(name: str) -> bytes:
 
 
 __all__ = [
+    "ATOMYZE_ANTTEK",
+    "ATOMYZE_TBANK",
     "CFAHUB_BROKEN",
     "CFAHUB_COMPLETE",
     "CFAHUB_OZON",

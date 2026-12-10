@@ -519,7 +519,7 @@ def option_flag(
     negation: tuple[str, ...] = OPTION_NEGATION,
 ) -> LegalClauseFlag | None:
     """Найти опцион (call/put) и определить, предусмотрен он или исключён."""
-    for page in document.pages:
+    for index, page in enumerate(document.pages):
         flat = flatten(page.text)
         hits = [
             (match.start(), match.end())
@@ -529,7 +529,13 @@ def option_flag(
         if not hits:
             continue
         start, end = min(hits)
-        detected = not is_negated(flat[end : end + 120], markers=negation)
+        # Заголовок пункта часто заканчивает страницу, а «Не предусмотрено.»
+        # начинается на следующей — без продолжения отрицание теряется и
+        # выпуск получает несуществующий опцион.
+        window = flat[end : end + 120]
+        if len(window) < 60 and index + 1 < len(document.pages):
+            window = f"{window} {flatten(document.pages[index + 1].text)[:120]}"
+        detected = not is_negated(window, markers=negation)
         return LegalClauseFlag(
             code=code,
             title=LEGAL_CLAUSE_TITLES[code],

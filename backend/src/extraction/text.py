@@ -146,7 +146,10 @@ def quote_around(text: str, start: int, end: int) -> str:
 
     Цитата расширяется до границ предложений: начинается не позже чем за
     ``QUOTE_MIN_CHARS // 3`` символов до совпадения и обрезается на конце
-    предложения, если удаётся уложиться в ``QUOTE_MAX_CHARS``.
+    предложения, если удаётся уложиться в ``QUOTE_MAX_CHARS``. Если ближайшая
+    граница предложения даёт цитату короче ``QUOTE_MIN_CHARS`` (в PDF сразу за
+    формулировкой идёт номер пункта — «… Не предусмотрено. 8. Ограничение …»),
+    цитата не обрезается: берётся окно ``QUOTE_MAX_CHARS`` целиком.
     """
     left = max(0, start - QUOTE_MIN_CHARS // 3)
     window = text[left : left + QUOTE_MAX_CHARS]
@@ -154,7 +157,7 @@ def quote_around(text: str, start: int, end: int) -> str:
         return window.strip()
     min_cut = QUOTE_MIN_CHARS - 40
     boundary = max(window.rfind(". "), window.rfind("; "), window.rfind(": "))
-    if boundary >= min_cut:
+    if boundary >= min_cut and boundary + 1 >= QUOTE_MIN_CHARS:
         return window[: boundary + 1].strip()
     return window.strip()[:QUOTE_MAX_CHARS]
 
