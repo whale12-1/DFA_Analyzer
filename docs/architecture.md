@@ -1,6 +1,6 @@
 # Архитектура DFA Analyzer
 
-Документ описывает модульный монолит после этапа 2А: что где живёт, как данные
+Документ описывает модульный монолит после этапа 2В: что где живёт, как данные
 идут от источника до экрана и какие границы нельзя нарушать.
 Правила в жёсткой форме — в [`.clinerules/01-architecture.md`](../.clinerules/01-architecture.md).
 
@@ -60,6 +60,14 @@ backend/src/
 │   │   └── sync.py          оркестрация площадки: каталог → Raw → нормализация
 │   └── runs.py              журнал sync_runs и обвязка шага синхронизации
 │
+├── extraction/               ← РАЗБОР PDF «РЕШЕНИЙ О ВЫПУСКЕ» (этап 2В)
+│   ├── reader.py             PyMuPDF: постраничный текст, is_scanned (единственный импорт pymupdf)
+│   ├── base.py               контракт BasePdfExtractor (детерминированный / будущий LLM)
+│   ├── schemas.py            Pydantic v2 ExtractedPdfResult (заготовка под Structured Outputs)
+│   ├── text.py               чистые помощники: суммы, даты, цитаты, отрицания
+│   ├── deterministic.py      правила под шаблоны ЦФА Хаб и Токеон + юридические оговорки
+│   └── service.py            Raw → PDF → валидатор → dfa_issues/issuers/cashflows
+│
 ├── db/                      ← персистентность
 │   ├── base.py              DeclarativeBase, naming convention, enum_column
 │   ├── session.py           async engine, sessionmaker, session_scope
@@ -83,7 +91,7 @@ backend/src/
 │   └── schemas/             common.py, health.py, issues.py, issuers.py, market.py
 │
 └── scripts/                 seed.py, seed_data.py, sync_market.py, sync_ois.py,
-                             recompute.py, export_openapi.py
+                             extract_pdfs.py, recompute.py, export_openapi.py
 ```
 
 ### Направления зависимостей
@@ -92,6 +100,7 @@ backend/src/
 scripts ──────────────► api ──► services ──► db ──► domain
    │                     │         │          │        ▲
    └──────► ingestion ───┴─────────┴──────────┘        │
+   └──────► extraction ─────────────────────────────────┤
                   │                                    │
                   └──────────► core ───────────────────┘
 ```
@@ -99,6 +108,8 @@ scripts ──────────────► api ──► services ─
 - `domain` не знает ни о чём, кроме стандартной библиотеки.
 - `db` знает `domain` (перечисления), но не `api`.
 - `ingestion` знает `db` (пишет нормализованные рыночные таблицы), `core` и `domain`.
+- `extraction` знает `db`, `core` и `domain`; `pymupdf` импортируется **только** в
+  `extraction/reader.py`, домен получает уже извлечённые значения.
 - `api` знает `services` и `core`, но не содержит расчётов.
 - `core.storage` не знает про БД и домен.
 
@@ -112,6 +123,9 @@ scripts ──────────────► api ──► services ─
 raw_documents  ── raw_payload JSONB + sha256 + path в FileStorage (./storage)
         │  нормализация ОИС (ingestion/ois/normalizer.py): только известные поля,
         │  ничего не «додумываем» → extraction_status = complete | needs_extraction
+        ├─► разбор PDF (extraction/service.py, PyMuPDF, офлайн):
+        │   параметры + ИНН + юридические оговорки (quote + page) →
+        │   complete | needs_extraction | needs_review + extraction_notes
         ▼
 Нормализованные таблицы: issuers, issuer_financials, dfa_issues, cashflows,
                          moex_bonds, cbr_key_rates, ofz_yield_curve
@@ -206,9 +220,14 @@ raw_documents (source, external_id, sha256)        — сырьё, отдель�
 | `assumed_key_rate` | NUMERIC(10,6) | допущение по ключевой ставке для моделирования флоатера |
 | `placement_date`, `maturity_date` | DATE, NULLABLE | даты по Москве |
 | `is_qualified_only` | BOOL | только для квалифицированных инвесторов |
-| `has_call_option` | BOOL | есть досрочный выкуп (call) |
+| `has_call_option` | BOOL | есть досрочный выкуп/погашение по инициативе эмитента (call) |
+| `has_put_option` | BOOL, NULLABLE | put-опцион; `NULL` — в документе не упомянут |
+| `has_collateral` | BOOL, NULLABLE | обеспечение (залог/поручительство); `NULL` — не указано |
+| `legal_terms` | JSONB, NULLABLE | оговорки из PDF: `[{code, title, detected, quote, page}]` |
+| `extraction_notes` | JSONB, NULLABLE | причины вердикта: `[{code, message}]` |
+| `extracted_at` | TIMESTAMPTZ, NULLABLE | момент последнего разбора PDF (UTC) |
 | `validation_status` | VARCHAR(32) | `draft` / `validated` / `requires_review` / `rejected` |
-| `extraction_status` | VARCHAR(32) | `complete` / `needs_extraction` / `failed` — полнота параметров |
+| `extraction_status` | VARCHAR(32) | `complete` / `needs_extraction` / `needs_review` / `failed` |
 | `source_url` | TEXT | страница выпуска на сайте ОИС |
 | `document_raw_id` | FK → `raw_documents.id` (SET NULL) | сохранённый PDF «Решение о выпуске» |
 | `is_demo` | BOOLEAN | демонстрационные данные seed |
@@ -348,13 +367,20 @@ placement_price ─► invested = nominal × price/100 ──────┘
   `spread_to_moex_bps` / `maturity_date` / `risk_level`), `sort_dir`
   (`asc`/`desc`), `limit`, `offset`; `NULLS LAST` на стороне SQL.
 - Живые и демо-данные разделены: `data_scope` (`all` / `live` / `demo`) и
-  `extraction_status` (`complete` / `needs_extraction`) — фильтры скринера.
+  `extraction_status` (`complete` / `needs_extraction` / `needs_review` /
+  `failed`) — фильтры скринера.
+- `GET /api/v1/issues/{issue_id}` — карточка выпуска: параметры, метрики
+  (`gross_xirr`, `net_xirr_13/15`, спреды к ОФЗ и MOEX), полный график выплат,
+  юридические оговорки с цитатой и номером страницы (`legal_terms`),
+  `extraction_notes`, ссылки на PDF (`document_url`) и страницу ОИС; 404 —
+  если выпуска нет.
 - `GET /api/v1/issues/{issue_id}/document` — сохранённый PDF «Решение о выпуске»
   (`application/pdf`, `Content-Disposition: inline`), 404 без документа.
 - `GET /api/v1/meta/market` — рыночная шапка: ключевая ставка, кривая ОФЗ,
   последние запуски `sync_runs` (включая `ois_tokeon`, `ois_cfahub`,
-  `moex_issuer_link`), объёмы базы и счётчики `live_issues_count` /
-  `demo_issues_count` / `needs_extraction_count`.
+  `moex_issuer_link`, `pdf_extraction`), объёмы базы и счётчики
+  `live_issues_count` / `demo_issues_count` / `needs_extraction_count` /
+  `needs_review_count`, плюс `last_pdf_extraction`.
 
 ## 7. Frontend
 
@@ -374,13 +400,23 @@ src/app/issuers/[inn]/page.tsx (RSC + generateMetadata)
      ├── <IssuesTable items={issuer.issues} />   (включая статус разбора и PDF)
      └── таблица облигаций MOEX: тикер, YTM, погашение, ликвидность,
          оборот, время обновления, подсветка выбранного бенчмарка
+
+src/app/issues/[id]/page.tsx (RSC + generateMetadata)
+     ├── <MarketHeader />
+     ├── параметры выпуска, доходности и сравнение с ОФЗ/облигацией MOEX
+     ├── <LegalClauses />       «подводные камни» из PDF: цитата + страница + PDF
+     ├── таблица cashflows      график выплат на 1 ЦФА
+     └── замечания валидатора   (для статуса needs_review)
 ```
 
 - `page.tsx` — серверные компоненты: получают данные из FastAPI (`cache: "no-store"`).
 - `Screener`, `IssuesTable`, бейджи — клиентские компоненты (интерактив).
 - Сортировка/пагинация — серверные: таблица не пересортировывает данные
   (`manualSorting`), а меняет параметры запроса.
-- Мета-теги карточки эмитента генерируются на сервере (`generateMetadata`).
+- Мета-теги карточек эмитента и выпуска генерируются на сервере (`generateMetadata`).
+- Название выпуска в скринере — ссылка на `/issues/{id}`; компактные индикаторы
+  `Call` / `Put` / `Обеспечение` показываются только при `has_* = true`
+  (`null` = «в документе не упомянуто»).
 - UI не считает доходность: `Number(...)` допускается только для сортировки и
   форматирования (`lib/format.ts`); PDF открывается прямой ссылкой на API.
 
@@ -388,10 +424,10 @@ src/app/issuers/[inn]/page.tsx (RSC + generateMetadata)
 
 | Ограничение | Причина | План |
 | --- | --- | --- |
-| Облигации MOEX сопоставляются по ИНН из индекса ISS | ISS не отдаёт ИНН в выгрузке доски, только в поиске | ЕГРЮЛ/ISIN как второй источник на этапе 2В |
-| Часть выпусков ЦФА Хаб без доходности (`needs_extraction`) | каталог публикует только PDF решения | разбор PDF (PyMuPDF + LLM) на этапе 2В |
-| У части выпусков Токеона нет ИНН эмитента | ИНН не публикуется в API ОИС | извлечение из PDF + ЕГРЮЛ, этап 2В |
-| Живые данные синхронизируются вручную (`sync-market`, `sync-ois`) | нет планировщика | APScheduler/ARQ + Redis на этапе 2В |
+| Облигации MOEX сопоставляются по ИНН из индекса ISS | ISS не отдаёт ИНН в выгрузке доски, только в поиске | ЕГРЮЛ/ISIN как второй источник |
+| 11 из 30 живых выпусков остаются `needs_extraction` | в PDF нет купонного календаря (ОЗОН Капитал) или таблицы периодов | LLM-экстрактор и OCR на следующем этапе |
+| У выпусков ЦФА Хаб нет ИНН эмитента | в разделе 2 PDF публикуется только ОГРН | ЕГРЮЛ по ОГРН — следующий этап |
+| Живые данные синхронизируются вручную (`sync-market`, `sync-ois`, `extract-pdfs`) | нет планировщика | APScheduler/ARQ + Redis на следующем этапе |
 | История `issue_metrics` не хранится | пересчёт перезаписывает строку | история доходностей на этапе 3 |
 | `FileStorage` только локальный | dev-режим | S3/MinIO в прод-конфигурации |
 | Нет аутентификации | внутренний инструмент | OIDC на этапе 4 |

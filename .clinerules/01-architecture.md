@@ -10,9 +10,10 @@ domain/     ← чистая логика: математика, валидат�
 core/       ← инфраструктурные примитивы: config, logging, time, storage (FileStorage)
 db/         ← SQLAlchemy 2.0 (async): модели, сессии; alembic живёт в backend/alembic/
 ingestion/  ← коннекторы официальных API (ЦБ РФ, MOEX ISS), контур Raw, sync_runs
+extraction/ ← разбор PDF «Решений о выпуске» (PyMuPDF), валидация условий, обогащение БД
 services/   ← прикладные сценарии: запросы к БД + вызовы домена + презентация
 api/        ← FastAPI: роутеры, схемы (Pydantic v2), зависимости, мидлварь
-scripts/    ← CLI: seed.py, sync_market.py, recompute.py, export_openapi.py
+scripts/    ← CLI: seed.py, sync_market.py, sync_ois.py, extract_pdfs.py, recompute.py, export_openapi.py
 ```
 
 **Разрешённые направления импортов (сверху вниз, не наоборот):**
@@ -22,21 +23,25 @@ api → services → db → domain
 api → core            (настройки, логи, хранилище)
 services → domain     (расчёты, типы)
 ingestion → db, core, domain (пишет нормализованные рыночные таблицы)
-db → domain           (перечисления CouponType/FlowType/RiskLevel)
-scripts → api, services, ingestion, db, core, domain
+extraction → db, core, domain (читает PDF из FileStorage, пишет аналитику)
+db → domain           (перечисления CouponType/FlowType/RiskLevel/ExtractionStatus)
+scripts → api, services, ingestion, extraction, db, core, domain
 ```
 
 **Запрещено:**
 
 - `domain` не импортирует `sqlalchemy`, `fastapi`, `httpx`, `redis`, `asyncpg`,
-  `api.*`, `db.*`, `services.*`, `ingestion.*`, `core.config`;
+  `pymupdf`/`fitz`, `api.*`, `db.*`, `services.*`, `ingestion.*`, `extraction.*`,
+  `core.config` (домен получает только уже извлечённый текст/DTO);
+- `pymupdf`/`fitz` импортируется **только** в `extraction/reader.py`;
 - `db` не импортирует `fastapi` и `api.*`;
 - `ingestion` не импортирует `fastapi`, `api.*`, `services.*`;
+- `extraction` не импортирует `fastapi`, `api.*`, `services.*` (презентация — в `api/schemas`);
 - `services` не импортирует `fastapi` (кроме случаев, когда сервис возвращает
   HTTPException — так делать не нужно: HTTP-специфика живёт в `api/routers`);
 - бизнес-расчёт, живущий в роутере или в ORM-модели (расчёты — только в `domain`).
 
-Проверка: `./scripts/dev.ps1 check` + `rg "import (fastapi|sqlalchemy)" backend/src/domain`.
+Проверка: `./scripts/dev.ps1 check` + `rg "import (fastapi|sqlalchemy|pymupdf|fitz)" backend/src/domain`.
 
 ## 2. Decimal — единственный тип финансовых величин
 

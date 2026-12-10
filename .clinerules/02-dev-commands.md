@@ -12,18 +12,29 @@ Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 seed             # идемпотентные демо-данные + fallback рынка
 ./scripts/dev.ps1 sync-ois         # ОИС (Токеон, ЦФА Хаб) → PDF → ИНН → метрики
 ./scripts/dev.ps1 sync-market      # ЦБ РФ → MOEX ISS → пересчёт метрик
+./scripts/dev.ps1 extract-pdfs     # разбор PDF «Решений о выпуске» (PyMuPDF) → метрики
 ./scripts/dev.ps1 recompute        # только пересчёт метрик (без сети)
 ./scripts/dev.ps1 backend          # API на http://127.0.0.1:8000
 ./scripts/dev.ps1 frontend         # Next.js на http://localhost:3000
 ```
 
 `dev.ps1` поддерживает: `infra`, `migrate`, `seed`, `sync-market`, `sync-ois`,
-`recompute`, `backend`, `frontend`, `gen-api`, `check`, `test`, `lint`, `format`,
-`reset`, `status`, `help`.
+`extract-pdfs`, `recompute`, `backend`, `frontend`, `gen-api`, `check`, `test`,
+`lint`, `format`, `reset`, `status`, `help`.
 
 `sync-ois` принимает `-Limit N` (по умолчанию 15, `0` — без лимита) и передаёт
 его в Python CLI `python -m scripts.sync_ois --limit N`. Прогон идемпотентен:
 повторный запуск не создаёт дублей и не перекачивает уже сохранённые PDF.
+
+`extract-pdfs` — **локальный детерминированный разбор PDF** (PyMuPDF, без сети и
+LLM): принимает `-Limit N` (`0` по умолчанию — все выпуски с документом) и
+`-Force` (переразобрать и `complete`-выпуски, полезно после правки правил).
+Эквивалент без PowerShell:
+
+```powershell
+cd backend; uv run python -m scripts.extract_pdfs --limit 0
+cd backend; uv run python -m scripts.extract_pdfs --limit 0 --force
+```
 
 ## Первичная установка
 
@@ -62,6 +73,7 @@ cd ..
 | Seed (идемпотентно) | `cd backend; uv run python -m scripts.seed` |
 | Синхронизация ОИС (живые выпуски) | `cd backend; uv run python -m scripts.sync_ois --limit 15` |
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
+| Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Пересчёт метрик | `cd backend; uv run python -m scripts.recompute` |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
 | API (без reload) | `cd backend; uv run uvicorn api.main:app --port 8000` |

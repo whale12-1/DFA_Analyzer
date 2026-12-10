@@ -106,10 +106,49 @@
 Право эмитента погасить выпуск досрочно. Ограничивает потенциальную доходность и
 повышает риск для инвестора.
 
-- Поле: `dfa_issues.has_call_option` (BOOL)
+- Поле: `dfa_issues.has_call_option` (BOOL) + `legal_terms[code=call_option]`
 - Модель расчёта: график обрезается предполагаемой датой исполнения
   (`IssueSeed.call_date` в `scripts/seed_data.py`)
 - Риск: `domain/scoring.py` (+10 баллов)
+- Источник: каталог ОИС (`early_redeem_allow`) и PDF («Эмитент вправе заявить о
+  досрочном погашении» — `extraction/deterministic.py`)
+
+### Put-опцион (досрочное погашение по требованию владельца)
+Право владельца ЦФА потребовать досрочного выкупа/погашения. Может изменить
+ожидаемый срок инвестиции.
+
+- Поле: `dfa_issues.has_put_option` (BOOL, NULLABLE)
+- Семантика: `true` — право есть; `false` — в документе **прямо** сказано
+  «отсутствует/не предусмотрено»; `null` — в документе не упомянуто
+- Оговорка: `legal_terms[code=put_option]` (цитата + страница PDF)
+
+### Обеспечение выпуска (`has_collateral`)
+Наличие залога, поручительства или независимой гарантии по выпуску. Для
+инвестора — снижение кредитного риска; отсутствие обеспечения обычно
+компенсируется премией к доходности.
+
+- Поле: `dfa_issues.has_collateral` (BOOL, NULLABLE)
+- Семантика: как у put-опциона (`null` — не указано)
+- Оговорка: `legal_terms[code=collateral_or_guarantee]`; фиксируется и явное
+  «выпускаются без обеспечения» (`detected = false`)
+
+### Условия дефолта (`default_terms`)
+Раздел документа об ответственности эмитента за неисполнение обязательств
+(неустойка, проценты по ст. 395 ГК РФ, порядок уведомления потерпевших
+владельцев).
+
+- Оговорка: `legal_terms[code=default_terms]` (цитата + страница PDF)
+- Отдельного булева поля нет: важен сам текст ответственности
+
+### Юридическая оговорка (`legal_terms`)
+Массив найденных в PDF «подводных камней» с короткой точной цитатой и номером
+страницы первоисточника.
+
+- Поле: `dfa_issues.legal_terms` (JSONB)
+- Структура: `[{"code", "title", "detected", "quote", "page"}]`
+- Коды: `call_option`, `put_option`, `collateral_or_guarantee`, `default_terms`
+- API: `GET /api/v1/issues/{id}` → `legal_terms`
+- Код: `domain/extraction.py::LegalClauseFlag`, `extraction/deterministic.py`
 
 ---
 
@@ -308,11 +347,36 @@
 PDF «Решение о выпуске».
 
 - Значения: `complete` (можно считать доходность), `needs_extraction` (параметры
-  только в PDF, `cashflows` пустые, метрик нет), `failed` (источник противоречив)
+  только в PDF, `cashflows` пустые, метрик нет), `needs_review` (PDF разобран, но
+  валидатор нашёл противоречия: невалидный ИНН/ОГРН, `quantity × nominal` не
+  совпадает с объёмом, даты в неверном порядке, скан без текстового слоя),
+  `failed` (источник противоречив)
 - Поле: `dfa_issues.extraction_status`
-- В API: `IssueListItem.extraction_status`, фильтр `GET /api/v1/issues?extraction_status=needs_extraction`
-- Счётчик: `GET /api/v1/meta/market` → `needs_extraction_count`
-- Код: `ingestion/ois/normalizer.py::normalize_raw_issue`
+- В API: `IssueListItem.extraction_status`, фильтр `GET /api/v1/issues?extraction_status=needs_extraction|needs_review`
+- Счётчики: `GET /api/v1/meta/market` → `needs_extraction_count`, `needs_review_count`
+- Код: `ingestion/ois/normalizer.py::normalize_raw_issue` (каталог),
+  `domain/extraction.py::validate_extracted_terms` (PDF),
+  `extraction/service.py::extract_pending_documents` (обогащение БД)
+
+### Извлечённые условия выпуска (`ExtractedIssueTerms`)
+DTO кандидатных параметров, извлечённых из PDF: номинал, количество, объём, тип
+и ставка купона, спред флоатера, даты размещения/погашения, календарь выплат,
+ИНН/ОГРН/наименования эмитента, круг инвесторов и юридические оговорки.
+
+- Код: `domain/extraction.py::ExtractedIssueTerms`
+- Схема для LLM: `extraction/schemas.py::ExtractedPdfResult`
+- Правила: `extraction/deterministic.py::DeterministicPdfExtractor`
+- Принцип: `None` = «в документе не найдено», значения не выдумываются
+
+### Замечания валидатора (`extraction_notes`)
+Причины вердикта `needs_review` / `needs_extraction` в машинно-читаемом виде:
+`[{"code": "volume_mismatch", "message": "..."}]`.
+
+- Поле: `dfa_issues.extraction_notes` (JSONB)
+- API: `GET /api/v1/issues/{id}` → `extraction_notes`
+- Примеры кодов: `invalid_inn`, `invalid_ogrn`, `volume_mismatch`,
+  `coupon_rate_out_of_range`, `dates_order`, `coupon_dates_out_of_range`,
+  `scanned_document`, `missing_nominal`, `missing_schedule`
 
 ### Демо-данные (`is_demo`)
 Строки, загруженные `scripts/seed.py` для локальной демонстрации: они не относятся

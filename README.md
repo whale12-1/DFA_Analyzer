@@ -41,12 +41,19 @@ Copy-Item .env.example .env          # 1. конфигурация
 ```powershell
 ./scripts/dev.ps1 sync-ois           # ОИС Токеон + ЦФА Хаб → PDF → ИНН → метрики
 ./scripts/dev.ps1 sync-market        # ЦБ РФ → MOEX ISS (бенчмарки) → пересчёт метрик
+./scripts/dev.ps1 extract-pdfs       # разбор PDF «Решений о выпуске» (PyMuPDF, офлайн) → метрики
 ./scripts/dev.ps1 recompute          # только пересчёт метрик (без сети)
 ```
 
 `sync-ois` по умолчанию берёт по **15 свежих выпусков** с площадки
 (`-Limit 15`); `-Limit 0` — без ограничения. Повторный запуск идемпотентен:
 дублей нет, уже скачанные PDF не перекачиваются.
+
+`extract-pdfs` разбирает сохранённые PDF **локально и бесплатно** (PyMuPDF, без
+LLM): извлекает номинал, ставку, даты, график, ИНН эмитента и юридические
+оговорки (call/put-опционы, обеспечение, ответственность) с цитатой и номером
+страницы. Флаги: `-Limit N` (`0` — все выпуски с документом) и `-Force`
+(переразобрать и уже `complete`-выпуски).
 
 Первичная установка зависимостей (один раз):
 
@@ -156,20 +163,21 @@ curl.exe -o decision.pdf "http://127.0.0.1:8000/api/v1/issues/16/document"
 ├── scripts/dev.ps1         все команды разработки
 ├── docker-compose.yml      PostgreSQL 16 + Redis 7
 ├── backend/
-│   ├── alembic/            миграции 0001 (схема), 0002 (рынок и метрики), 0003 (ОИС и PDF)
+│   ├── alembic/            миграции 0001 (схема), 0002 (рынок и метрики), 0003 (ОИС и PDF), 0004 (разбор PDF и оговорки)
 │   ├── certs/              локальные корневые сертификаты (в .gitignore)
-│   ├── src/domain/         ЧИСТАЯ логика: графики, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, скоринг, ИНН, имена
+│   ├── src/domain/         ЧИСТАЯ логика: графики, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, скоринг, ИНН, имена, валидатор условий PDF
 │   ├── src/core/           config, logging, time (UTC/MSK), storage (FileStorage)
 │   ├── src/ingestion/      коннекторы ЦБ РФ, MOEX ISS и ОИС (ois/), контур Raw, sync_runs
+│   ├── src/extraction/     разбор PDF (PyMuPDF), правила ЦФА Хаб/Токеон, юр. оговорки, обогащение БД
 │   ├── src/db/             модели SQLAlchemy 2.0 и сессии
 │   ├── src/services/       сценарии: скринер (SQL), метрики, карточка, документы, презентация
 │   ├── src/api/            FastAPI: роутеры, схемы, зависимости
-│   ├── src/scripts/        seed.py, sync_market.py, sync_ois.py, recompute.py, export_openapi.py
+│   ├── src/scripts/        seed.py, sync_market.py, sync_ois.py, extract_pdfs.py, recompute.py, export_openapi.py
 │   └── tests/              unit (парсеры/домен) + integration (PostgreSQL) + fixtures
 └── frontend/
     └── src/
-        ├── app/            App Router: / и /issuers/[inn]
-        ├── components/     рыночная шапка, таблица выпусков, фильтры, бейджи
+        ├── app/            App Router: /, /issuers/[inn], /issues/[id]
+        ├── components/     рыночная шапка, таблица выпусков, фильтры, бейджи, юр. оговорки
         ├── lib/            api-клиент и форматирование
         └── api/generated/  типы из OpenAPI (НЕ редактировать вручную)
 ```
