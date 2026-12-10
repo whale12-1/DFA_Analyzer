@@ -122,6 +122,9 @@ class MarketSource(StrEnum):
     #: Живые коннекторы ОИС (этап 2Б).
     OIS_TOKEON = "ois_tokeon"
     OIS_CFAHUB = "ois_cfahub"
+    #: Живые коннекторы ОИС со страницами раскрытия и `.zip`-решениями (этап 3А-2).
+    OIS_SPBEXCHANGE = "ois_spbexchange"
+    OIS_VTB = "ois_vtb"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

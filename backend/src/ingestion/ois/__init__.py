@@ -1,23 +1,52 @@
-"""Живые коннекторы ОИС (этап 2Б).
+"""Живые коннекторы ОИС (этапы 2Б и 3А-2).
 
-Реестр площадок: «Токеон» (публичный JSON + PDF решений) и «ЦФА Хаб»
-(каталог эмиссий + подписанные PDF). Оба источника не требуют авторизации
-и не используют капчу.
+Реестр площадок: «Токеон» (публичный JSON + PDF решений), «ЦФА Хаб» (каталог
+эмиссий + подписанные PDF), «СПБ Биржа» и «ВТБ» (статические страницы раскрытия,
+решения в `.zip`, PDF распаковывается). Все источники не требуют авторизации.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisParseError, RawOisIssue
 from ingestion.ois.cfahub import CfahubConnector
+from ingestion.ois.documents import ArchiveDocumentConnector
 from ingestion.ois.normalizer import NormalizedIssue, NormalizeReport, normalize_raw_issue
+from ingestion.ois.spbexchange import SpbExchangeConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
 from ingestion.ois.tokeon import TokeonConnector
+from ingestion.ois.vtb import VtbConnector
 
 #: Порядок подключения площадок в `scripts.sync_ois`.
-CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (TokeonConnector, CfahubConnector)
+CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
+    TokeonConnector,
+    CfahubConnector,
+    SpbExchangeConnector,
+    VtbConnector,
+)
+
+
+def connector_types_for(slugs: Sequence[str] = ()) -> tuple[type[BaseOisConnector], ...]:
+    """Отобрать коннекторы по слагам (пустой список — все подключённые).
+
+    :raises ValueError: слаг не соответствует ни одной подключённой площадке.
+    """
+    if not slugs:
+        return CONNECTOR_TYPES
+    wanted = {slug.strip().lower() for slug in slugs if slug.strip()}
+    known = {connector.slug for connector in CONNECTOR_TYPES}
+    unknown = wanted - known
+    if unknown:
+        available = ", ".join(sorted(known))
+        msg = f"неизвестные площадки: {', '.join(sorted(unknown))}; доступны: {available}"
+        raise ValueError(msg)
+    return tuple(connector for connector in CONNECTOR_TYPES if connector.slug in wanted)
+
 
 __all__ = [
     "CONNECTOR_TYPES",
+    "ArchiveDocumentConnector",
     "BaseOisConnector",
     "CfahubConnector",
     "DocumentRef",
@@ -27,7 +56,10 @@ __all__ = [
     "OisParseError",
     "OisSyncResult",
     "RawOisIssue",
+    "SpbExchangeConnector",
     "TokeonConnector",
+    "VtbConnector",
+    "connector_types_for",
     "normalize_raw_issue",
     "sync_ois_connector",
 ]

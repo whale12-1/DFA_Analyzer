@@ -1,15 +1,22 @@
 """CLI-синхронизация каталогов ОИС: Raw → нормализация → ИНН → метрики.
 
 Запуск: ``uv run python -m scripts.sync_ois --limit 15``
-(или ``./scripts/dev.ps1 sync-ois -Limit 15``).
+(или ``./scripts/dev.ps1 sync-ois -Limit 15``). Отдельные площадки:
+``--source spbexchange,vtb`` (слаги см. «Площадки ОИС» ниже).
 
 Порядок шагов (каждый — отдельная транзакция и строка ``sync_runs``):
 
 1. **Токеон** — публичный каталог ЦФА + PDF «Решений о выпуске»;
 2. **ЦФА Хаб** — каталог эмиссий + подписанные PDF решений;
-3. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
+3. **СПБ Биржа** — страница решений (HTML) + PDF из `.zip`-архивов;
+4. **ВТБ** — страница раскрытия (HTML) + PDF из `.zip`-архивов;
+5. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
    (фейковые ИНН не создаются, связь только при совпадении наименований);
-4. **metrics** — пересчёт материализованных метрик.
+6. **metrics** — пересчёт материализованных метрик.
+
+Площадки ОИС: ``tokeon``, ``cfahub``, ``spbexchange``, ``vtb``. Фильтр
+``--source`` позволяет прогонять новые площадки отдельно, не ловя rate-limit
+``403`` от Токеона.
 
 Ошибка одной площадки не откатывает данные другой: шаги изолированы
 (`ingestion.runs.run_sync_step`).
@@ -19,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 
@@ -33,7 +41,7 @@ from db.session import create_engine, create_session_factory
 from domain.types import MarketSource
 from ingestion.http import MarketHttpClient
 from ingestion.moex import resolve_issuer_inns
-from ingestion.ois import CONNECTOR_TYPES
+from ingestion.ois import CONNECTOR_TYPES, connector_types_for
 from ingestion.ois.base import BaseOisConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
 from ingestion.runs import SyncStepResult, run_sync_step
@@ -43,6 +51,8 @@ logger = structlog.get_logger(__name__)
 
 #: Сколько свежих выпусков забирать с площадки по умолчанию (``0`` — без лимита).
 DEFAULT_LIMIT = 15
+#: Слаги подключённых площадок — для справки CLI и сообщений об ошибке.
+AVAILABLE_SOURCES = ", ".join(connector.slug for connector in CONNECTOR_TYPES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,10 +87,17 @@ async def run_sync_ois(
     settings: Settings | None = None,
     *,
     limit: int = DEFAULT_LIMIT,
+    sources: Sequence[str] = (),
 ) -> SyncOisReport:
-    """Полный прогон: каталоги ОИС, PDF, связывание ИНН и пересчёт метрик."""
+    """Полный прогон: каталоги ОИС, PDF, связывание ИНН и пересчёт метрик.
+
+    :param sources: слаги площадок (``tokeon``, ``cfahub``, ``spbexchange``,
+        ``vtb``); пустой список — все подключённые.
+    :raises ValueError: запрошена неизвестная площадка.
+    """
     app_settings = settings or get_settings()
     configure_logging(app_settings)
+    connector_types = connector_types_for(sources)
     engine = create_engine(app_settings)
     factory = create_session_factory(engine)
     storage: FileStorage = get_file_storage(app_settings)
@@ -122,7 +139,7 @@ async def run_sync_ois(
 
     try:
         async with client:
-            for connector_type in CONNECTOR_TYPES:
+            for connector_type in connector_types:
                 connector = connector_type(
                     client=client,
                     request_pause_seconds=app_settings.ois_request_pause_seconds,
@@ -134,6 +151,7 @@ async def run_sync_ois(
                         action=partial(sync_one, connector=connector),
                     )
                 )
+
             steps.append(
                 await run_sync_step(
                     factory,
@@ -169,8 +187,22 @@ def main() -> None:
             f"(0 — без лимита, по умолчанию {DEFAULT_LIMIT})"
         ),
     )
+    parser.add_argument(
+        "--source",
+        default="",
+        help=(
+            "Слаги площадок через запятую, например spbexchange,vtb "
+            f"(по умолчанию все подключённые: {AVAILABLE_SOURCES})"
+        ),
+    )
     args = parser.parse_args()
-    report = asyncio.run(run_sync_ois(limit=max(0, args.limit)))
+    sources: tuple[str, ...] = tuple(
+        part.strip() for part in str(args.source).split(",") if part.strip()
+    )
+    try:
+        report = asyncio.run(run_sync_ois(limit=max(0, args.limit), sources=sources))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     print("Синхронизация ОИС DFA Analyzer:")
     for line in report.as_lines():
         print(f"  - {line}")

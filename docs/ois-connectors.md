@@ -271,3 +271,14 @@ cd backend; uv run python -m scripts.recon_ois --only spbexchange,vtb --skip-pdf
 (публичного реестра решений нет), **Сбер** и **А-Токен** (SPA за авторизацией,
 WAF 403) — в этом этапе не подключаются.
 
+### 9.4 Что уже подключено в 3А-2
+
+| Площадка | Коннектор | Документ | Результат живого прогона |
+| --- | --- | --- | --- |
+| СПБ Биржа | `ingestion/ois/spbexchange.py` (слаг `spbexchange`) | `.zip` → PDF (`ingestion/archive.py`), 1 прямое `.pdf` из 154 решений; `.7z`/`.docx`/`.sign` пропускаются | 15 выпусков = 15 PDF |
+| ВТБ | `ingestion/ois/vtb.py` (слаг `vtb`) | `.zip` → PDF, `external_id` из имени архива (`VTB18`, `VTBFI9`) | 15 выпусков = 15 PDF |
+
+Снимок HTML-страницы сохраняется в `raw_documents` файлом (`text/html`, SHA-256),
+один на площадку в сутки; выпуски попадают в `dfa_issues` со статусом
+`needs_extraction` и привязанным `document_raw_id`, числа извлекает `extract-pdfs`.
+

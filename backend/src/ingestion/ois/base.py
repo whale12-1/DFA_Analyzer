@@ -17,11 +17,13 @@ from __future__ import annotations
 import abc
 import asyncio
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
+from urllib.parse import unquote, urlsplit
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +45,40 @@ logger = structlog.get_logger(__name__)
 
 class OisParseError(ValueError):
     """Ответ ОИС не соответствует ожидаемой схеме."""
+
+
+#: Дата в российском формате `ДД.ММ.ГГГГ` (встречается в подписях документов).
+_RU_DATE_RE: Final = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
+
+
+def parse_ru_date(text: str | None) -> date | None:
+    """Вытащить первую дату `ДД.ММ.ГГГГ` из текста (``None`` — даты нет).
+
+    Каталоги ОИС не публикуют дату размещения, но подпись документа содержит
+    дату решения («Решение о выпуске от 21.08.2025 …»). Это единственная опорная
+    дата: она сохраняется как ``placement_date`` и не выдумывается заново.
+    """
+    if not text:
+        return None
+    match = _RU_DATE_RE.search(text)
+    if match is None:
+        return None
+    day, month, year = (int(group) for group in match.groups())
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def document_file_name(url: str, *, fallback: str) -> str:
+    """Имя файла документа из адреса (кириллица в URL раскодируется).
+
+    Площадки кодируют кириллицу в пути (`%D0%A0…`), поэтому имя приводится
+    к читаемому виду; если в адресе имени нет — ``<fallback>.pdf``.
+    """
+    path = unquote(urlsplit(url).path)
+    name = path.rsplit("/", 1)[-1].strip()
+    return name or f"{fallback}.pdf"
 
 
 def as_dict(value: Any) -> dict[str, Any]:
@@ -82,11 +118,21 @@ class RawOisIssue:
 
 @dataclass(frozen=True, slots=True)
 class OisCatalog:
-    """Снимок каталога: адрес, тело ответа как есть и отобранные выпуски."""
+    """Снимок каталога: адрес, тело ответа как есть и отобранные выпуски.
+
+    ``payload`` — компактное описание каталога для ``raw_documents.raw_payload``
+    (JSONB). ``raw_bytes`` — снимок ответа **как есть** (например, HTML-страница
+    раскрытия на 2.9 МБ): такой ответ сохраняется в ``FileStorage`` файлом, а не
+    раздувает JSONB. Для JSON-каталогов ``raw_bytes`` остаётся ``None``.
+    """
 
     source_url: str
     payload: Any
     issues: tuple[RawOisIssue, ...]
+    #: Тело ответа для хранения файлом (`None` — сохраняется только `payload`).
+    raw_bytes: bytes | None = None
+    #: `Content-Type` снимка (`text/html` для HTML-каталогов).
+    raw_content_type: str = "application/json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,24 +201,77 @@ class BaseOisConnector(abc.ABC):
         if not issue.pdf_url:
             return None
 
+        existing = await self._reuse_document(session, storage, issue=issue)
+        if existing is not None:
+            return existing
+
+        data, file_name, extra_payload = await self._load_document_payload(issue)
+        return await self._store_pdf_document(
+            session,
+            storage,
+            issue=issue,
+            data=data,
+            file_name=file_name,
+            extra_payload=extra_payload,
+        )
+
+    async def _reuse_document(
+        self,
+        session: AsyncSession,
+        storage: FileStorage,
+        *,
+        issue: RawOisIssue,
+    ) -> DocumentRef | None:
+        """Найти уже сохранённый PDF выпуска (``None`` — нужно скачивать)."""
         existing = await find_raw_document(
             session,
             source=self.source,
             external_id=issue.external_id,
             content_type=PDF_CONTENT_TYPE,
         )
-        if existing is not None and await storage.exists(existing.storage_path):
-            logger.debug(
-                "ois_document_reused",
-                ois=self.slug,
-                external_id=issue.external_id,
-                sha256=existing.sha256[:12],
-            )
-            return DocumentRef(existing.id, existing.sha256, reused=True)
+        if existing is None or not await storage.exists(existing.storage_path):
+            return None
+        logger.debug(
+            "ois_document_reused",
+            ois=self.slug,
+            external_id=issue.external_id,
+            sha256=existing.sha256[:12],
+        )
+        return DocumentRef(existing.id, existing.sha256, reused=True)
 
-        data = await self._client.get_bytes(issue.pdf_url)
+    async def _load_document_payload(self, issue: RawOisIssue) -> tuple[bytes, str, dict[str, Any]]:
+        """Получить документ выпуска: ``(байты PDF, имя файла, доп. поля Raw)``.
+
+        Базовая реализация скачивает файл по адресу ``issue.pdf_url``. Коннекторы,
+        у которых решение публикуется архивом, переопределяют метод и распаковывают
+        PDF (см. :class:`ingestion.ois.documents.ArchiveDocumentConnector`).
+        """
+        url = issue.pdf_url
+        if not url:  # pragma: no cover - вызывается после проверки в fetch_document
+            msg = f"{self.slug}: у выпуска {issue.external_id} нет адреса документа"
+            raise OisParseError(msg)
+        data = await self._client.get_bytes(url)
+        return data, document_file_name(url, fallback=issue.external_id), {}
+
+    async def _store_pdf_document(
+        self,
+        session: AsyncSession,
+        storage: FileStorage,
+        *,
+        issue: RawOisIssue,
+        data: bytes,
+        file_name: str,
+        extra_payload: Mapping[str, Any],
+    ) -> DocumentRef:
+        """Проверить сигнатуру PDF и сохранить документ в Raw (идемпотентно)."""
         digest = validate_pdf_document(data)
-        file_name = issue.pdf_url.rsplit("/", 1)[-1] or f"{issue.external_id}.pdf"
+        payload = pdf_payload(
+            source_url=issue.pdf_url or "",
+            file_name=file_name,
+            sha256=digest,
+            size_bytes=len(data),
+        )
+        payload.update(extra_payload)
         document = await store_raw_binary_document(
             session,
             storage,
@@ -180,12 +279,7 @@ class BaseOisConnector(abc.ABC):
             external_id=issue.external_id,
             content_type=PDF_CONTENT_TYPE,
             data=data,
-            payload=pdf_payload(
-                source_url=issue.pdf_url,
-                file_name=file_name,
-                sha256=digest,
-                size_bytes=len(data),
-            ),
+            payload=payload,
             fetched_at=now_utc(),
         )
         logger.info(
@@ -194,6 +288,7 @@ class BaseOisConnector(abc.ABC):
             external_id=issue.external_id,
             sha256=digest[:12],
             bytes=len(data),
+            file_name=file_name,
         )
         return DocumentRef(document.id, document.sha256, reused=False)
 

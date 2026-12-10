@@ -7,20 +7,30 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
 from core.time import moscow_today, now_utc
-from ingestion.ois.base import BaseOisConnector
+from ingestion.ois.base import BaseOisConnector, OisCatalog
 from ingestion.ois.normalizer import NormalizeReport, normalize_and_upsert, normalize_raw_issue
-from ingestion.raw import json_payload, store_raw_document
+from ingestion.raw import (
+    find_raw_document,
+    json_payload,
+    store_raw_binary_document,
+    store_raw_document,
+)
 
 logger = structlog.get_logger(__name__)
+
+#: Расширение файла снимка каталога по его `Content-Type`.
+SNAPSHOT_SUFFIXES: dict[str, str] = {"text/html": "html", "application/json": "json"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,13 +79,12 @@ async def sync_ois_connector(
     catalog = await connector.fetch_catalog(limit=limit)
     day = today or moscow_today()
 
-    catalog_raw_created = await store_raw_document(
+    catalog_raw_created = await _store_catalog_snapshot(
         session,
         storage,
-        source=connector.source,
+        connector=connector,
+        catalog=catalog,
         external_id=f"catalog:{day.isoformat()}",
-        content_type="application/json",
-        payload=json_payload(source_url=catalog.source_url, document=catalog.payload),
         fetched_at=now_utc(),
     )
 
@@ -121,3 +130,73 @@ async def sync_ois_connector(
         report=report,
         catalog_raw_created=catalog_raw_created,
     )
+
+
+async def _store_catalog_snapshot(
+    session: AsyncSession,
+    storage: FileStorage,
+    *,
+    connector: BaseOisConnector,
+    catalog: OisCatalog,
+    external_id: str,
+    fetched_at: datetime,
+) -> bool:
+    """Идемпотентно сохранить снимок каталога в контур Raw.
+
+    JSON-каталоги (Токеон, ЦФА Хаб) пишутся в ``raw_payload`` как раньше.
+    Статические HTML-страницы (СПБ Биржа — 2.9 МБ, ВТБ — 160 КБ) сохраняются
+    **файлом** в ``FileStorage``: раздувать JSONB целой страницей нельзя, а
+    SHA-256 от HTML делает повторный прогон бесшовным.
+
+    :returns: ``True``, если создана новая строка Raw; ``False`` — снимок уже был.
+    """
+    if catalog.raw_bytes is None:
+        return await store_raw_document(
+            session,
+            storage,
+            source=connector.source,
+            external_id=external_id,
+            content_type="application/json",
+            payload=json_payload(source_url=catalog.source_url, document=catalog.payload),
+            fetched_at=fetched_at,
+        )
+
+    digest = hashlib.sha256(catalog.raw_bytes).hexdigest()
+    existing = await find_raw_document(
+        session,
+        source=connector.source,
+        external_id=external_id,
+        content_type=catalog.raw_content_type,
+    )
+    # Снимок страницы — **на дату** (`external_id = catalog:<день>`): разметка ОИС
+    # содержит изменчивые токены, поэтому SHA-256 у двух запросов подряд разный,
+    # а повторный прогон в тот же день не должен складывать в Raw новые копии
+    # многомегабайтной страницы.
+    if existing is not None and await storage.exists(existing.storage_path):
+        logger.debug(
+            "ois_catalog_snapshot_unchanged",
+            ois=connector.slug,
+            external_id=external_id,
+            sha256=existing.sha256[:12],
+        )
+        return False
+
+    payload: dict[str, Any] = (
+        dict(catalog.payload)
+        if isinstance(catalog.payload, dict)
+        else {"source_url": catalog.source_url, "document": catalog.payload}
+    )
+    payload.setdefault("snapshot_sha256", digest)
+    payload.setdefault("snapshot_size_bytes", len(catalog.raw_bytes))
+    await store_raw_binary_document(
+        session,
+        storage,
+        source=connector.source,
+        external_id=external_id,
+        content_type=catalog.raw_content_type,
+        data=catalog.raw_bytes,
+        payload=payload,
+        fetched_at=fetched_at,
+        suffix=SNAPSHOT_SUFFIXES.get(catalog.raw_content_type, "bin"),
+    )
+    return True

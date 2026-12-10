@@ -34,6 +34,20 @@ Copy-Item .env.example .env        # один раз
 его в Python CLI `python -m scripts.sync_ois --limit N`. Прогон идемпотентен:
 повторный запуск не создаёт дублей и не перекачивает уже сохранённые PDF.
 
+`sync-ois` принимает и `-Source` — слаги площадок через запятую
+(`tokeon`, `cfahub`, `spbexchange`, `vtb`; по умолчанию все подключённые):
+
+```powershell
+./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
+cd backend; uv run python -m scripts.sync_ois --source spbexchange,vtb --limit 15
+```
+
+Это отдельный прогон новых площадок (СПБ Биржа — 154 решения в `.zip`, ВТБ — 16
+архивов), чтобы не ловить rate-limit `403` от Токеона. PDF из архива
+распаковывается в `ingestion/archive.py` и сохраняется в `./storage` как обычный
+PDF (SHA-256 от распакованного файла); снимок HTML-страницы — один файл на
+площадку в сутки.
+
 `extract-pdfs` — **локальный детерминированный разбор PDF** (PyMuPDF, без сети и
 LLM): принимает `-Limit N` (`0` по умолчанию — все выпуски с документом) и
 `-Force` (переразобрать и `complete`-выпуски, полезно после правки правил).
@@ -80,6 +94,7 @@ cd ..
 | Полный откат | `cd backend; uv run alembic downgrade base` |
 | Seed (идемпотентно) | `cd backend; uv run python -m scripts.seed` |
 | Синхронизация ОИС (живые выпуски) | `cd backend; uv run python -m scripts.sync_ois --limit 15` |
+| Синхронизация только новых площадок | `cd backend; uv run python -m scripts.sync_ois --source spbexchange,vtb --limit 15` |
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |

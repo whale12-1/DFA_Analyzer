@@ -35,6 +35,9 @@ SOURCE_MOEX_BOND = "moex_iss_bond"
 SOURCE_MOEX_ZCYC = "moex_iss_zcyc"
 SOURCE_OIS_TOKEON = "ois_tokeon"
 SOURCE_OIS_CFAHUB = "ois_cfahub"
+#: Страницы раскрытия с решениями в `.zip` (этап 3А-2).
+SOURCE_OIS_SPBEXCHANGE = "ois_spbexchange"
+SOURCE_OIS_VTB = "ois_vtb"
 #: ГИР БО ФНС: результат поиска организации и её годовая бухотчётность.
 SOURCE_GIRBO_SEARCH = "girbo_search"
 SOURCE_GIRBO_BFO = "girbo_bfo"

@@ -1,0 +1,240 @@
+"""Безопасная распаковка `.zip` с документами выпуска (этап 3А-2).
+
+Площадки ОИС публикуют «Решение о выпуске» архивом: рядом с PDF в нём лежит
+отсоединённая подпись (`.sig`, `.p7s`) и служебные файлы, а имя файла может быть
+в CP866 без флага UTF-8 (тогда `zipfile` читает его как CP437). Поэтому модуль:
+
+* **не доверяет** ни имени файла, ни заголовку размера — лимиты проверяются
+  до чтения (`info.file_size`) и по факту прочитанного (не более лимита + 1 байт);
+* отбрасывает директории, `__MACOSX/`, служебные файлы и подписи;
+* ищет PDF сначала по расширению `.pdf` (расширение — ASCII, поэтому сбитая
+  кириллица в имени не мешает), затем по сигнатуре ``%PDF-``;
+* из нескольких PDF выбирает **основной** документ: имя без слов
+  «изменения»/«приложение»/«дополнение», затем самый крупный и валидный;
+* возвращает нормализованное имя файла и байты PDF либо бросает
+  :class:`ArchiveError`.
+
+Модуль чистый (никакого I/O и сети): байты архива приходят снаружи, поэтому он
+одинаково используется коннекторами СПБ Биржи и ВТБ и тестируется офлайн.
+"""
+
+from __future__ import annotations
+
+import re
+import zipfile
+from io import BytesIO
+from typing import Final
+
+__all__ = [
+    "MAX_ENTRIES",
+    "MAX_PDF_BYTES",
+    "ArchiveError",
+    "decode_entry_name",
+    "extract_pdf_from_zip",
+]
+
+#: Разумный предел размера PDF «Решения о выпуске» (как у обычного скачивания).
+MAX_PDF_BYTES: Final[int] = 25 * 1024 * 1024
+#: Сколько записей допустимо в архиве с документом выпуска (защита от zip-бомб).
+MAX_ENTRIES: Final[int] = 50
+#: Сколько кандидатов просматривается, прежде чем сдаться (ограничение чтений).
+MAX_ATTEMPTS: Final[int] = 5
+
+PDF_SIGNATURE: Final[bytes] = b"%PDF-"
+PDF_SUFFIX: Final[str] = ".pdf"
+#: Отсоединённые подписи: это не документ, в архив их не читаем.
+SIGNATURE_SUFFIXES: Final[tuple[str, ...]] = (".sig", ".p7s", ".p7m", ".sign")
+#: Папка метаданных macOS, которую архиваторы добавляют в каждый архив.
+MACOSX_PREFIX: Final[str] = "__macosx/"
+#: Служебные файлы Windows/macOS.
+SERVICE_FILE_NAMES: Final[tuple[str, ...]] = (".ds_store", "thumbs.db", "desktop.ini")
+#: Признаки вторичного документа: «Изменения в решение», «Приложение», «Дополнение».
+SECONDARY_NAME_MARKERS: Final[tuple[str, ...]] = ("изменени", "приложени", "дополнительн")
+
+#: Флаг «имя записано в UTF-8» в заголовке записи zip.
+_UTF8_FLAG: Final[int] = 0x800
+_CYRILLIC: Final[re.Pattern[str]] = re.compile(r"[а-яА-ЯёЁ]")
+_WHITESPACE: Final[re.Pattern[str]] = re.compile(r"\s+")
+
+
+class ArchiveError(ValueError):
+    """Архив повреждён, превышает лимиты или не содержит PDF решения."""
+
+
+def extract_pdf_from_zip(
+    zip_bytes: bytes,
+    *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
+    max_entries: int = MAX_ENTRIES,
+) -> tuple[str, bytes]:
+    """Достать PDF «Решения о выпуске» из zip-архива.
+
+    :param zip_bytes: содержимое архива как получено от площадки.
+    :param max_pdf_bytes: предел размера PDF внутри архива.
+    :param max_entries: предел числа записей архива.
+    :returns: ``(нормализованное имя файла, байты PDF)``.
+    :raises ArchiveError: архив битый/зашифрован/превышает лимиты или PDF нет.
+    """
+    if not zip_bytes:
+        msg = "Пустой архив: получено 0 байт"
+        raise ArchiveError(msg)
+
+    try:
+        with zipfile.ZipFile(BytesIO(zip_bytes)) as archive:
+            infos = archive.infolist()
+            if len(infos) > max_entries:
+                msg = f"В архиве {len(infos)} записей — больше лимита {max_entries}"
+                raise ArchiveError(msg)
+            named, fallback = _split_candidates(infos, max_pdf_bytes=max_pdf_bytes)
+            found = _find_named_pdf(archive, named, max_pdf_bytes=max_pdf_bytes)
+            if found is None:
+                found = _find_pdf_by_signature(archive, fallback, max_pdf_bytes=max_pdf_bytes)
+            if found is None:
+                raise ArchiveError(_no_pdf_message(infos, max_pdf_bytes=max_pdf_bytes))
+            return found
+    except ArchiveError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, OSError, ValueError) as exc:
+        # BadZipFile — битый архив, RuntimeError — зашифрованные записи/CRC.
+        msg = f"Не удалось прочитать zip-архив: {exc}"
+        raise ArchiveError(msg) from exc
+
+
+def decode_entry_name(info: zipfile.ZipInfo) -> str:
+    """Имя файла из записи архива с попыткой восстановить сбитую кодировку.
+
+    Российские архиваторы часто пишут имена в CP866 без флага UTF-8: `zipfile`
+    декодирует такие байты как CP437 и получает «кракозябры». ASCII-имена
+    возвращаются как есть, остальные перекодируются обратно (CP866, затем CP1251).
+    """
+    name = info.filename
+    if name.isascii() or info.flag_bits & _UTF8_FLAG:
+        return name
+    try:
+        raw = name.encode("cp437")
+    except UnicodeEncodeError:  # pragma: no cover - имя уже корректное
+        return name
+    for encoding in ("cp866", "cp1251"):
+        try:
+            candidate = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if _CYRILLIC.search(candidate):
+            return candidate
+    return name
+
+
+def _no_pdf_message(infos: list[zipfile.ZipInfo], *, max_pdf_bytes: int) -> str:
+    """Понятная причина: PDF нет вовсе или он не влез в лимит размера."""
+    oversized = [
+        decode_entry_name(info)
+        for info in infos
+        if not info.is_dir()
+        and info.file_size > max_pdf_bytes
+        and decode_entry_name(info).lower().endswith(PDF_SUFFIX)
+    ]
+    if oversized:
+        return f"PDF «{oversized[0]}» больше лимита {max_pdf_bytes} байт"
+    return "В zip-архиве не найден PDF «Решения о выпуске»"
+
+
+def _split_candidates(
+    infos: list[zipfile.ZipInfo],
+    *,
+    max_pdf_bytes: int,
+) -> tuple[list[zipfile.ZipInfo], list[zipfile.ZipInfo]]:
+    """Разделить записи на «похожие на PDF» и остальные (для проверки сигнатуры)."""
+    named: list[zipfile.ZipInfo] = []
+    fallback: list[zipfile.ZipInfo] = []
+    for info in infos:
+        if info.is_dir():
+            continue
+        if not 0 < info.file_size <= max_pdf_bytes:
+            # Нулевой или заведомо огромный файл не читаем вообще.
+            continue
+        name = decode_entry_name(info).lower()
+        if name.startswith(MACOSX_PREFIX) or f"/{MACOSX_PREFIX}" in name:
+            continue
+        if name.endswith(SIGNATURE_SUFFIXES):
+            continue
+        if name.rsplit("/", 1)[-1] in SERVICE_FILE_NAMES:
+            continue
+        (named if name.endswith(PDF_SUFFIX) else fallback).append(info)
+    named.sort(key=_pdf_priority)
+    fallback.sort(key=lambda info: info.file_size, reverse=True)
+    return named, fallback
+
+
+def _pdf_priority(info: zipfile.ZipInfo) -> tuple[bool, int]:
+    """Порядок выбора PDF: сначала основной документ, затем самый крупный."""
+    name = decode_entry_name(info).lower()
+    return (any(marker in name for marker in SECONDARY_NAME_MARKERS), -info.file_size)
+
+
+def _find_named_pdf(
+    archive: zipfile.ZipFile,
+    candidates: list[zipfile.ZipInfo],
+    *,
+    max_pdf_bytes: int,
+) -> tuple[str, bytes] | None:
+    """Найти валидный PDF среди записей с расширением `.pdf`."""
+    for info in candidates[:MAX_ATTEMPTS]:
+        data = _read_entry(archive, info, max_pdf_bytes=max_pdf_bytes)
+        if data.startswith(PDF_SIGNATURE):
+            return _normalized_name(decode_entry_name(info)), data
+    return None
+
+
+def _find_pdf_by_signature(
+    archive: zipfile.ZipFile,
+    candidates: list[zipfile.ZipInfo],
+    *,
+    max_pdf_bytes: int,
+) -> tuple[str, bytes] | None:
+    """Найти PDF по сигнатуре ``%PDF-`` (например, файл без расширения)."""
+    for info in candidates[:MAX_ATTEMPTS]:
+        head = _read_entry(
+            archive,
+            info,
+            max_pdf_bytes=max_pdf_bytes,
+            prefix_bytes=len(PDF_SIGNATURE),
+        )
+        if not head.startswith(PDF_SIGNATURE):
+            continue
+        data = _read_entry(archive, info, max_pdf_bytes=max_pdf_bytes)
+        return _normalized_name(decode_entry_name(info)), data
+    return None
+
+
+def _read_entry(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    max_pdf_bytes: int,
+    prefix_bytes: int | None = None,
+) -> bytes:
+    """Прочитать запись, не превышая лимит (читается не более «лимит + 1» байт)."""
+    if info.file_size > max_pdf_bytes:
+        msg = f"PDF «{decode_entry_name(info)}» больше лимита {max_pdf_bytes} байт"
+        raise ArchiveError(msg)
+    budget = max_pdf_bytes if prefix_bytes is None else prefix_bytes
+    with archive.open(info) as handle:
+        data = handle.read(budget + 1)
+    if len(data) <= budget:
+        return data
+    if prefix_bytes is not None:
+        return data[:prefix_bytes]
+    # Заголовок соврал о размере: содержимое не влезло в лимит.
+    msg = f"PDF «{decode_entry_name(info)}» больше лимита {max_pdf_bytes} байт"
+    raise ArchiveError(msg)
+
+
+def _normalized_name(name: str) -> str:
+    """Имя файла без путей и управляющих символов; всегда с расширением `.pdf`."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    base = _WHITESPACE.sub(" ", "".join(ch for ch in base if ch.isprintable())).strip()
+    if not base:
+        return "decision.pdf"
+    if not base.lower().endswith(PDF_SUFFIX):
+        base = f"{base}{PDF_SUFFIX}"
+    return base[:200]

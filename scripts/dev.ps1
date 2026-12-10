@@ -11,7 +11,8 @@
     migrate  — применить миграции Alembic и проверить отсутствие дрейфа
     seed     — залить демо-данные (идемпотентно)
     sync-market — синхронизация ЦБ РФ → MOEX ISS → пересчёт метрик
-    sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб) + PDF решений + ИНН + метрики
+    sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ) + PDF решений
+               + ИНН + метрики (-Source spbexchange,vtb — только выбранные площадки)
     sync-issuers — ИНН по ОГРН + годовая бухотчётность ФНС (ГИР БО) в issuer_financials
     extract-pdfs — разбор PDF «Решений о выпуске» (PyMuPDF, локально) + метрики
     recompute — пересчёт метрик выпусков и рисков эмитентов без сетевых запросов
@@ -30,6 +31,7 @@
     ./scripts/dev.ps1 infra
     ./scripts/dev.ps1 sync-market
     ./scripts/dev.ps1 sync-ois -Limit 15
+    ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
     ./scripts/dev.ps1 sync-issuers -Limit 0
     ./scripts/dev.ps1 extract-pdfs -Limit 0
     ./scripts/dev.ps1 check -WithBuild
@@ -50,6 +52,9 @@ param(
     #: Сколько свежих выпусков забирать с каждой площадки ОИС (0 — без лимита);
     #: для sync-issuers — сколько эмитентов загружать из ГИР БО.
     [int]$Limit = 15,
+    #: sync-ois: слаги площадок через запятую (tokeon,cfahub,spbexchange,vtb);
+    #: пусто — все подключённые. Принимает и список: -Source spbexchange,vtb
+    [string[]]$Source = @(),
     #: extract-pdfs: разбирать все выпуски с PDF, а не только новые и needs_extraction.
     [switch]$Force
 )
@@ -164,9 +169,16 @@ function Invoke-SyncMarket {
 
 function Invoke-SyncOis {
     Import-DotEnv
-    Invoke-Checked "Синхронизация каталогов ОИС (limit=$Limit, 0 = без лимита)" {
+    $sourceArg = ''
+    $hint = 'все площадки'
+    if ($Source.Count -gt 0) {
+        $slugs = ($Source -join ',')
+        $sourceArg = " --source $slugs"
+        $hint = $slugs
+    }
+    Invoke-Checked "Синхронизация каталогов ОИС ($hint, limit=$Limit, 0 = без лимита)" {
         Push-Location $BackendDir
-        try { uv run python -m scripts.sync_ois --limit $Limit } finally { Pop-Location }
+        try { Invoke-Expression "uv run python -m scripts.sync_ois --limit $Limit$sourceArg" } finally { Pop-Location }
     }
 }
 
@@ -343,6 +355,7 @@ DFA Analyzer — команды разработки
   ./scripts/dev.ps1 sync-market ЦБ РФ + MOEX ISS -> пересчёт метрик
   ./scripts/dev.ps1 sync-ois    каталоги ОИС + PDF решений + ИНН + метрики
                                 (-Limit 15 по умолчанию, 0 = без лимита)
+                                (-Source spbexchange,vtb — только эти площадки)
   ./scripts/dev.ps1 sync-issuers  ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
                                 (-Limit 15 по умолчанию, 0 = все эмитенты)
   ./scripts/dev.ps1 extract-pdfs  разбор PDF решений (PyMuPDF, офлайн) + метрики
