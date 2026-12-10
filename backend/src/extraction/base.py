@@ -30,12 +30,16 @@ class BasePdfExtractor(abc.ABC):
     slug: ClassVar[str] = "base"
 
     @abc.abstractmethod
-    def extract(self, document: PdfDocument) -> ExtractedIssueTerms:
+    def extract(self, document: PdfDocument, *, ois_name: str | None = None) -> ExtractedIssueTerms:
         """Извлечь кандидатные параметры выпуска и юридические оговорки.
 
         Реализация обязана вернуть DTO с ``document_pages``/``document_chars``/
         ``is_scanned``: валидатор домена опирается на них, чтобы отличить скан
         от документа с текстовым слоем.
+
+        :param ois_name: информационная система из каталога (``dfa_issues.ois_name``).
+            Реализации, у которых правила зависят от площадки (детерминированный
+            экстрактор), выбирают по нему профиль разбора; остальным он не нужен.
         """
 
 

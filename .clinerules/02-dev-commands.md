@@ -58,6 +58,14 @@ cd backend; uv run python -m scripts.extract_pdfs --limit 0
 cd backend; uv run python -m scripts.extract_pdfs --limit 0 --force
 ```
 
+`--source` (слаги через запятую: `tokeon`, `cfahub`, `spbexchange`, `vtb`)
+ограничивает прогон одной-двумя площадками — удобно при правке профиля
+`extraction/templates/<площадка>.py`:
+
+```powershell
+cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0
+```
+
 ## Первичная установка
 
 ```powershell
@@ -98,6 +106,7 @@ cd ..
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
+| Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
 | Разведка площадок ОИС (1–2 запроса на площадку, без записи в БД) | `cd backend; uv run python -m scripts.recon_ois` (флаги `--only slug1,slug2`, `--skip-pdf`, `--timeout 15`) |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |

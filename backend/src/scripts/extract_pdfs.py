@@ -1,7 +1,8 @@
 """CLI-разбор PDF «Решений о выпуске» (локально, без сети и LLM).
 
 Запуск: ``uv run python -m scripts.extract_pdfs --limit 0``
-(или ``./scripts/dev.ps1 extract-pdfs -Limit 0``).
+(или ``./scripts/dev.ps1 extract-pdfs -Limit 0``);
+``--source spbexchange,vtb`` ограничивает прогон конкретными площадками.
 
 Порядок шагов (каждый — отдельная транзакция и строка ``sync_runs``):
 
@@ -30,6 +31,7 @@ from core.storage import FileStorage, get_file_storage
 from db.session import create_engine, create_session_factory
 from domain.types import MarketSource
 from extraction.service import ExtractionReport, extract_pending_documents
+from extraction.templates import ois_names_for_slugs
 from ingestion.runs import SyncStepResult, run_sync_step
 from services.metrics import recompute_metrics
 
@@ -65,10 +67,16 @@ async def run_extract_pdfs(
     *,
     limit: int = 0,
     force: bool = False,
+    sources: str | None = None,
 ) -> ExtractPdfsReport:
-    """Разобрать PDF выпусков и пересчитать метрики."""
+    """Разобрать PDF выпусков и пересчитать метрики.
+
+    :param sources: слаги площадок через запятую (``spbexchange,vtb``) —
+        точечный прогон только по ним.
+    """
     app_settings = settings or get_settings()
     configure_logging(app_settings)
+    ois_names = ois_names_for_slugs(sources) if sources else None
     engine = create_engine(app_settings)
     factory = create_session_factory(engine)
     storage: FileStorage = get_file_storage(app_settings)
@@ -84,6 +92,7 @@ async def run_extract_pdfs(
             assumed_key_rate_percent=app_settings.assumed_key_rate_percent,
             limit=limit,
             force=force,
+            ois_names=ois_names,
         )
         reports.append(report)
         return report.processed
@@ -125,8 +134,25 @@ def main() -> None:
         action="store_true",
         help="Разбирать все выпуски с документом, а не только новые и needs_extraction",
     )
+    parser.add_argument(
+        "--source",
+        default=None,
+        help=(
+            "Слаги площадок через запятую (tokeon, cfahub, spbexchange, vtb); "
+            "по умолчанию — все выпуски с документом"
+        ),
+    )
     args = parser.parse_args()
-    report = asyncio.run(run_extract_pdfs(limit=max(0, args.limit), force=args.force))
+    try:
+        report = asyncio.run(
+            run_extract_pdfs(
+                limit=max(0, args.limit),
+                force=args.force,
+                sources=args.source,
+            )
+        )
+    except ValueError as exc:
+        raise SystemExit(f"Ошибка аргументов: {exc}") from exc
     print("Разбор PDF «Решений о выпуске» DFA Analyzer:")
     for line in report.as_lines():
         print(f"  - {line}")

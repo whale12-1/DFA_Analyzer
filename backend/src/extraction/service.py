@@ -4,6 +4,9 @@
 таблицы. Правила «не перезаписывать данные ОИС» и «не выдумывать числа»:
 
 1. поля выпуска, которые уже заполнены каталогом ОИС, **не перезаписываются**;
+   перед валидацией извлечённые условия дополняются недостающими значениями
+   каталога (:func:`with_catalog_defaults`): вердикт считается по тому набору
+   параметров, который реально попадёт в БД;
 2. объём и даты, которых нет в PDF, не подставляются (кроме прямых следствий:
    ``quantity × nominal`` и графика, построенного по извлечённым датам);
 3. ИНН эмитента принимается только после проверки контрольной суммы и
@@ -21,7 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 import structlog
@@ -114,6 +117,7 @@ __all__ = [
     "build_schedule_from_terms",
     "extract_issue_document",
     "extract_pending_documents",
+    "with_catalog_defaults",
 ]
 
 
@@ -179,6 +183,42 @@ def _set_if_empty(issue: DfaIssue, field_name: str, value: object) -> bool:
         setattr(issue, field_name, value)
         return True
     return False
+
+
+def with_catalog_defaults(terms: ExtractedIssueTerms, issue: DfaIssue) -> ExtractedIssueTerms:
+    """Дополнить извлечённые условия значениями каталога ОИС перед валидацией.
+
+    Каталог ОИС — первичный источник (правило 1 в докстринге модуля), и часть
+    полей в PDF не публикуется вовсе: у ВТБ в решении о выпуске нет даты
+    начала размещения, у части площадок — типа купона. Валидатор должен
+    оценивать **тот набор параметров, который попадёт в БД**, иначе выпуск
+    навсегда останется ``needs_extraction`` с «не найдена дата размещения»,
+    хотя дата есть в каталоге.
+
+    Значения каталога не перекрывают найденные в PDF: приоритет у PDF-значения
+    (его проверил валидатор контрольных сумм и арифметики). Объём выпуска сюда
+    не входит: это не входной параметр графика, а результат проверки
+    «количество × номинал», и подмешивать его в проверку нельзя — у ОИС он
+    считается по фактически размещённому объёму.
+    """
+    return replace(
+        terms,
+        issuer_inn=terms.issuer_inn or issue.issuer_inn,
+        issuer_ogrn=terms.issuer_ogrn or issue.issuer_ogrn,
+        nominal=terms.nominal if terms.nominal is not None else issue.nominal,
+        coupon_type=terms.coupon_type if terms.coupon_type is not None else issue.coupon_type,
+        coupon_rate=terms.coupon_rate if terms.coupon_rate is not None else issue.coupon_rate,
+        floater_spread=(
+            terms.floater_spread if terms.floater_spread is not None else issue.floater_spread
+        ),
+        placement_price_percent=(
+            terms.placement_price_percent
+            if terms.placement_price_percent is not None
+            else issue.placement_price_percent
+        ),
+        placement_date=terms.placement_date or issue.placement_date,
+        maturity_date=terms.maturity_date or issue.maturity_date,
+    )
 
 
 async def _sync_cashflows(session: AsyncSession, issue: DfaIssue, flows: Sequence[CashFlow]) -> int:
@@ -336,7 +376,8 @@ async def extract_issue_document(
             message=f"PDF не удалось прочитать: {type(exc).__name__}: {exc}",
         )
 
-    terms = pdf_extractor.extract(pdf)
+    terms = pdf_extractor.extract(pdf, ois_name=issue.ois_name)
+    terms = with_catalog_defaults(terms, issue)
     verdict = validate_extracted_terms(terms)
     logger.info(
         "pdf_extraction_issue",
@@ -384,8 +425,10 @@ async def _apply_verdict(
     notes = list(verdict.notes)
     created, linked = await _link_issuer(session, issue, terms)
     notes.extend(_merge_legal_clauses(issue, verdict))
-    # ОГРН храним даже без ИНН: по нему ГИР БО ФНС находит организацию и ИНН.
+    # ОГРН и наименование храним даже без ИНН: по ОГРН ГИР БО ФНС находит
+    # организацию и ИНН, а карточка выпуска показывает имя эмитента.
     _set_if_empty(issue, "issuer_ogrn", terms.issuer_ogrn)
+    _set_if_empty(issue, "issuer_name", terms.issuer_name or terms.issuer_short_name)
 
     # Параметры выпуска: заполняем только пустые поля — каталог ОИС приоритетнее.
     _set_if_empty(issue, "nominal", terms.nominal)
@@ -474,6 +517,7 @@ async def extract_pending_documents(
     assumed_key_rate_percent: Decimal,
     limit: int = 0,
     force: bool = False,
+    ois_names: Sequence[str] | None = None,
     reader: PdfReader | None = None,
     extractor: BasePdfExtractor | None = None,
 ) -> ExtractionReport:
@@ -482,8 +526,11 @@ async def extract_pending_documents(
     :param limit: максимум выпусков за прогон (``0`` — без ограничения).
     :param force: разбирать все выпуски с документом, а не только новые и
         ``needs_extraction`` (полезно после правки правил).
+    :param ois_names: ограничить прогон конкретными ОИС (``--source`` в CLI).
     """
     statement = select(DfaIssue).where(DfaIssue.document_raw_id.is_not(None))
+    if ois_names:
+        statement = statement.where(DfaIssue.ois_name.in_(tuple(ois_names)))
     if not force:
         statement = statement.where(
             or_(

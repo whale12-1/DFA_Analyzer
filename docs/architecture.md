@@ -60,12 +60,14 @@ backend/src/
 │   │   └── sync.py          оркестрация площадки: каталог → Raw → нормализация
 │   └── runs.py              журнал sync_runs и обвязка шага синхронизации
 │
-├── extraction/               ← РАЗБОР PDF «РЕШЕНИЙ О ВЫПУСКЕ» (этап 2В)
+├── extraction/               ← РАЗБОР PDF «РЕШЕНИЙ О ВЫПУСКЕ» (этап 2В, профили — 3А-3)
 │   ├── reader.py             PyMuPDF: постраничный текст, is_scanned (единственный импорт pymupdf)
 │   ├── base.py               контракт BasePdfExtractor (детерминированный / будущий LLM)
 │   ├── schemas.py            Pydantic v2 ExtractedPdfResult (заготовка под Structured Outputs)
 │   ├── text.py               чистые помощники: суммы, даты, цитаты, отрицания
-│   ├── deterministic.py      правила под шаблоны ЦФА Хаб и Токеон + юридические оговорки
+│   ├── templates/            профили площадок: common (хелперы + BaseTermsProfile),
+│   │                         cfahub, tokeon, spbexchange, vtb
+│   ├── deterministic.py      диспетчер: detect_template + resolve_profile по ois_name
 │   └── service.py            Raw → PDF → валидатор → dfa_issues/issuers/cashflows
 │
 ├── db/                      ← персистентность

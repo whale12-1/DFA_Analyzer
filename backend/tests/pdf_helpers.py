@@ -22,6 +22,10 @@ CFAHUB_OZON = "cfahub_decision_ozon.txt"
 CFAHUB_BROKEN = "cfahub_decision_broken.txt"
 TOKEON_FLOATER = "tokeon_decision_gtlk.txt"
 TOKEON_SPECIAL = "tokeon_special_medbank.txt"
+#: Урезанные фрагменты реальных PDF СПБ Биржи и ВТБ (этап 3А-3).
+SPBEXCHANGE_AKBF = "spbexchange_decision_akbf.txt"
+SPBEXCHANGE_URUS = "spbexchange_decision_urus.txt"
+VTB_VTBFI9 = "vtb_decision_vtbfi9.txt"
 
 
 def load_pages(name: str) -> list[str]:
@@ -65,8 +69,11 @@ __all__ = [
     "CFAHUB_OZON",
     "FIXTURES",
     "PAGE_SEPARATOR",
+    "SPBEXCHANGE_AKBF",
+    "SPBEXCHANGE_URUS",
     "TOKEON_FLOATER",
     "TOKEON_SPECIAL",
+    "VTB_VTBFI9",
     "load_document",
     "load_pages",
     "render_fixture_pdf",
