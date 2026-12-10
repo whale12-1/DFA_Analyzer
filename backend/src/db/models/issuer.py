@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -79,7 +80,13 @@ class Issuer(TimestampMixin, Base):
 
 
 class IssuerFinancial(TimestampMixin, Base):
-    """Годовая финансовая отчётность эмитента (нормализованная выжимка ГИР БО)."""
+    """Годовая финансовая отчётность эмитента (нормализованная выжимка ГИР БО).
+
+    Все суммы — в рублях (ГИР БО публикует тысячи рублей, коннектор переводит
+    их в рубли до записи). Строка отчётности может отсутствовать в форме
+    (упрощённая отчётность, кредитные организации), поэтому поля ``NULL``-able:
+    ноль вместо отсутствующего значения исказил бы риск-скоринг.
+    """
 
     __tablename__ = "issuer_financials"
     __table_args__ = (
@@ -95,12 +102,45 @@ class IssuerFinancial(TimestampMixin, Base):
         index=True,
     )
     year: Mapped[int] = mapped_column(Integer, nullable=False, doc="Отчётный год")
-    revenue: Mapped[Decimal] = mapped_column(MONEY, nullable=False, doc="Выручка, ₽")
-    net_profit: Mapped[Decimal] = mapped_column(MONEY, nullable=False, doc="Чистая прибыль, ₽")
-    total_debt: Mapped[Decimal] = mapped_column(MONEY, nullable=False, doc="Совокупный долг, ₽")
-    equity: Mapped[Decimal] = mapped_column(MONEY, nullable=False, doc="Собственный капитал, ₽")
+    revenue: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Выручка (строка 2110), ₽"
+    )
+    net_profit: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Чистая прибыль (строка 2400), ₽"
+    )
+    total_debt: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Совокупный долг (1410 + 1510), ₽"
+    )
+    short_term_debt: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Краткосрочные заёмные средства (строка 1510), ₽"
+    )
+    long_term_debt: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Долгосрочные заёмные средства (строка 1410), ₽"
+    )
+    equity: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Собственный капитал (строка 1300), ₽"
+    )
+    cash: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Денежные средства и эквиваленты (строка 1250), ₽"
+    )
+    current_assets: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Оборотные активы (строка 1200), ₽"
+    )
+    total_assets: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Итого активы (строка 1600), ₽"
+    )
     active_lawsuits_sum: Mapped[Decimal] = mapped_column(
         MONEY, nullable=False, server_default="0", doc="Сумма активных судебных исков, ₽"
+    )
+    source: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        doc="Источник данных: girbo (ГИР БО ФНС); NULL — демо-данные seed",
+    )
+    fetched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Момент загрузки отчётности из источника (UTC)",
     )
 
     issuer: Mapped[Issuer] = relationship(back_populates="financials")

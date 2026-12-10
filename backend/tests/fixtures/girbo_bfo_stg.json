@@ -1,0 +1,110 @@
+[
+  {
+    "id": 29572027,
+    "period": "2025",
+    "knd": "0710099",
+    "actualBfoDate": "2026-03-31",
+    "actives": 4173977.0,
+    "isCb": false,
+    "published": true,
+    "organizationInfo": {
+      "fullName": "Публичное акционерное общество \"СмартТехГрупп\"",
+      "inn": "9704168849"
+    },
+    "typeCorrections": [
+      {
+        "type": 12,
+        "correction": {
+          "id": 56989986,
+          "periodType": 12,
+          "knd": "0710099",
+          "balance": {
+            "current1100": 4100971.0,
+            "previous1100": 2747005.0,
+            "beforePrevious1100": 2726929.0,
+            "current1250": 12781.0,
+            "previous1250": 4984.0,
+            "beforePrevious1250": 7569.0,
+            "current1200": 73006.0,
+            "previous1200": 67095.0,
+            "beforePrevious1200": 78185.0,
+            "current1300": 4171131.0,
+            "previous1300": 2763394.0,
+            "beforePrevious1300": 2803067.0,
+            "current1410": null,
+            "previous1410": null,
+            "beforePrevious1410": null,
+            "current1510": 0.0,
+            "previous1510": 46000.0,
+            "beforePrevious1510": null,
+            "current1600": 4173977.0,
+            "previous1600": 2814100.0,
+            "beforePrevious1600": 2805114.0,
+            "current1700": 4173977.0,
+            "previous1700": 2814100.0,
+            "beforePrevious1700": 2805114.0
+          },
+          "financialResult": {
+            "current2400": 291146.0,
+            "previous2400": -39672.0,
+            "current2110": 310000.0,
+            "current2100": 310000.0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": 24749944,
+    "period": "2024",
+    "knd": "0710099",
+    "actualBfoDate": "2025-03-30",
+    "actives": 2814100.0,
+    "isCb": false,
+    "published": true,
+    "organizationInfo": {
+      "fullName": "Публичное акционерное общество \"СмартТехГрупп\"",
+      "inn": "9704168849"
+    },
+    "typeCorrections": [
+      {
+        "type": 12,
+        "correction": {
+          "id": 52092532,
+          "periodType": 12,
+          "knd": "0710099",
+          "balance": {
+            "current1100": 2747005.0,
+            "previous1100": 2726929.0,
+            "beforePrevious1100": 1795362.0,
+            "current1250": 4984.0,
+            "previous1250": 7569.0,
+            "beforePrevious1250": 1282.0,
+            "current1200": 67095.0,
+            "previous1200": 78185.0,
+            "beforePrevious1200": 3194.0,
+            "current1300": 2763394.0,
+            "previous1300": 2803067.0,
+            "beforePrevious1300": 1798552.0,
+            "current1410": null,
+            "previous1410": null,
+            "beforePrevious1410": null,
+            "current1510": 46000.0,
+            "previous1510": null,
+            "beforePrevious1510": null,
+            "current1600": 2814100.0,
+            "previous1600": 2805114.0,
+            "beforePrevious1600": 1798556.0,
+            "current1700": 2814100.0,
+            "previous1700": 2805114.0,
+            "beforePrevious1700": 1798556.0
+          },
+          "financialResult": {
+            "current2400": -39672.0,
+            "previous2400": -93459.0
+          }
+        }
+      }
+    ]
+  }
+]

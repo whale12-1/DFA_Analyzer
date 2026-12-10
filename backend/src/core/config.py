@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     ois_request_pause_seconds: float = 0.2
     #: Сколько свежих выпусков забирать с площадки ОИС по умолчанию (0 — без лимита).
     ois_sync_limit: int = 15
+    #: Вежливая пауза между запросами к ГИР БО ФНС (`sync-issuers`), секунды.
+    girbo_request_pause_seconds: float = 0.5
 
     # --- Финансовые константы (используются в расчётах и подписях UI) ---
     ndfl_base_rate: Decimal = Decimal("0.13")

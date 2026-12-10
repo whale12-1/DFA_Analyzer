@@ -7,7 +7,9 @@
 2. объём и даты, которых нет в PDF, не подставляются (кроме прямых следствий:
    ``quantity × nominal`` и графика, построенного по извлечённым датам);
 3. ИНН эмитента принимается только после проверки контрольной суммы и
-   создаёт/связывает запись ``issuers`` (``is_demo = False``);
+   создаёт/связывает запись ``issuers`` (``is_demo = False``); ОГРН из PDF
+   сохраняется в ``dfa_issues.issuer_ogrn`` и тогда, когда ИНН не найден, —
+   по нему ИНН восстанавливается из ГИР БО ФНС (`ingestion.girbo`);
 4. юридические оговорки сохраняются с цитатой и номером страницы
    (``dfa_issues.legal_terms``), причины вердикта — в ``extraction_notes``;
 5. график выплат строится только для ``complete`` и только если он пуст.
@@ -212,15 +214,35 @@ async def _sync_cashflows(session: AsyncSession, issue: DfaIssue, flows: Sequenc
     return written
 
 
+def _merge_issuer_requisites(issuer: Issuer, terms: ExtractedIssueTerms) -> None:
+    """Дополнить карточку эмитента реквизитами из PDF, не затирая заполненные поля."""
+    if not issuer.ogrn and terms.issuer_ogrn:
+        issuer.ogrn = terms.issuer_ogrn
+    if not issuer.short_name and terms.issuer_short_name:
+        issuer.short_name = terms.issuer_short_name[:256]
+    if not issuer.name and terms.issuer_name:
+        issuer.name = terms.issuer_name[:512]
+
+
 async def _link_issuer(
     session: AsyncSession, issue: DfaIssue, terms: ExtractedIssueTerms
 ) -> tuple[bool, bool]:
     """Связать эмитента по ИНН из PDF (найти существующего или создать).
 
+    ОГРН и наименование из документа дописываются и в уже связанного эмитента:
+    ОГРН нужен, чтобы восстановить ИНН выпусков без него через ГИР БО ФНС
+    (`ingestion.girbo`).
+
     :returns: ``(created, linked)`` — создан ли новый эмитент и появилась ли связь.
     """
+    if issue.issuer_inn is not None:
+        issuer = await session.scalar(select(Issuer).where(Issuer.inn == issue.issuer_inn))
+        if issuer is not None:
+            _merge_issuer_requisites(issuer, terms)
+        return False, False
+
     inn = terms.issuer_inn
-    if inn is None or issue.issuer_inn is not None:
+    if inn is None:
         return False, False
     issuer = await session.scalar(select(Issuer).where(Issuer.inn == inn))
     created = False
@@ -237,12 +259,7 @@ async def _link_issuer(
         await session.flush()
         created = True
     else:
-        if not issuer.ogrn and terms.issuer_ogrn:
-            issuer.ogrn = terms.issuer_ogrn
-        if not issuer.short_name and terms.issuer_short_name:
-            issuer.short_name = terms.issuer_short_name[:256]
-        if not issuer.name and terms.issuer_name:
-            issuer.name = terms.issuer_name[:512]
+        _merge_issuer_requisites(issuer, terms)
     issue.issuer_inn = inn
     if not issue.issuer_name:
         issue.issuer_name = issuer.short_name or issuer.name
@@ -367,6 +384,8 @@ async def _apply_verdict(
     notes = list(verdict.notes)
     created, linked = await _link_issuer(session, issue, terms)
     notes.extend(_merge_legal_clauses(issue, verdict))
+    # ОГРН храним даже без ИНН: по нему ГИР БО ФНС находит организацию и ИНН.
+    _set_if_empty(issue, "issuer_ogrn", terms.issuer_ogrn)
 
     # Параметры выпуска: заполняем только пустые поля — каталог ОИС приоритетнее.
     _set_if_empty(issue, "nominal", terms.nominal)

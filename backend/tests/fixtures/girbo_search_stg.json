@@ -1,0 +1,78 @@
+{
+  "content": [
+    {
+      "id": 11958267,
+      "inn": "<strong>9704168849</strong>",
+      "shortName": "ПАО \"СТГ\"",
+      "ogrn": "1227700632752",
+      "index": "119019",
+      "region": "МОСКВА",
+      "district": null,
+      "city": null,
+      "settlement": null,
+      "street": "ВОЗДВИЖЕНКА",
+      "house": "9",
+      "building": "2",
+      "office": null,
+      "okved2": "64.20",
+      "okopf": 12247,
+      "okato": null,
+      "okpo": null,
+      "okfs": null,
+      "statusCode": "ACTIVE",
+      "statusDate": "2022-10-04",
+      "hasKfo": true,
+      "bfo": {
+        "period": "2025",
+        "actualBfoDate": "2026-03-31",
+        "gainSum": 310000,
+        "knd": "0710099",
+        "hasAz": true,
+        "hasKs": false,
+        "actualCorrectionNumber": 0,
+        "actualCorrectionDate": "2026-03-31",
+        "isCb": false,
+        "bfoPeriodTypes": [
+          12
+        ]
+      },
+      "kfo": {
+        "period": "2026",
+        "periodTypes": [
+          3,
+          6
+        ],
+        "disclosed": {
+          "datePresent": "2026-08-24",
+          "published": false,
+          "knd": "1110392"
+        }
+      }
+    }
+  ],
+  "pageable": {
+    "pageNumber": 0,
+    "pageSize": 20,
+    "sort": {
+      "unsorted": true,
+      "sorted": false,
+      "empty": true
+    },
+    "offset": 0,
+    "paged": true,
+    "unpaged": false
+  },
+  "totalPages": 1,
+  "totalElements": 1,
+  "last": true,
+  "first": true,
+  "numberOfElements": 1,
+  "size": 20,
+  "number": 0,
+  "sort": {
+    "unsorted": true,
+    "sorted": false,
+    "empty": true
+  },
+  "empty": false
+}

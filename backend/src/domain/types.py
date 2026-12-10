@@ -102,3 +102,5 @@ class MarketSource(StrEnum):
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).
     PDF_EXTRACTION = "pdf_extraction"
+    #: Официальная бухотчётность ФНС — ГИР БО (bo.nalog.gov.ru), этап 2Г.
+    GIRBO = "girbo"

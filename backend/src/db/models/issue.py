@@ -47,6 +47,7 @@ class DfaIssue(TimestampMixin, Base):
         Index("ix_dfa_issues_coupon_type", "coupon_type"),
         Index("ix_dfa_issues_maturity_date", "maturity_date"),
         Index("ix_dfa_issues_issuer_inn", "issuer_inn"),
+        Index("ix_dfa_issues_issuer_ogrn", "issuer_ogrn"),
         Index("ix_dfa_issues_extraction_status", "extraction_status"),
         {"comment": "Нормализованные выпуски ЦФА"},
     )
@@ -68,6 +69,11 @@ class DfaIssue(TimestampMixin, Base):
         String(512),
         nullable=True,
         doc="Наименование эмитента из каталога ОИС (пока ИНН не сопоставлен)",
+    )
+    issuer_ogrn: Mapped[str | None] = mapped_column(
+        String(15),
+        nullable=True,
+        doc="ОГРН эмитента из PDF «Решение о выпуске» (нужен для поиска ИНН в ГИР БО)",
     )
     title: Mapped[str] = mapped_column(String(512), nullable=False, doc="Название выпуска")
     coupon_type: Mapped[CouponType | None] = mapped_column(

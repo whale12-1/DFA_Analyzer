@@ -29,7 +29,7 @@ from api.schemas.issues import (
 from db.models.issuer import IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
-from domain.money import safe_divide
+from domain.money import ZERO, safe_divide
 from domain.returns import classify_premium
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
@@ -188,9 +188,18 @@ def issue_card_response(row: IssueRow) -> IssueCardResponse:
 
 
 def financial_item(financials: IssuerFinancial) -> IssuerFinancialItem:
-    """Строка финансовой отчётности с производными коэффициентами."""
-    debt_to_equity = safe_divide(financials.total_debt, financials.equity)
-    net_margin = safe_divide(financials.net_profit, financials.revenue)
+    """Строка финансовой отчётности с производными коэффициентами.
+
+    Строка отчётности может отсутствовать в форме ГИР БО (упрощённая отчётность,
+    кредитные организации) — тогда в UI уходит ``"0.00"``, а коэффициент не
+    считается, чтобы не выдавать «ноль» за факт.
+    """
+    total_debt = financials.total_debt if financials.total_debt is not None else ZERO
+    equity = financials.equity if financials.equity is not None else ZERO
+    net_profit = financials.net_profit if financials.net_profit is not None else ZERO
+    revenue = financials.revenue if financials.revenue is not None else ZERO
+    debt_to_equity = safe_divide(total_debt, equity)
+    net_margin = safe_divide(net_profit, revenue)
     return IssuerFinancialItem(
         year=financials.year,
         revenue=money_to_str(financials.revenue) or "0.00",

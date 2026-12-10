@@ -11,6 +11,7 @@ Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 migrate          # alembic upgrade head
 ./scripts/dev.ps1 seed             # идемпотентные демо-данные + fallback рынка
 ./scripts/dev.ps1 sync-ois         # ОИС (Токеон, ЦФА Хаб) → PDF → ИНН → метрики
+./scripts/dev.ps1 sync-issuers     # ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
 ./scripts/dev.ps1 sync-market      # ЦБ РФ → MOEX ISS → пересчёт метрик
 ./scripts/dev.ps1 extract-pdfs     # разбор PDF «Решений о выпуске» (PyMuPDF) → метрики
 ./scripts/dev.ps1 recompute        # только пересчёт метрик (без сети)
@@ -19,8 +20,15 @@ Copy-Item .env.example .env        # один раз
 ```
 
 `dev.ps1` поддерживает: `infra`, `migrate`, `seed`, `sync-market`, `sync-ois`,
-`extract-pdfs`, `recompute`, `backend`, `frontend`, `gen-api`, `check`, `test`,
-`lint`, `format`, `reset`, `status`, `help`.
+`sync-issuers`, `extract-pdfs`, `recompute`, `backend`, `frontend`, `gen-api`,
+`check`, `test`, `lint`, `format`, `reset`, `status`, `help`.
+
+`sync-issuers` — официальная бухотчётность ФНС: восстановление ИНН по ОГРН
+(ГИР БО `bo.nalog.gov.ru` + ЕГРЮЛ `egrul.nalog.ru`) и загрузка годовой БФО в
+`issuer_financials` (`-Limit N`, по умолчанию 15, `0` — все эмитенты; суммы
+ГИР БО переводятся из тысяч рублей в рубли). Пауза между запросами —
+`GIRBO_REQUEST_PAUSE_SECONDS` (по умолчанию 0.5 с). Эквивалент без PowerShell:
+`cd backend; uv run python -m scripts.sync_issuers --limit 0`.
 
 `sync-ois` принимает `-Limit N` (по умолчанию 15, `0` — без лимита) и передаёт
 его в Python CLI `python -m scripts.sync_ois --limit N`. Прогон идемпотентен:
@@ -73,6 +81,7 @@ cd ..
 | Seed (идемпотентно) | `cd backend; uv run python -m scripts.seed` |
 | Синхронизация ОИС (живые выпуски) | `cd backend; uv run python -m scripts.sync_ois --limit 15` |
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
+| Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Пересчёт метрик | `cd backend; uv run python -m scripts.recompute` |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
