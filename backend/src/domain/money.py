@@ -66,6 +66,18 @@ def percent_to_fraction(percent: Decimal | int | str) -> Decimal:
     return ensure_decimal(percent, field="percent") / HUNDRED
 
 
+def format_rub(value: Decimal | int | str | None) -> str:
+    """Сумма в рублях для человекочитаемых расшифровок: ``10 000 000 ₽``.
+
+    Используется только в текстовых причинах риска и сигналах детекторов —
+    сами расчёты ведутся в ``Decimal``, никакого ``float``.
+    """
+    if value is None:
+        return "нет данных"
+    amount = ensure_decimal(value, field="amount").quantize(Decimal("1"))
+    return f"{amount:,}".replace(",", " ") + " ₽"
+
+
 def fraction_to_percent(fraction: Decimal | int | str) -> Decimal:
     """0.1825 (доля) -> 18.25 (%)."""
     return ensure_decimal(fraction, field="fraction") * HUNDRED

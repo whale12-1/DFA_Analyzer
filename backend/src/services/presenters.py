@@ -10,10 +10,15 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from api.schemas.common import bps_to_str, money_to_str, percent_to_str, utc_now
 from api.schemas.issuers import (
+    DebtSpiralSchema,
+    DebtSpiralSignalSchema,
     IssuerCardResponse,
     IssuerFinancialItem,
+    IssuerFinancialRatiosSchema,
     MoexBondItem,
     RiskAssessmentSchema,
     RiskFactor,
@@ -29,10 +34,14 @@ from api.schemas.issues import (
 from db.models.issuer import IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
-from domain.money import ZERO, safe_divide
+from domain.debt_spiral import DebtSpiralAssessment
+from domain.money import HUNDRED
+from domain.ratios import FinancialRatios, single_year_ratios
 from domain.returns import classify_premium
+from domain.scoring import RiskFactor as DomainRiskFactor
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
+from services.risks import financial_year
 
 
 def issue_list_item(row: IssueRow) -> IssueListItem:
@@ -190,25 +199,80 @@ def issue_card_response(row: IssueRow) -> IssueCardResponse:
 def financial_item(financials: IssuerFinancial) -> IssuerFinancialItem:
     """Строка финансовой отчётности с производными коэффициентами.
 
-    Строка отчётности может отсутствовать в форме ГИР БО (упрощённая отчётность,
-    кредитные организации) — тогда в UI уходит ``"0.00"``, а коэффициент не
-    считается, чтобы не выдавать «ноль» за факт.
+    Отсутствующая в форме ГИР БО строка (упрощённая отчётность, кредитные
+    организации) отдаётся как ``null`` — ``"0.00"`` выдавал бы «ноль» за факт.
+    Коэффициенты строки считаются доменом и тоже остаются ``null``, если
+    показателей для них нет.
     """
-    total_debt = financials.total_debt if financials.total_debt is not None else ZERO
-    equity = financials.equity if financials.equity is not None else ZERO
-    net_profit = financials.net_profit if financials.net_profit is not None else ZERO
-    revenue = financials.revenue if financials.revenue is not None else ZERO
-    debt_to_equity = safe_divide(total_debt, equity)
-    net_margin = safe_divide(net_profit, revenue)
+    ratios = single_year_ratios(financial_year(financials))
     return IssuerFinancialItem(
         year=financials.year,
-        revenue=money_to_str(financials.revenue) or "0.00",
-        net_profit=money_to_str(financials.net_profit) or "0.00",
-        total_debt=money_to_str(financials.total_debt) or "0.00",
-        equity=money_to_str(financials.equity) or "0.00",
+        revenue=money_to_str(financials.revenue),
+        net_profit=money_to_str(financials.net_profit),
+        total_debt=money_to_str(financials.total_debt),
+        short_term_debt=money_to_str(financials.short_term_debt),
+        long_term_debt=money_to_str(financials.long_term_debt),
+        equity=money_to_str(financials.equity),
+        cash=money_to_str(financials.cash),
+        current_assets=money_to_str(financials.current_assets),
+        total_assets=money_to_str(financials.total_assets),
         active_lawsuits_sum=money_to_str(financials.active_lawsuits_sum) or "0.00",
-        debt_to_equity=percent_to_str(debt_to_equity * 100) if financials.equity else None,
-        net_margin_percent=percent_to_str(net_margin * 100) if financials.revenue else None,
+        source=financials.source,
+        fetched_at=financials.fetched_at,
+        debt_to_equity=_percent_from_fraction(ratios.debt_to_equity),
+        net_margin_percent=_percent_from_fraction(ratios.net_margin),
+    )
+
+
+def _percent_from_fraction(value: Decimal | None) -> str | None:
+    """Доля (``0.0566``) → процентная строка (``"5.6600"``); ``None`` остаётся ``null``."""
+    return None if value is None else percent_to_str(value * HUNDRED)
+
+
+def financial_ratios_schema(ratios: FinancialRatios) -> IssuerFinancialRatiosSchema | None:
+    """Коэффициенты эмитента → схема API (``None``, если отчётности нет)."""
+    if not ratios.has_data:
+        return None
+    return IssuerFinancialRatiosSchema(
+        year=ratios.year,
+        debt_to_equity=percent_to_str(ratios.debt_to_equity),
+        debt_to_revenue=percent_to_str(ratios.debt_to_revenue),
+        short_term_debt_share=percent_to_str(ratios.short_term_debt_share),
+        cash_to_short_term_debt=percent_to_str(ratios.cash_to_short_term_debt),
+        net_margin_percent=_percent_from_fraction(ratios.net_margin),
+        revenue_yoy_percent=percent_to_str(ratios.revenue_yoy_percent),
+        net_profit_yoy_percent=percent_to_str(ratios.net_profit_yoy_percent),
+        negative_equity=ratios.negative_equity,
+        years_available=ratios.years_available,
+    )
+
+
+def risk_factor_item(factor: DomainRiskFactor) -> RiskFactor:
+    """Доменный фактор риска → схема API (сохраняем ``text``/``points``)."""
+    return RiskFactor(
+        text=factor.text,
+        points=factor.points,
+        code=factor.code,
+        severity=factor.severity,
+        title=factor.title,
+        detail=factor.detail,
+    )
+
+
+def debt_spiral_schema(assessment: DebtSpiralAssessment) -> DebtSpiralSchema:
+    """Результат детектора долговой спирали → схема API."""
+    return DebtSpiralSchema(
+        has_signals=assessment.has_signals,
+        signals=[
+            DebtSpiralSignalSchema(
+                code=signal.code,
+                severity=signal.severity,
+                title=signal.title,
+                detail=signal.detail,
+            )
+            for signal in assessment.signals
+        ],
+        active_dfa_volume=money_to_str(assessment.active_dfa_volume),
     )
 
 
@@ -229,28 +293,28 @@ def moex_bond_item(bond: MoexBond, benchmarks: dict[str, tuple[str, ...]]) -> Mo
 
 
 def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
-    """Полная карточка эмитента."""
+    """Полная карточка эмитента с объяснимым риском, коэффициентами и спиралью."""
     issuer = data.issuer
-    risk_factors = [
-        RiskFactor(text=str(item.get("text", "")), points=item.get("points"))
-        for item in (issuer.risk_reasons or [])
-        if isinstance(item, dict)
-    ]
+    scoring = data.scoring
     benchmarks = data.benchmark_map
+    reason_texts = list(scoring.reason_texts)
     return IssuerCardResponse(
         inn=issuer.inn,
         name=issuer.name,
         short_name=issuer.short_name,
         ogrn=issuer.ogrn,
         credit_rating=issuer.credit_rating,
-        risk_level=issuer.risk_level,
-        risk_factors=risk_factors,
+        risk_level=scoring.level,
+        risk_factors=[risk_factor_item(factor) for factor in scoring.factors],
+        risk_reasons=reason_texts,
         risk_assessment=RiskAssessmentSchema(
-            level=data.risk_level,
-            score=data.risk_score,
-            reasons=list(data.reason_texts),
+            level=scoring.level,
+            score=scoring.score,
+            reasons=reason_texts,
         ),
         financials=[financial_item(item) for item in issuer.financials],
+        financial_ratios=financial_ratios_schema(scoring.ratios),
+        debt_spiral=debt_spiral_schema(scoring.debt_spiral),
         issues=[issue_list_item(row) for row in data.issue_rows],
         moex_bonds=[
             moex_bond_item(bond, benchmarks)

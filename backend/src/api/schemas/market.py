@@ -56,4 +56,10 @@ class MarketMetaResponse(ApiModel):
     last_pdf_extraction: SyncRunSchema | None = Field(
         default=None, description="Последний запуск разбора PDF «Решений о выпуске»"
     )
+    last_girbo_sync: SyncRunSchema | None = Field(
+        default=None, description="Последняя синхронизация официальной БФО ФНС (ГИР БО)"
+    )
+    issuers_with_financials_count: int = Field(
+        default=0, description="Сколько эмитентов имеют отчётность ГИР БО в базе"
+    )
     generated_at: datetime

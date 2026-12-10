@@ -41,7 +41,8 @@ async def get_filters(session: SessionDep) -> IssueFiltersResponse:
     summary="Рыночная сводка (шапка UI)",
     description=(
         "Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы "
-        "последних синхронизаций по источникам (cbr / moex / metrics) и объёмы базы."
+        "последних синхронизаций по источникам (cbr / moex / metrics / ОИС / "
+        "pdf_extraction / girbo) и объёмы базы, включая число эмитентов с БФО."
     ),
 )
 async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
@@ -60,17 +61,7 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
         ),
         ofz_curve_date=overview.curve_date,
         ofz_curve_points=overview.curve_points,
-        latest_syncs=[
-            SyncRunSchema(
-                source=run.source,
-                status=run.status,
-                started_at=run.started_at,
-                finished_at=run.finished_at,
-                records_processed=run.records_processed,
-                error_message=run.error_message,
-            )
-            for run in overview.latest_runs
-        ],
+        latest_syncs=[SyncRunSchema.model_validate(run) for run in overview.latest_runs],
         issues_total=overview.issues_total,
         issuers_total=overview.issuers_total,
         moex_bonds_total=overview.moex_bonds_total,
@@ -79,16 +70,15 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
         needs_extraction_count=overview.needs_extraction_total,
         needs_review_count=overview.needs_review_total,
         last_pdf_extraction=(
-            SyncRunSchema(
-                source=overview.pdf_extraction_run.source,
-                status=overview.pdf_extraction_run.status,
-                started_at=overview.pdf_extraction_run.started_at,
-                finished_at=overview.pdf_extraction_run.finished_at,
-                records_processed=overview.pdf_extraction_run.records_processed,
-                error_message=overview.pdf_extraction_run.error_message,
-            )
+            SyncRunSchema.model_validate(overview.pdf_extraction_run)
             if overview.pdf_extraction_run is not None
             else None
         ),
+        last_girbo_sync=(
+            SyncRunSchema.model_validate(overview.girbo_run)
+            if overview.girbo_run is not None
+            else None
+        ),
+        issuers_with_financials_count=overview.issuers_with_financials_total,
         generated_at=utc_now(),
     )

@@ -8,14 +8,29 @@ from pydantic import Field
 
 from api.schemas.common import ApiModel
 from api.schemas.issues import IssueListItem
-from domain.types import LiquidityTier, RiskLevel
+from domain.types import LiquidityTier, RiskLevel, RiskSeverity
 
 
 class RiskFactor(ApiModel):
-    """Одна причина риска из объяснимого скоринга."""
+    """Один объяснимый фактор риска.
 
-    text: str = Field(description="Формулировка риска")
+    Поля ``text``/``points`` сохранены для текущего UI; ``code``/``severity``/
+    ``title``/``detail`` — структурированное представление для фильтров и
+    раскрывающихся карточек (шаг 2Г-3).
+    """
+
+    text: str = Field(description="Формулировка риска одной строкой")
     points: int | None = Field(default=None, description="Вклад в балл скоринга")
+    code: str | None = Field(
+        default=None, description="Машинный код фактора, например `leverage_critical`"
+    )
+    severity: RiskSeverity | None = Field(
+        default=None, description="Серьёзность: `info` / `low` / `medium` / `high`"
+    )
+    title: str | None = Field(default=None, description="Короткий заголовок фактора")
+    detail: str | None = Field(
+        default=None, description="Расшифровка: какие суммы, пороги и годы сработали"
+    )
 
 
 class RiskAssessmentSchema(ApiModel):
@@ -27,16 +42,75 @@ class RiskAssessmentSchema(ApiModel):
 
 
 class IssuerFinancialItem(ApiModel):
-    """Финансовые показатели эмитента за отчётный год (ГИР БО)."""
+    """Финансовые показатели эмитента за отчётный год (ГИР БО).
+
+    Отсутствующая в форме строка отдаётся как ``null`` (а не ``"0.00"``): ноль
+    был бы утверждением о факте, которого в отчётности нет.
+    """
 
     year: int
-    revenue: str
-    net_profit: str
-    total_debt: str
-    equity: str
-    active_lawsuits_sum: str
-    debt_to_equity: str | None = Field(default=None, description="Долг / собственный капитал")
+    revenue: str | None = Field(default=None, description="Выручка (2110), ₽")
+    net_profit: str | None = Field(default=None, description="Чистая прибыль (2400), ₽")
+    total_debt: str | None = Field(default=None, description="Совокупный долг (1410 + 1510), ₽")
+    short_term_debt: str | None = Field(default=None, description="Краткосрочные займы (1510), ₽")
+    long_term_debt: str | None = Field(default=None, description="Долгосрочные займы (1410), ₽")
+    equity: str | None = Field(default=None, description="Собственный капитал (1300), ₽")
+    cash: str | None = Field(default=None, description="Денежные средства (1250), ₽")
+    current_assets: str | None = Field(default=None, description="Оборотные активы (1200), ₽")
+    total_assets: str | None = Field(default=None, description="Итого активы (1600), ₽")
+    active_lawsuits_sum: str = Field(description="Сумма активных судебных исков, ₽")
+    source: str | None = Field(
+        default=None, description="Источник данных: `girbo`; `null` — демо-данные seed"
+    )
+    fetched_at: datetime | None = Field(
+        default=None, description="Момент загрузки отчётности из источника (UTC)"
+    )
+    debt_to_equity: str | None = Field(default=None, description="Долг / капитал, %")
     net_margin_percent: str | None = Field(default=None, description="Рентабельность по ЧП, %")
+
+
+class IssuerFinancialRatiosSchema(ApiModel):
+    """Коэффициенты по последнему раскрытому году и динамика год к году."""
+
+    year: int | None = Field(default=None, description="Год, за который посчитаны коэффициенты")
+    debt_to_equity: str | None = Field(default=None, description="Долг / собственный капитал, x")
+    debt_to_revenue: str | None = Field(default=None, description="Долг / выручка, x")
+    short_term_debt_share: str | None = Field(
+        default=None, description="Доля краткосрочного долга в совокупном, 0..1"
+    )
+    cash_to_short_term_debt: str | None = Field(
+        default=None, description="Покрытие краткосрочного долга деньгами, x"
+    )
+    net_margin_percent: str | None = Field(default=None, description="Рентабельность по ЧП, %")
+    revenue_yoy_percent: str | None = Field(
+        default=None, description="Динамика выручки год к году, %"
+    )
+    net_profit_yoy_percent: str | None = Field(
+        default=None, description="Динамика чистой прибыли год к году, %"
+    )
+    negative_equity: bool = Field(description="Собственный капитал отрицательный или нулевой")
+    years_available: int = Field(default=0, description="Сколько отчётных лет есть в базе")
+
+
+class DebtSpiralSignalSchema(ApiModel):
+    """Один сигнал долговой спирали по выпускам ЦФА эмитента."""
+
+    code: str = Field(description="Машинный код сигнала")
+    severity: RiskSeverity = Field(description="Серьёзность сигнала")
+    title: str = Field(description="Короткий заголовок")
+    detail: str = Field(description="Расшифровка: выпуски, даты, суммы, пороги")
+
+
+class DebtSpiralSchema(ApiModel):
+    """Результат детектора долговой спирали."""
+
+    has_signals: bool = Field(description="Обнаружен хотя бы один сигнал")
+    signals: list[DebtSpiralSignalSchema] = Field(
+        default_factory=list, description="Найденные сигналы (разные типы, дубли схлопнуты)"
+    )
+    active_dfa_volume: str | None = Field(
+        default=None, description="Объём активных (непогашенных) ЦФА, ₽"
+    )
 
 
 class MoexBondItem(ApiModel):
@@ -68,9 +142,21 @@ class IssuerCardResponse(ApiModel):
     ogrn: str | None
     credit_rating: str | None
     risk_level: RiskLevel = Field(description="Уровень риска из БД (результат пайплайна)")
-    risk_factors: list[RiskFactor] = Field(description="Причины риска, сохранённые пайплайном")
+    risk_factors: list[RiskFactor] = Field(
+        description="Структурированные факторы риска: code, severity, title, detail"
+    )
+    risk_reasons: list[str] = Field(
+        default_factory=list,
+        description="Человекочитаемые причины риска (совместимость с текущим UI)",
+    )
     risk_assessment: RiskAssessmentSchema = Field(description="Скоринг, пересчитанный на запросе")
-    financials: list[IssuerFinancialItem]
+    financials: list[IssuerFinancialItem] = Field(
+        description="Отчётность ГИР БО по годам (от новых к старым); отсутствующие строки — null"
+    )
+    financial_ratios: IssuerFinancialRatiosSchema | None = Field(
+        default=None, description="Коэффициенты последнего раскрытого года и динамика год к году"
+    )
+    debt_spiral: DebtSpiralSchema = Field(description="Сигналы долговой спирали по выпускам ЦФА")
     issues: list[IssueListItem]
     moex_bonds: list[MoexBondItem]
     generated_at: datetime

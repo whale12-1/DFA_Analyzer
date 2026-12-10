@@ -78,6 +78,7 @@ backend/src/
 ├── services/                ← прикладные сценарии
 │   ├── issues.py            фильтры/сортировка/пагинация скринера в SQL
 │   ├── issuers.py           карточка эмитента + пересчёт риска
+│   ├── risks.py             «светофор» эмитентов: БФО ГИР БО + долговая спираль → issuers
 │   ├── metrics.py           материализация метрик: XIRR, G-spread, бенчмарк → issue_metrics
 │   ├── documents.py         выдача PDF «Решения о выпуске» из FileStorage
 │   ├── market.py            рыночная сводка для шапки UI + счётчики данных
@@ -189,7 +190,7 @@ raw_documents (source, external_id, sha256)        — сырьё, отдель�
 | `ogrn` | VARCHAR(15) | ОГРН |
 | `credit_rating` | VARCHAR(32) | рейтинг АКРА/Эксперт РА (`ruAA+`) |
 | `risk_level` | VARCHAR(16) | `low` / `medium` / `high` (результат пайплайна) |
-| `risk_reasons` | JSONB | `[{"text": "...", "points": 15}]` |
+| `risk_reasons` | JSONB | `[{"code","severity","title","detail","text","points"}]` |
 | `is_demo` | BOOLEAN | демо-эмитент seed (не относится к живому рынку) |
 
 ### `issuer_financials`

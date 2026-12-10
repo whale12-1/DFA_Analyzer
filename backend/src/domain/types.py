@@ -37,6 +37,30 @@ class RiskLevel(StrEnum):
         return {"low": 1, "medium": 2, "high": 3}[self.value]
 
 
+class RiskSeverity(StrEnum):
+    """Серьёзность одного фактора риска в объяснимом скоринге.
+
+    ``info`` — нейтральное примечание (не влияет на «светофор», например
+    «отчётность в ГИР БО не раскрывается: банк»); ``low`` — подтверждённо
+    нормальный показатель; ``medium`` / ``high`` — факторы, повышающие уровень.
+    """
+
+    INFO = "info"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+    @property
+    def risk_level(self) -> RiskLevel | None:
+        """Уровень риска, который этот фактор подтверждает (``info`` → ``None``)."""
+        return {
+            self.INFO: None,
+            self.LOW: RiskLevel.LOW,
+            self.MEDIUM: RiskLevel.MEDIUM,
+            self.HIGH: RiskLevel.HIGH,
+        }[self]
+
+
 class ValidationStatus(StrEnum):
     """Статус валидации нормализованных данных выпуска."""
 

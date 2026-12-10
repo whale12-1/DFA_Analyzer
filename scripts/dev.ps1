@@ -14,7 +14,7 @@
     sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб) + PDF решений + ИНН + метрики
     sync-issuers — ИНН по ОГРН + годовая бухотчётность ФНС (ГИР БО) в issuer_financials
     extract-pdfs — разбор PDF «Решений о выпуске» (PyMuPDF, локально) + метрики
-    recompute — пересчёт материализованных метрик без сетевых запросов
+    recompute — пересчёт метрик выпусков и рисков эмитентов без сетевых запросов
     backend  — запустить API (uvicorn --reload) на BACKEND_PORT
     frontend — запустить Next.js dev на FRONTEND_PORT
     gen-api  — экспортировать openapi.json и сгенерировать типы TS
@@ -189,7 +189,7 @@ function Invoke-ExtractPdfs {
 
 function Invoke-Recompute {
     Import-DotEnv
-    Invoke-Checked 'Пересчёт материализованных метрик (без сети)' {
+    Invoke-Checked 'Пересчёт метрик выпусков и рисков эмитентов (без сети)' {
         Push-Location $BackendDir
         try { uv run python -m scripts.recompute } finally { Pop-Location }
     }
@@ -347,7 +347,7 @@ DFA Analyzer — команды разработки
                                 (-Limit 15 по умолчанию, 0 = все эмитенты)
   ./scripts/dev.ps1 extract-pdfs  разбор PDF решений (PyMuPDF, офлайн) + метрики
                                 (-Limit 0 = все, -Force = переразобрать всё)
-  ./scripts/dev.ps1 recompute   пересчёт метрик без сетевых запросов
+  ./scripts/dev.ps1 recompute   пересчёт метрик и рисков эмитентов (без сети)
   ./scripts/dev.ps1 backend     API на http://127.0.0.1:8000 (+ /docs)
   ./scripts/dev.ps1 frontend    Next.js на http://localhost:3000
   ./scripts/dev.ps1 gen-api     openapi.json -> frontend/src/api/generated

@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.time import moscow_today
 from db.models.issue import DfaIssue
-from db.models.issuer import Issuer
+from db.models.issuer import Issuer, IssuerFinancial
 from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.sync import SyncRun
@@ -33,6 +33,8 @@ class MarketOverview:
     needs_extraction_total: int = 0
     needs_review_total: int = 0
     pdf_extraction_run: SyncRun | None = None
+    girbo_run: SyncRun | None = None
+    issuers_with_financials_total: int = 0
 
 
 async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
@@ -100,6 +102,10 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
     pdf_extraction_run = next(
         (run for run in latest_runs if run.source == MarketSource.PDF_EXTRACTION.value), None
     )
+    girbo_run = next((run for run in latest_runs if run.source == MarketSource.GIRBO.value), None)
+    issuers_with_financials_total = (
+        await session.scalar(select(func.count(distinct(IssuerFinancial.issuer_inn)))) or 0
+    )
 
     return MarketOverview(
         key_rate=key_rate,
@@ -114,4 +120,6 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         needs_extraction_total=needs_extraction_total,
         needs_review_total=needs_review_total,
         pdf_extraction_run=pdf_extraction_run,
+        girbo_run=girbo_run,
+        issuers_with_financials_total=issuers_with_financials_total,
     )

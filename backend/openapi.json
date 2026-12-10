@@ -445,7 +445,7 @@
           "meta"
         ],
         "summary": "Рыночная сводка (шапка UI)",
-        "description": "Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics) и объёмы базы.",
+        "description": "Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics / ОИС / pdf_extraction / girbo) и объёмы базы, включая число эмитентов с БФО.",
         "operationId": "get_market_meta_api_v1_meta_market_get",
         "responses": {
           "200": {
@@ -516,6 +516,75 @@
         ],
         "title": "CouponType",
         "description": "Тип купона: фиксированный, плавающий (флоатер) или дисконтный выпуск."
+      },
+      "DebtSpiralSchema": {
+        "properties": {
+          "has_signals": {
+            "type": "boolean",
+            "title": "Has Signals",
+            "description": "Обнаружен хотя бы один сигнал"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/DebtSpiralSignalSchema"
+            },
+            "type": "array",
+            "title": "Signals",
+            "description": "Найденные сигналы (разные типы, дубли схлопнуты)"
+          },
+          "active_dfa_volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Dfa Volume",
+            "description": "Объём активных (непогашенных) ЦФА, ₽"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "has_signals"
+        ],
+        "title": "DebtSpiralSchema",
+        "description": "Результат детектора долговой спирали."
+      },
+      "DebtSpiralSignalSchema": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Машинный код сигнала"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/RiskSeverity",
+            "description": "Серьёзность сигнала"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Короткий заголовок"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Расшифровка: выпуски, даты, суммы, пороги"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "detail"
+        ],
+        "title": "DebtSpiralSignalSchema",
+        "description": "Один сигнал долговой спирали по выпускам ЦФА эмитента."
       },
       "ExtractionNoteItem": {
         "properties": {
@@ -1594,7 +1663,15 @@
             },
             "type": "array",
             "title": "Risk Factors",
-            "description": "Причины риска, сохранённые пайплайном"
+            "description": "Структурированные факторы риска: code, severity, title, detail"
+          },
+          "risk_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Risk Reasons",
+            "description": "Человекочитаемые причины риска (совместимость с текущим UI)"
           },
           "risk_assessment": {
             "$ref": "#/components/schemas/RiskAssessmentSchema",
@@ -1605,7 +1682,23 @@
               "$ref": "#/components/schemas/IssuerFinancialItem"
             },
             "type": "array",
-            "title": "Financials"
+            "title": "Financials",
+            "description": "Отчётность ГИР БО по годам (от новых к старым); отсутствующие строки — null"
+          },
+          "financial_ratios": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuerFinancialRatiosSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Коэффициенты последнего раскрытого года и динамика год к году"
+          },
+          "debt_spiral": {
+            "$ref": "#/components/schemas/DebtSpiralSchema",
+            "description": "Сигналы долговой спирали по выпускам ЦФА"
           },
           "issues": {
             "items": {
@@ -1639,6 +1732,7 @@
           "risk_factors",
           "risk_assessment",
           "financials",
+          "debt_spiral",
           "issues",
           "moex_bonds",
           "generated_at"
@@ -1653,24 +1747,142 @@
             "title": "Year"
           },
           "revenue": {
-            "type": "string",
-            "title": "Revenue"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue",
+            "description": "Выручка (2110), ₽"
           },
           "net_profit": {
-            "type": "string",
-            "title": "Net Profit"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit",
+            "description": "Чистая прибыль (2400), ₽"
           },
           "total_debt": {
-            "type": "string",
-            "title": "Total Debt"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Debt",
+            "description": "Совокупный долг (1410 + 1510), ₽"
+          },
+          "short_term_debt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Term Debt",
+            "description": "Краткосрочные займы (1510), ₽"
+          },
+          "long_term_debt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Term Debt",
+            "description": "Долгосрочные займы (1410), ₽"
           },
           "equity": {
-            "type": "string",
-            "title": "Equity"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity",
+            "description": "Собственный капитал (1300), ₽"
+          },
+          "cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash",
+            "description": "Денежные средства (1250), ₽"
+          },
+          "current_assets": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Assets",
+            "description": "Оборотные активы (1200), ₽"
+          },
+          "total_assets": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Assets",
+            "description": "Итого активы (1600), ₽"
           },
           "active_lawsuits_sum": {
             "type": "string",
-            "title": "Active Lawsuits Sum"
+            "title": "Active Lawsuits Sum",
+            "description": "Сумма активных судебных исков, ₽"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "Источник данных: `girbo`; `null` — демо-данные seed"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "Момент загрузки отчётности из источника (UTC)"
           },
           "debt_to_equity": {
             "anyOf": [
@@ -1682,7 +1894,7 @@
               }
             ],
             "title": "Debt To Equity",
-            "description": "Долг / собственный капитал"
+            "description": "Долг / капитал, %"
           },
           "net_margin_percent": {
             "anyOf": [
@@ -1701,14 +1913,128 @@
         "type": "object",
         "required": [
           "year",
-          "revenue",
-          "net_profit",
-          "total_debt",
-          "equity",
           "active_lawsuits_sum"
         ],
         "title": "IssuerFinancialItem",
-        "description": "Финансовые показатели эмитента за отчётный год (ГИР БО)."
+        "description": "Финансовые показатели эмитента за отчётный год (ГИР БО).\n\nОтсутствующая в форме строка отдаётся как ``null`` (а не ``\"0.00\"``): ноль\nбыл бы утверждением о факте, которого в отчётности нет."
+      },
+      "IssuerFinancialRatiosSchema": {
+        "properties": {
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year",
+            "description": "Год, за который посчитаны коэффициенты"
+          },
+          "debt_to_equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt To Equity",
+            "description": "Долг / собственный капитал, x"
+          },
+          "debt_to_revenue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt To Revenue",
+            "description": "Долг / выручка, x"
+          },
+          "short_term_debt_share": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Term Debt Share",
+            "description": "Доля краткосрочного долга в совокупном, 0..1"
+          },
+          "cash_to_short_term_debt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash To Short Term Debt",
+            "description": "Покрытие краткосрочного долга деньгами, x"
+          },
+          "net_margin_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Margin Percent",
+            "description": "Рентабельность по ЧП, %"
+          },
+          "revenue_yoy_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue Yoy Percent",
+            "description": "Динамика выручки год к году, %"
+          },
+          "net_profit_yoy_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit Yoy Percent",
+            "description": "Динамика чистой прибыли год к году, %"
+          },
+          "negative_equity": {
+            "type": "boolean",
+            "title": "Negative Equity",
+            "description": "Собственный капитал отрицательный или нулевой"
+          },
+          "years_available": {
+            "type": "integer",
+            "title": "Years Available",
+            "description": "Сколько отчётных лет есть в базе",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "negative_equity"
+        ],
+        "title": "IssuerFinancialRatiosSchema",
+        "description": "Коэффициенты по последнему раскрытому году и динамика год к году."
       },
       "IssuerOption": {
         "properties": {
@@ -1931,6 +2257,23 @@
             ],
             "description": "Последний запуск разбора PDF «Решений о выпуске»"
           },
+          "last_girbo_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncRunSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Последняя синхронизация официальной БФО ФНС (ГИР БО)"
+          },
+          "issuers_with_financials_count": {
+            "type": "integer",
+            "title": "Issuers With Financials Count",
+            "description": "Сколько эмитентов имеют отчётность ГИР БО в базе",
+            "default": 0
+          },
           "generated_at": {
             "type": "string",
             "format": "date-time",
@@ -2078,7 +2421,7 @@
           "text": {
             "type": "string",
             "title": "Text",
-            "description": "Формулировка риска"
+            "description": "Формулировка риска одной строкой"
           },
           "points": {
             "anyOf": [
@@ -2091,6 +2434,53 @@
             ],
             "title": "Points",
             "description": "Вклад в балл скоринга"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Машинный код фактора, например `leverage_critical`"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskSeverity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Серьёзность: `info` / `low` / `medium` / `high`"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "Короткий заголовок фактора"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "Расшифровка: какие суммы, пороги и годы сработали"
           }
         },
         "additionalProperties": false,
@@ -2099,7 +2489,7 @@
           "text"
         ],
         "title": "RiskFactor",
-        "description": "Одна причина риска из объяснимого скоринга."
+        "description": "Один объяснимый фактор риска.\n\nПоля ``text``/``points`` сохранены для текущего UI; ``code``/``severity``/\n``title``/``detail`` — структурированное представление для фильтров и\nраскрывающихся карточек (шаг 2Г-3)."
       },
       "RiskLevel": {
         "type": "string",
@@ -2110,6 +2500,17 @@
         ],
         "title": "RiskLevel",
         "description": "Уровень риска эмитента/выпуска («светофор»)."
+      },
+      "RiskSeverity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "RiskSeverity",
+        "description": "Серьёзность одного фактора риска в объяснимом скоринге.\n\n``info`` — нейтральное примечание (не влияет на «светофор», например\n«отчётность в ГИР БО не раскрывается: банк»); ``low`` — подтверждённо\nнормальный показатель; ``medium`` / ``high`` — факторы, повышающие уровень."
       },
       "SyncRunSchema": {
         "properties": {

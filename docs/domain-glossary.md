@@ -273,20 +273,61 @@
 - Маппинг: `domain/scoring.py::RATING_SCORES`, `rating_base_score`, `normalize_rating`
 
 ### Уровень риска («светофор»)
-Итог объяснимого скоринга: `low` / `medium` / `high` (порог 25 и 55 баллов).
+Итог объяснимого скоринга: `low` / `medium` / `high`. С шага 2Г уровень считается
+**правилами на данных ГИР БО** (`domain/scoring.py::score_issuer`), а балльная
+модель выпуска (`assess_risk`, пороги 25/55) сохранена для seed и скоринга
+условий выпуска.
 
 - Поля: `issuers.risk_level`, `issuers.risk_reasons` (JSONB)
-- Расчёт: `domain/scoring.py::assess_risk` / `assess_issuer_risk`
-- В API: `risk_level`, `risk_factors`, `risk_assessment{level,score,reasons}`
+- Правила: `high` — отрицательный капитал, долг/выручка > 3,0, долг/капитал > 4,0,
+  крупный убыток при высоком долге, 2+ сигнала долговой спирали; `medium` —
+  долг/выручка 1,5–3,0, долг/капитал 2,0–4,0, убыток, падение выручки > 20% YoY,
+  > 70% краткосрочного долга при покрытии деньгами < 0,5, один сигнал спирали,
+  отсутствие БФО в ГИР БО у непубличного МСБ
+- Исключение: у банка/НКО и публичного эмитента (кредитный рейтинг или облигации
+  MOEX) отсутствие БФО в ГИР БО — примечание `info`, а не `high`
+- Пороги: `domain/scoring.py::LEVERAGE_ELEVATED/CRITICAL`,
+  `DEBT_REVENUE_ELEVATED/CRITICAL`, `SHORT_TERM_DEBT_SHARE_HIGH`, `CASH_COVERAGE_LOW`,
+  `REVENUE_DROP_PERCENT`, `SPIRAL_COMBO_SIGNALS`
+- Пересчёт: `services/risks.py::recompute_risks` (`dev.ps1 recompute`, `sync-issuers`)
+- В API: `risk_level`, `risk_reasons: list[str]`, `risk_factors`, `debt_spiral`,
+  `risk_assessment{level,score,reasons}`
 - UI: `components/badges.tsx::RiskBadge`
 
 ### Факторы риска (причины)
-Перечень текстовых причин с вкладом в балл, например
-«Убыток по последнему отчётному году (+18)». Модель rule-based и полностью
+Перечень объяснимых факторов: машинный код, серьёзность, заголовок и расшифровка
+(«долг/капитал = 13,69 (порог 4) за 2025 год»). Модель rule-based и полностью
 объяснима; ML/LLM-скоринг будет сравниваться с ней.
 
-- Формат в БД: `issuers.risk_reasons` → `[{"text": "...", "points": 18}]`
-- Домен: `domain/scoring.py::RiskReason`, `RiskAssessment.reason_texts`
+- Формат в БД: `issuers.risk_reasons` → `[{"code","severity","title","detail","text","points"}]`
+  (`text`/`points` сохранены для текущего UI до шага 2Г-3)
+- Серьёзность: `domain/types.py::RiskSeverity` (`info` / `low` / `medium` / `high`)
+- Домен: `domain/scoring.py::RiskFactor`, `IssuerRiskScoring.reason_texts`
+
+### Финансовые коэффициенты эмитента
+Расчёт по последнему раскрытому году БФО: `debt_to_equity`, `debt_to_revenue`,
+`short_term_debt_share`, `cash_to_short_term_debt`, `net_margin` и динамика
+`revenue_yoy_percent` / `net_profit_yoy_percent` (только между соседними годами).
+
+- Домен: `domain/ratios.py::FinancialYear`, `FinancialRatios`, `compute_financial_ratios`
+- Правило: отсутствующая строка формы — `None` (не ноль), знаменатель `<= 0` —
+  коэффициент `None`, для капитала — флаг `negative_equity`
+- В API: `GET /api/v1/issuers/{inn}` → `financial_ratios`, а также строка
+  `financials[]` с полным набором строк баланса (1510/1410/1250/1200/1600)
+
+### Долговая спираль
+Набор сигналов по выпускам ЦФА одного эмитента, объясняющих, что долг
+перекладывается на новых инвесторов: рефинансирование встык (±30 дней от
+погашения предыдущего выпуска), серийные займы (3+ выпуска за скользящие
+12 месяцев), рост стоимости фондирования (≥ 200 б.п. к предыдущему аналогичному
+выпуску), высокая доля активных ЦФА к бизнесу (> 50% капитала или > 30% выручки).
+
+- Домен: `domain/debt_spiral.py::DfaIssueSnapshot`, `DebtSpiralSignal`,
+  `detect_debt_spiral`
+- Пороги: `REFINANCING_WINDOW_DAYS`, `SERIAL_ISSUES_THRESHOLD`,
+  `FUNDING_COST_GROWTH_BPS`, `DFA_TO_EQUITY_THRESHOLD`, `DFA_TO_REVENUE_THRESHOLD`
+- В API: `debt_spiral{has_signals, signals[], active_dfa_volume}`
+
 
 ### ГИР БО — государственный информационный ресурс бухгалтерской отчётности
 Источник официальной отчётности (ФНС). Из него берутся выручка, чистая прибыль,

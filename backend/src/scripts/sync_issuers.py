@@ -16,6 +16,10 @@
 Ошибка по одной компании не валит прогон: она фиксируется в отчёте, остальные
 эмитенты обрабатываются дальше. Сырые ответы сохраняются в ``raw_documents``
 по SHA-256, поэтому повторный запуск не перекачивает уже сохранённое.
+
+В конце шага автоматически пересчитывается объяснимый риск («светофор»)
+`services.risks.recompute_risks`: после загрузки БФО `issuers.risk_level` и
+`issuers.risk_reasons` всегда соответствуют свежим данным ГИР БО.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from domain.types import MarketSource
 from ingestion.girbo import DEFAULT_YEARS, GirboSyncReport, sync_girbo
 from ingestion.http import MarketHttpClient
 from ingestion.runs import SyncStepResult, run_sync_step
+from services.risks import RiskRecomputeReport, recompute_risks
 
 logger = structlog.get_logger(__name__)
 
@@ -49,6 +54,7 @@ class SyncIssuersReport:
 
     steps: tuple[SyncStepResult, ...]
     girbo: GirboSyncReport
+    risks: RiskRecomputeReport | None = None
 
     @property
     def ok(self) -> bool:
@@ -62,6 +68,8 @@ class SyncIssuersReport:
             status = "ok" if step.ok else "FAILED"
             detail = f" - {step.error_message}" if step.error_message else ""
             lines.append(f"  [{status}] {step.source}: записей {step.records_processed}{detail}")
+        if self.risks is not None:
+            lines.extend(self.risks.as_lines())
         return lines
 
 
@@ -78,11 +86,12 @@ async def run_sync_issuers(
     factory = create_session_factory(engine)
     storage: FileStorage = get_file_storage(app_settings)
     reports: list[GirboSyncReport] = []
+    risk_reports: list[RiskRecomputeReport] = []
 
     client = MarketHttpClient.from_settings(app_settings)
 
     async def sync_step(session: AsyncSession) -> int:
-        """Шаг ГИР БО: ИНН по ОГРН + годовая отчётность в issuer_financials."""
+        """Шаг ГИР БО: ИНН по ОГРН + годовая отчётность, затем пересчёт рисков."""
         report = await sync_girbo(
             session,
             storage,
@@ -92,6 +101,9 @@ async def run_sync_issuers(
             request_pause_seconds=app_settings.girbo_request_pause_seconds,
         )
         reports.append(report)
+        # «Светофор» пересчитывается сразу после загрузки БФО, в той же транзакции:
+        # в БД не остаётся эмитентов с риском, посчитанным по устаревшей отчётности.
+        risk_reports.append(await recompute_risks(session))
         return report.records_processed
 
     steps: list[SyncStepResult] = []
@@ -110,6 +122,7 @@ async def run_sync_issuers(
     report = SyncIssuersReport(
         steps=tuple(steps),
         girbo=reports[0] if reports else GirboSyncReport(),
+        risks=risk_reports[0] if risk_reports else None,
     )
     logger.info("sync_issuers_finished", ok=report.ok, limit=limit, years=years)
     return report

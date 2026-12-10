@@ -14,7 +14,7 @@ Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 sync-issuers     # ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
 ./scripts/dev.ps1 sync-market      # ЦБ РФ → MOEX ISS → пересчёт метрик
 ./scripts/dev.ps1 extract-pdfs     # разбор PDF «Решений о выпуске» (PyMuPDF) → метрики
-./scripts/dev.ps1 recompute        # только пересчёт метрик (без сети)
+./scripts/dev.ps1 recompute        # метрики выпусков + риски эмитентов (без сети)
 ./scripts/dev.ps1 backend          # API на http://127.0.0.1:8000
 ./scripts/dev.ps1 frontend         # Next.js на http://localhost:3000
 ```
@@ -83,7 +83,7 @@ cd ..
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
-| Пересчёт метрик | `cd backend; uv run python -m scripts.recompute` |
+| Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
 | API (без reload) | `cd backend; uv run uvicorn api.main:app --port 8000` |
 | Экспорт OpenAPI | `cd backend; uv run python -m scripts.export_openapi` |

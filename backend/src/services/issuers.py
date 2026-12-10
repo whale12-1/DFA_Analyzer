@@ -9,12 +9,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from core.time import moscow_today
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
 from db.models.metrics import IssueMetrics
-from domain.scoring import IssuerRiskInput, RiskReason, assess_issuer_risk
+from domain.scoring import IssuerRiskScoring, score_issuer
 from domain.types import RiskLevel
 from services.issues import IssueRow
+from services.risks import issuer_profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,14 +25,22 @@ class IssuerCardData:
 
     issuer: Issuer
     issue_rows: tuple[IssueRow, ...]
-    risk_level: RiskLevel
-    risk_score: int
-    risk_reasons: tuple[RiskReason, ...]
+    scoring: IssuerRiskScoring
+
+    @property
+    def risk_level(self) -> RiskLevel:
+        """Уровень риска («светофор»), пересчитанный на запросе."""
+        return self.scoring.level
+
+    @property
+    def risk_score(self) -> int:
+        """Балл скоринга 0..100 (совместимость с UI)."""
+        return self.scoring.score
 
     @property
     def reason_texts(self) -> tuple[str, ...]:
-        """Причины риска в формате «формулировка (+балл)»."""
-        return tuple(f"{reason.text} (+{reason.points})" for reason in self.risk_reasons)
+        """Человекочитаемые причины риска."""
+        return self.scoring.reason_texts
 
     @property
     def benchmark_map(self) -> dict[str, tuple[str, ...]]:
@@ -54,6 +64,9 @@ async def _load_metrics(session: AsyncSession, issue_ids: list[int]) -> dict[int
 async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData | None:
     """Загрузить эмитента со всеми зависимостями и пересчитать риск.
 
+    Риск считается доменом на каждый запрос (отчётность и выпуски уже в памяти),
+    поэтому карточка показывает актуальный «светофор» даже до пересчёта пайплайна.
+
     :returns: `None`, если эмитент с таким ИНН не найден.
     """
     stmt = (
@@ -69,18 +82,7 @@ async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData |
     if issuer is None:
         return None
 
-    latest_financials = issuer.financials[0] if issuer.financials else None
-    risk_input = IssuerRiskInput(
-        inn=issuer.inn,
-        name=issuer.name,
-        credit_rating=issuer.credit_rating,
-        revenue=latest_financials.revenue if latest_financials else None,
-        net_profit=latest_financials.net_profit if latest_financials else None,
-        total_debt=latest_financials.total_debt if latest_financials else None,
-        equity=latest_financials.equity if latest_financials else None,
-        active_lawsuits_sum=latest_financials.active_lawsuits_sum if latest_financials else None,
-    )
-    assessment = assess_issuer_risk(risk_input)
+    scoring = score_issuer(issuer_profile(issuer, reference_date=moscow_today()))
 
     issues = sorted(
         issuer.issues,
@@ -89,10 +91,4 @@ async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData |
     metrics = await _load_metrics(session, [issue.id for issue in issues])
     issue_rows = tuple(IssueRow(issue=issue, metrics=metrics.get(issue.id)) for issue in issues)
 
-    return IssuerCardData(
-        issuer=issuer,
-        issue_rows=issue_rows,
-        risk_level=assessment.level,
-        risk_score=assessment.score,
-        risk_reasons=assessment.reasons,
-    )
+    return IssuerCardData(issuer=issuer, issue_rows=issue_rows, scoring=scoring)

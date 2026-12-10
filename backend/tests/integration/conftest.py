@@ -34,6 +34,7 @@ from db.models import (
     DfaIssue,
     IssueMetrics,
     Issuer,
+    IssuerFinancial,
     MoexBond,
     OfzYieldCurve,
 )
@@ -143,6 +144,43 @@ class DbFactory:
         session.add(issuer)
         await session.flush()
         return issuer
+
+    async def financial(
+        self,
+        session: AsyncSession,
+        issuer: Issuer,
+        *,
+        year: int = 2025,
+        revenue: Decimal | None = Decimal("1000000000.00"),
+        net_profit: Decimal | None = Decimal("100000000.00"),
+        total_debt: Decimal | None = Decimal("300000000.00"),
+        short_term_debt: Decimal | None = None,
+        long_term_debt: Decimal | None = None,
+        equity: Decimal | None = Decimal("500000000.00"),
+        cash: Decimal | None = None,
+        current_assets: Decimal | None = None,
+        total_assets: Decimal | None = None,
+        source: str | None = "girbo",
+    ) -> IssuerFinancial:
+        """Создать строку отчётности ГИР БО (``None`` — строка не раскрыта)."""
+        row = IssuerFinancial(
+            issuer_inn=issuer.inn,
+            year=year,
+            revenue=revenue,
+            net_profit=net_profit,
+            total_debt=total_debt,
+            short_term_debt=short_term_debt,
+            long_term_debt=long_term_debt,
+            equity=equity,
+            cash=cash,
+            current_assets=current_assets,
+            total_assets=total_assets,
+            source=source,
+            fetched_at=now_utc(),
+        )
+        session.add(row)
+        await session.flush()
+        return row
 
     async def issue(
         self,

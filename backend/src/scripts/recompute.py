@@ -1,7 +1,14 @@
-"""CLI-пересчёт материализованных метрик без сетевых запросов.
+"""CLI-пересчёт материализованных метрик и рисков эмитентов без сетевых запросов.
 
 Запуск: ``uv run python -m scripts.recompute`` (или
 ``./scripts/dev.ps1 recompute``).
+
+Пересчитываются две материализованные величины:
+
+1. ``issue_metrics`` — XIRR, G-spread к ОФЗ и премия к MOEX по актуальным
+   рыночным данным (`services.metrics.recompute_metrics`);
+2. ``issuers.risk_level`` / ``issuers.risk_reasons`` — объяснимый «светофор» по
+   БФО ГИР БО и сигналам долговой спирали (`services.risks.recompute_risks`).
 
 Используется, когда данные в БД изменились (правка графиков, ручная
 нормализация), а внешние источники трогать не нужно.
@@ -10,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 
 import structlog
 
@@ -17,34 +25,47 @@ from core.config import Settings, get_settings
 from core.logging import configure_logging
 from db.session import create_engine, create_session_factory, session_scope
 from services.metrics import MetricsRecomputeReport, recompute_metrics
+from services.risks import RiskRecomputeReport, recompute_risks
 
 logger = structlog.get_logger(__name__)
 
 
-async def run_recompute(settings: Settings | None = None) -> MetricsRecomputeReport:
-    """Пересчитать `issue_metrics` по текущим данным БД."""
+@dataclass(frozen=True, slots=True)
+class RecomputeReport:
+    """Итог полного пересчёта без сети: метрики выпусков + риски эмитентов."""
+
+    metrics: MetricsRecomputeReport
+    risks: RiskRecomputeReport
+
+
+async def run_recompute(settings: Settings | None = None) -> RecomputeReport:
+    """Пересчитать `issue_metrics` и риски эмитентов по текущим данным БД."""
     app_settings = settings or get_settings()
     configure_logging(app_settings)
     engine = create_engine(app_settings)
     try:
         async with session_scope(create_session_factory(engine)) as session:
-            report = await recompute_metrics(session)
+            metrics = await recompute_metrics(session)
+            risks = await recompute_risks(session)
     finally:
         await engine.dispose()
-    return report
+    return RecomputeReport(metrics=metrics, risks=risks)
 
 
 def main() -> None:
-    """CLI: пересчёт метрик с печатью отчёта."""
+    """CLI: пересчёт метрик и рисков с печатью отчёта."""
     report = asyncio.run(run_recompute())
-    print("Пересчёт метрик DFA Analyzer завершён:")
-    print(f"  - дата расчёта: {report.as_of}")
-    print(f"  - ключевая ставка ЦБ: {report.key_rate_percent}%")
-    print(f"  - кривая ОФЗ: {report.curve_date}, точек {report.curve_points}")
+    metrics = report.metrics
+    print("Пересчёт DFA Analyzer завершён:")
+    print(f"  - дата расчёта: {metrics.as_of}")
+    print(f"  - ключевая ставка ЦБ: {metrics.key_rate_percent}%")
+    print(f"  - кривая ОФЗ: {metrics.curve_date}, точек {metrics.curve_points}")
     print(
-        f"  - выпусков: {report.issues_total}, метрик записано {report.metrics_written}, "
-        f"пропущено {report.issues_skipped}"
+        f"  - выпусков: {metrics.issues_total}, метрик записано {metrics.metrics_written}, "
+        f"пропущено {metrics.issues_skipped}"
     )
+    for line in report.risks.as_lines():
+        print(f"  - {line}")
 
 
 if __name__ == "__main__":
