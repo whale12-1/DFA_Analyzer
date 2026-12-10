@@ -12,6 +12,7 @@
     seed     — залить демо-данные (идемпотентно)
     sync-market — синхронизация ЦБ РФ → MOEX ISS → пересчёт метрик
     sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб) + PDF решений + ИНН + метрики
+    extract-pdfs — разбор PDF «Решений о выпуске» (PyMuPDF, локально) + метрики
     recompute — пересчёт материализованных метрик без сетевых запросов
     backend  — запустить API (uvicorn --reload) на BACKEND_PORT
     frontend — запустить Next.js dev на FRONTEND_PORT
@@ -28,6 +29,7 @@
     ./scripts/dev.ps1 infra
     ./scripts/dev.ps1 sync-market
     ./scripts/dev.ps1 sync-ois -Limit 15
+    ./scripts/dev.ps1 extract-pdfs -Limit 0
     ./scripts/dev.ps1 check -WithBuild
     ./scripts/dev.ps1 test -TestArgs "tests/unit/test_xirr.py -q"
 #>
@@ -35,15 +37,17 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet(
-        'infra', 'migrate', 'seed', 'sync-market', 'sync-ois', 'recompute', 'backend', 'frontend',
-        'gen-api', 'check', 'test', 'lint', 'format', 'reset', 'status', 'help'
+        'infra', 'migrate', 'seed', 'sync-market', 'sync-ois', 'extract-pdfs', 'recompute',
+        'backend', 'frontend', 'gen-api', 'check', 'test', 'lint', 'format', 'reset', 'status', 'help'
     )]
     [string]$Command = 'help',
 
     [switch]$WithBuild,
     [string]$TestArgs = '',
     #: Сколько свежих выпусков забирать с каждой площадки ОИС (0 — без лимита).
-    [int]$Limit = 15
+    [int]$Limit = 15,
+    #: extract-pdfs: разбирать все выпуски с PDF, а не только новые и needs_extraction.
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -159,6 +163,15 @@ function Invoke-SyncOis {
     Invoke-Checked "Синхронизация каталогов ОИС (limit=$Limit, 0 = без лимита)" {
         Push-Location $BackendDir
         try { uv run python -m scripts.sync_ois --limit $Limit } finally { Pop-Location }
+    }
+}
+
+function Invoke-ExtractPdfs {
+    Import-DotEnv
+    $forceArg = if ($Force) { ' --force' } else { '' }
+    Invoke-Checked "Разбор PDF «Решений о выпуске» (limit=$Limit, force=$([bool]$Force))" {
+        Push-Location $BackendDir
+        try { Invoke-Expression "uv run python -m scripts.extract_pdfs --limit $Limit$forceArg" } finally { Pop-Location }
     }
 }
 
@@ -304,7 +317,8 @@ function Invoke-Status {
     Write-Step 'Данные'
     docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from issuers) as issuers, (select count(*) from dfa_issues) as issues, (select count(*) from cashflows) as cashflows, (select count(*) from moex_bonds) as moex_bonds, (select count(*) from raw_documents) as raw_documents;"
     docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from cbr_key_rates) as key_rates, (select count(*) from ofz_yield_curve) as ofz_points, (select count(*) from issue_metrics) as issue_metrics, (select count(*) from sync_runs) as sync_runs;"
-    docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from dfa_issues where not is_demo) as live_issues, (select count(*) from dfa_issues where is_demo) as demo_issues, (select count(*) from dfa_issues where extraction_status = 'needs_extraction') as needs_extraction, (select count(*) from dfa_issues where document_raw_id is not null) as with_pdf;"
+    docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from dfa_issues where not is_demo) as live_issues, (select count(*) from dfa_issues where is_demo) as demo_issues, (select count(*) from dfa_issues where extraction_status = 'needs_extraction') as needs_extraction, (select count(*) from dfa_issues where extraction_status = 'needs_review') as needs_review, (select count(*) from dfa_issues where document_raw_id is not null) as with_pdf;"
+    docker exec dfa_postgres psql -U postgres -d dfa_analyzer -c "select (select count(*) from dfa_issues where extraction_status = 'complete') as complete_issues, (select count(*) from dfa_issues where extracted_at is not null) as pdf_extracted, (select count(*) from dfa_issues where has_call_option) as call_option, (select count(*) from dfa_issues where has_put_option) as put_option, (select count(*) from dfa_issues where has_collateral) as collateral;"
 }
 
 function Show-Help {
@@ -317,6 +331,8 @@ DFA Analyzer — команды разработки
   ./scripts/dev.ps1 sync-market ЦБ РФ + MOEX ISS -> пересчёт метрик
   ./scripts/dev.ps1 sync-ois    каталоги ОИС + PDF решений + ИНН + метрики
                                 (-Limit 15 по умолчанию, 0 = без лимита)
+  ./scripts/dev.ps1 extract-pdfs  разбор PDF решений (PyMuPDF, офлайн) + метрики
+                                (-Limit 0 = все, -Force = переразобрать всё)
   ./scripts/dev.ps1 recompute   пересчёт метрик без сетевых запросов
   ./scripts/dev.ps1 backend     API на http://127.0.0.1:8000 (+ /docs)
   ./scripts/dev.ps1 frontend    Next.js на http://localhost:3000
@@ -339,6 +355,7 @@ switch ($Command) {
     'seed' { Invoke-Seed }
     'sync-market' { Invoke-SyncMarket }
     'sync-ois' { Invoke-SyncOis }
+    'extract-pdfs' { Invoke-ExtractPdfs }
     'recompute' { Invoke-Recompute }
     'backend' { Invoke-Backend }
     'frontend' { Invoke-Frontend }
