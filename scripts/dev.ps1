@@ -52,7 +52,7 @@ param(
     #: Сколько свежих выпусков забирать с каждой площадки ОИС (0 — без лимита);
     #: для sync-issuers — сколько эмитентов загружать из ГИР БО.
     [int]$Limit = 15,
-    #: sync-ois: слаги площадок через запятую (tokeon,cfahub,spbexchange,vtb);
+    #: sync-ois: слаги площадок через запятую (tokeon,cfahub,spbexchange,vtb,atomyze);
     #: пусто — все подключённые. Принимает и список: -Source spbexchange,vtb
     [string[]]$Source = @(),
     #: extract-pdfs: разбирать все выпуски с PDF, а не только новые и needs_extraction.
@@ -355,7 +355,7 @@ DFA Analyzer — команды разработки
   ./scripts/dev.ps1 sync-market ЦБ РФ + MOEX ISS -> пересчёт метрик
   ./scripts/dev.ps1 sync-ois    каталоги ОИС + PDF решений + ИНН + метрики
                                 (-Limit 15 по умолчанию, 0 = без лимита)
-                                (-Source spbexchange,vtb — только эти площадки)
+                                (-Source spbexchange,vtb,atomyze — только эти площадки)
   ./scripts/dev.ps1 sync-issuers  ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
                                 (-Limit 15 по умолчанию, 0 = все эмитенты)
   ./scripts/dev.ps1 extract-pdfs  разбор PDF решений (PyMuPDF, офлайн) + метрики

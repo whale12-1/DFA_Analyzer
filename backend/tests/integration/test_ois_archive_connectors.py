@@ -33,11 +33,22 @@ TODAY = date(2026, 12, 10)
 
 
 class StubClient:
-    """HTTP-клиент без сети: страница раскрытия и zip-архив из фикстур."""
+    """HTTP-клиент без сети: страница раскрытия и zip-архив из фикстур.
 
-    def __init__(self, *, page: str, payload: bytes) -> None:
+    ``broken_markers`` — подстроки адресов, по которым площадка отдаёт не
+    документ, а страницу ошибки: такой файл должен быть пропущен, не ломая шаг.
+    """
+
+    def __init__(
+        self,
+        *,
+        page: str,
+        payload: bytes,
+        broken_markers: tuple[str, ...] = (),
+    ) -> None:
         self._page = page
         self._payload = payload
+        self._broken_markers = broken_markers
         self.calls: list[str] = []
 
     async def get_text(self, url: str, **_: object) -> str:
@@ -46,6 +57,8 @@ class StubClient:
 
     async def get_bytes(self, url: str, **_: object) -> bytes:
         self.calls.append(url)
+        if any(marker in url for marker in self._broken_markers):
+            return b"<!DOCTYPE html><html><body>403 Forbidden</body></html>"
         return self._payload
 
 
@@ -128,11 +141,16 @@ async def test_spb_broken_document_does_not_break_sync(
     db_session: AsyncSession,
     tmp_path: Path,
 ) -> None:
-    """СПБ Биржа: `.zip` распаковывается, а «PDF», отдавший архив, просто пропускается."""
+    """СПБ Биржа: `.zip` распаковывается, а документ со страницей ошибки пропускается."""
     page = (FIXTURES / "spbexchange_ois_page.html").read_text(encoding="utf-8")
     storage = LocalFileStorage(tmp_path)
     connector = SpbExchangeConnector(
-        client=cast(MarketHttpClient, StubClient(page=page, payload=_decision_archive())),
+        client=cast(
+            MarketHttpClient,
+            # По адресу прямого PDF `SPH100000002` площадка отдаёт страницу 403:
+            # документ пропускается, выпуск всё равно сохраняется.
+            StubClient(page=page, payload=_decision_archive(), broken_markers=("SPH100000002",)),
+        ),
         request_pause_seconds=0.0,
     )
 
@@ -166,7 +184,7 @@ async def test_spb_broken_document_does_not_break_sync(
         "SPH100000002",
     ]
     linked = {issue.external_id: issue.document_raw_id is not None for issue in issues}
-    # Прямой PDF-адрес отдал не PDF (архив) — документ пропущен, выпуск сохранён.
+    # Документ, по которому отдана страница ошибки, пропущен — выпуск сохранён.
     assert linked == {
         "SPD100000120": True,
         "SPD100000128": True,

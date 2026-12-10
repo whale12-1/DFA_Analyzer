@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | **Токеон** (`tokeon.ru`) | `GET partnerapi.tokeon.ru/dfa`, `GET /dfa/{dfa_id}`, `userapi.tokeon.ru/files/shared/...` | ✅ **выбран**: 224 выпуска в JSON, номинал/цена/ставка/график, PDF решения по ссылке из карточки |
 | **ЦФА Хаб** (`cfahub.ru`) | `GET cfahub.ru/api/Emission`, Swagger `cfahub.ru/swagger/v1/swagger.json`, `img.cfahub.ru/files/emission/...` | ✅ **выбран**: 352 эмиссии, эмитент/статус/срок обращения, PDF решения и подпись `p7s` |
-| Атомайз (`atomyze.ru`) | маркетинговый сайт, `atm2-front.atomyze.ru` (Angular-кабинет), `dynamical-config/config.js` | ❌ публичного каталога выпусков нет: платформа за авторизацией, JSON-каталог не отдаётся |
+| Атомайз (`atomyze.ru`) | маркетинговый сайт, `atm2-front.atomyze.ru` (Angular-кабинет), `dynamical-config/config.js` | ⚠️ в первой разведке публичный каталог не найден; при повторной — найден **открытый JSON-эндпоинт** BFF `gw.atomyze.ru/bff-platform/v1/emissions/public`, площадка подключена в 3А-4 (§9.5) |
 | А-Токен (`a-token.ru`) | HEAD/GET корня и `a-token.alfabank.ru`, `alfabank.ru/cfa/` | ❌ TLS-ошибка/403, публичного API каталога не найдено |
 | Мастерчейн (`masterchain.ru`) | сайт-витрина (Bitrix), разделы продуктов | ❌ только маркетинг, каталог выпусков отсутствует; ЦФА Хаб — отдельная площадка того же контура и выбран вместо него |
 
@@ -36,6 +36,9 @@ backend/src/ingestion/ois/
 ├── base.py         BaseOisConnector, RawOisIssue, OisCatalog, DocumentRef
 ├── tokeon.py       TokeonConnector: partnerapi.tokeon.ru
 ├── cfahub.py       CfahubConnector: cfahub.ru/api/Emission
+├── spbexchange.py  SpbExchangeConnector: ois.spbexchange.ru (HTML → `.zip` → PDF)
+├── vtb.py          VtbConnector: vtb.ru/ir/disclosure/dfa (HTML → `.zip` → PDF)
+├── atomyze.py      AtomyzeConnector: gw.atomyze.ru/bff-platform (JSON + zip)
 ├── normalizer.py   normalize_raw_issue (чистая функция) + идемпотентный upsert
 └── sync.py         sync_ois_connector: каталог → Raw → нормализация
 ```
@@ -204,7 +207,7 @@ cd backend; uv run python -m scripts.recon_ois --only spbexchange,vtb --skip-pdf
 | **СПБ Биржа** | `ois.spbexchange.ru/` | Static HTML (2.9 МБ) | 154 решения (`SPD…`, `SPH…`) | 153 `.zip` + 19 `.pdf` + 11 `.docx`; образец PDF — 8 стр., **текстовый** | ИНН/ОГРН/ставка/номинал — **в PDF**, не в HTML | **2** |
 | **ВТБ** | `www.vtb.ru/ir/disclosure/dfa/` (+ `vtbtoken.ru/CFA/`) | Static HTML + ZIP | 16 решений (`…vtb18.zip`) + 3 `.rar` правил | `.zip` (PDF внутри архива, нужна распаковка) | нет (только название и номер в тексте ссылки) | **2** |
 | **Еврофинанс Моснарбанк** | `efbank.ru/finassets/release_dfa/` (fallback) | Static HTML + Word | 12 решений | `.doc`/`.docx` + `.sig`; текстовые PDF — только правила/политики | только внутри документов | **2** |
-| **Атомайз** | `atomyze.ru/oper-docs/releases/` | JS-рендер каталога | 20 выпусков после рендера (11 строк в сыром HTML) | ссылки «Решение о выпуске…» появляются только после JS | нет (таблица: эмитент/тикер/дата) | **3** |
+| **Атомайз** (подключён) | `atomyze.ru/oper-docs/releases/` + JSON BFF `gw.atomyze.ru/bff-platform/v1/emissions/public` | JSON API (страница — JS-рендер) | 363 эмиссии (20 на странице) | по подписанной ссылке `/files/<uuid>/stream` приходит zip с PDF решения — текстовый | эмитент, тикер, дата выпуска; номинал/ставка/ИНН — только в PDF | **1** |
 | **НРД** | `www.nsd.ru` | Next.js SSR + GraphQL | открытого реестра решений не найдено | — | нет | **3** |
 | **Сбер (ЦФА)** | `dfa.sber.ru` | JS SPA-стаб (3 КБ) | каталог за авторизацией Сбер ID | — | нет | **4** |
 | **А-Токен (Альфа-Банк)** | `alfabank.ru/corporate/a-token/` | WAF (`HTTP 403`) | — | — | нет | **4** |
@@ -236,9 +239,10 @@ cd backend; uv run python -m scripts.recon_ois --only spbexchange,vtb --skip-pdf
 - **Атомайз.** Публичный реестр существует (заголовок «Выпуски ЦФА — Реестр
   цифровых финансовых активов»), но таблица
   «№ | Эмитент | Тикер ЦФА | Решение о выпуске | Иные документы | Дата выпуска»
-  собирается JS: в сыром HTML только правила платформы, после рендера — 20
-  выпусков (`NDM_TBNK-PP-FIXPRCNT-12.26-55`, эмитент АО «ТБАНК») и 20 ссылок на
-  решения с токенами в URL. Без Playwright или реверса XHR не подключается.
+  собирается JS: в сыром HTML только правила платформы. XHR страницы удалось
+  вскрыть (§9.5) — данные приходят из **открытого JSON-эндпоинта**
+  `gw.atomyze.ru/bff-platform/v1/emissions/public`, поэтому Playwright не нужен;
+  ссылки на решения подписаны одноразовым токеном.
 - **НРД.** Next.js с `__NEXT_DATA__` и публичным GraphQL-шлюзом
   `web.nsd.ru/nsd-web-cms-gateway/public/api/v1/graphql`, но открытого реестра
   решений о выпуске ЦФА на сайте не найдено — только сервисы и новости.
@@ -266,19 +270,60 @@ cd backend; uv run python -m scripts.recon_ois --only spbexchange,vtb --skip-pdf
    Нюансы: fallback-хост из-за TLS основного домена, формат Word (`.doc`/`.docx`)
    — нужен docx→текст перед существующими правилами извлечения, `.sig` не качать.
 
-Отложено: **Атомайз** (Tier 3 — публичный реестр есть, но собирается JS:
-20 выпусков и ссылки с токенами; нужен Playwright-этап или реверс XHR), **НРД**
-(публичного реестра решений нет), **Сбер** и **А-Токен** (SPA за авторизацией,
-WAF 403) — в этом этапе не подключаются.
+Отложено: **НРД** (публичного реестра решений нет), **Сбер** и **А-Токен**
+(SPA за авторизацией, WAF 403) — в этом этапе не подключаются.
 
-### 9.4 Что уже подключено в 3А-2
+### 9.4 Что уже подключено в 3А-2 и 3А-4
 
 | Площадка | Коннектор | Документ | Результат живого прогона |
 | --- | --- | --- | --- |
 | СПБ Биржа | `ingestion/ois/spbexchange.py` (слаг `spbexchange`) | `.zip` → PDF (`ingestion/archive.py`), 1 прямое `.pdf` из 154 решений; `.7z`/`.docx`/`.sign` пропускаются | 15 выпусков = 15 PDF |
 | ВТБ | `ingestion/ois/vtb.py` (слаг `vtb`) | `.zip` → PDF, `external_id` из имени архива (`VTB18`, `VTBFI9`) | 15 выпусков = 15 PDF |
+| Атомайз | `ingestion/ois/atomyze.py` (слаг `atomyze`) | открытый JSON-каталог постранично; по подписанной ссылке приходит `zip` → PDF, `external_id` = тикер ЦФА | 15 выпусков = 15 PDF |
 
 Снимок HTML-страницы сохраняется в `raw_documents` файлом (`text/html`, SHA-256),
-один на площадку в сутки; выпуски попадают в `dfa_issues` со статусом
+один на площадку в сутки; JSON-каталог Атомайза — в `raw_payload` (детерминирован,
+без токенов подписи). Выпуски попадают в `dfa_issues` со статусом
 `needs_extraction` и привязанным `document_raw_id`, числа извлекает `extract-pdfs`.
+
+### 9.5 Атомайз: открытый JSON-каталог и zip-решения (этап 3А-4)
+
+Сценарий **А**: Playwright не понадобился — страница реестра рендерится из
+публичного BFF-эндпоинта, который отвечает обычному `httpx` (`MarketHttpClient`).
+
+```
+GET https://gw.atomyze.ru/bff-platform/v1/emissions/public
+    ?status=…(20 значений)&dfaType=DFA1&pageIndex=0&pageSize=15
+    &sortBy=issuedAt&sortOrder=DESC
+→ {"list": [{company.name.{full,short}, ticker, documents[], issuedAt}],
+   "total": 363, "page": {"index": 0, "size": 15, "total": 25}}
+```
+
+| Источник | Поле ОИС | Поле DFA Analyzer |
+| --- | --- | --- |
+| `list[].ticker` | тикер ЦФА (`NDM_TBNK-PP-FIXPRCNT-12.26-55`) | `dfa_issues.external_id` |
+| `list[].company.name.short` (fallback `full`) | эмитент | `dfa_issues.issuer_name` |
+| `list[].documents[].document.fileName` | имя файла решения | `dfa_issues.title` (+ тикер) |
+| `list[].issuedAt` (`2026-12-14T21:00Z`) | дата выпуска в UTC | `dfa_issues.placement_date` (МСК = 15.12.2026) |
+| `documents[].document.link` | подписанная ссылка `/files/<uuid>/stream?h=…` | скачивание (в Raw — без токена) |
+
+Нюансы, которые уже учтены в коннекторе:
+
+- параметр `status` **обязателен и повторяется 20 раз** — без него API отдаёт
+  `HTTP 400`; `pageSize` принимает до 100, `page.total` — число страниц;
+- `UNITED_EMISSION_DOCUMENT` выбирается приоритетно (в `documents[]` бывают
+  и другие типы, например `ISSUE_PROGRAM`);
+- по `/stream` приходит **zip** (`application/zip`, сигнатура `PK\x03\x04`) с PDF
+  решения и `.sig`; архив определяется **по содержимому**, а не по расширению
+  (адрес заканчивается на `/stream`), PDF распаковывается `ingestion/archive.py`;
+- ссылка подписана одноразовым токеном: без query-строки `/stream` отвечает
+  `HTTP 422`, поэтому идемпотентность опирается на `(ois_name, external_id)`
+  (тикер), а в Raw пишется стабильный адрес `…/files/<uuid>/stream`;
+- просроченная ссылка нового выпуска не роняет шаг: документ логируется,
+  выпуск остаётся `needs_extraction` без `document_raw_id`.
+
+Живой прогон `dev.ps1 sync-ois -Source atomyze -Limit 15` (2026-12-10): **15
+выпусков и 15 PDF**, все PDF текстовые (21 стр., ~34 тыс. знаков, «РЕШЕНИЕ О
+ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ»), повторный прогон — `скачано 0,
+переиспользовано 15`, дублей в `dfa_issues`/`raw_documents` нет.
 

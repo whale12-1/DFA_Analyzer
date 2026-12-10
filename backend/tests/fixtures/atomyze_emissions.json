@@ -1,0 +1,90 @@
+{
+  "list": [
+    {
+      "company": {
+        "name": {
+          "full": "АКЦИОНЕРНОЕ ОБЩЕСТВО \"ТБАНК\"",
+          "short": "АО \"ТБАНК\""
+        }
+      },
+      "ticker": "NDM_TBNK-PP-FIXPRCNT-12.26-55",
+      "documents": [
+        {
+          "type": "UNITED_EMISSION_DOCUMENT",
+          "document": {
+            "id": "b4264a5a-2fca-4ef1-9219-9e7fd6790389",
+            "link": "https://gw.atomyze.ru/bff-platform/v1/files/b4264a5a-2fca-4ef1-9219-9e7fd6790389/stream?h=UyIGwlTs8isNTXEaZkbdONQJwR71G5EJB6gpKwA10OA%3D&docType=ISSUER&ukeps=%5B%7B%22id%22%3A%22506e438b-c5d6-48f3-8c50-20550e6cba51%22%2C%22hash%22%3A%22FqyRoboK8tkC8UeKChDn5pMw8UsqiOx9t9RaOb3NtKU%3D%22%7D%5D",
+            "fileName": "Решение о выпуске цифровых финансовых активов №858",
+            "description": "",
+            "hash": "UyIGwlTs8isNTXEaZkbdONQJwR71G5EJB6gpKwA10OA=",
+            "size": 134781
+          }
+        }
+      ],
+      "issuedAt": "2026-12-14T21:00:00.000Z"
+    },
+    {
+      "company": {
+        "name": {
+          "full": "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"ТРИТОН ТРЕЙД\"",
+          "short": "ООО \"ТРИТОН ТРЕЙД\""
+        }
+      },
+      "ticker": "NDM_TRTD-PP-FIXPRCNT-03.27",
+      "documents": [
+        {
+          "type": "UNITED_EMISSION_DOCUMENT",
+          "document": {
+            "id": "e13a1f6c-93a6-472c-a169-663da48bd702",
+            "link": "https://gw.atomyze.ru/bff-platform/v1/files/e13a1f6c-93a6-472c-a169-663da48bd702/stream?h=20m7hfkEvrkyntvqyh3zf1DufByJxso33Y79j151rPU%3D&docType=ISSUER&ukeps=%5B%7B%22id%22%3A%22a14f1690-443a-4725-90dc-bd7da33610c1%22%2C%22hash%22%3A%22cz8avhy%2FxlC6Uplo%2B8csTJd9rKgYcNSurkIxj7pb5Ag%3D%22%7D%5D",
+            "fileName": "Решение о выпуске цифровых финансовых активов №1",
+            "description": "",
+            "hash": "20m7hfkEvrkyntvqyh3zf1DufByJxso33Y79j151rPU=",
+            "size": 501411
+          }
+        }
+      ],
+      "issuedAt": "2026-12-13T21:00:00.000Z"
+    },
+    {
+      "company": {
+        "name": {
+          "full": "АКЦИОНЕРНОЕ ОБЩЕСТВО \"ТБАНК\"",
+          "short": "АО \"ТБАНК\""
+        }
+      },
+      "ticker": "NDM_TBNK-PP-FIXPRCNT-12.26-69",
+      "documents": [
+        {
+          "type": "ISSUE_PROGRAM",
+          "document": {
+            "id": "4b0f3f0a-1111-4a2b-9d1f-6f0f0a111111",
+            "link": "https://gw.atomyze.ru/bff-platform/v1/files/4b0f3f0a-1111-4a2b-9d1f-6f0f0a111111/stream?h=programhash%3D&docType=ISSUER",
+            "fileName": "Программа выпуска цифровых финансовых активов",
+            "description": "",
+            "hash": "programhash=",
+            "size": 10240
+          }
+        },
+        {
+          "type": "UNITED_EMISSION_DOCUMENT",
+          "document": {
+            "id": "ea61ad90-022c-48af-8513-ac57394f6339",
+            "link": "https://gw.atomyze.ru/bff-platform/v1/files/ea61ad90-022c-48af-8513-ac57394f6339/stream?h=KhHNJ2QEg%2BbAL6y3f7GZQJP8is3Tr%2FusMZt763sEu0c%3D&docType=ISSUER&ukeps=%5B%7B%22id%22%3A%22628efe1a-42fd-4913-a9c9-db2d4f0468b8%22%2C%22hash%22%3A%222x4ODKqKfnZ7eZW2nqPmkOW7Mdj15Lp4E5bxooK5g70%3D%22%7D%5D",
+            "fileName": "Решение о выпуске цифровых финансовых активов №860",
+            "description": "",
+            "hash": "KhHNJ2QEg+bAL6y3f7GZQJP8is3Tr/usMZt763sEu0c=",
+            "size": 134778
+          }
+        }
+      ],
+      "issuedAt": "2026-12-10T21:00:00.000Z"
+    }
+  ],
+  "total": 363,
+  "page": {
+    "index": 0,
+    "size": 3,
+    "total": 1
+  }
+}

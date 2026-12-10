@@ -239,6 +239,15 @@ class BaseOisConnector(abc.ABC):
         )
         return DocumentRef(existing.id, existing.sha256, reused=True)
 
+    def document_source_url(self, issue: RawOisIssue) -> str:
+        """Адрес документа для `raw_payload` (по умолчанию — `pdf_url` как есть).
+
+        Площадки с подписанными ссылками (Атомайз) отдают одноразовый токен в
+        query-строке: в Raw должен попадать стабильный адрес без него, иначе
+        каждый прогон записывал бы «новый» адрес одного и того же документа.
+        """
+        return issue.pdf_url or ""
+
     async def _load_document_payload(self, issue: RawOisIssue) -> tuple[bytes, str, dict[str, Any]]:
         """Получить документ выпуска: ``(байты PDF, имя файла, доп. поля Raw)``.
 
@@ -266,7 +275,7 @@ class BaseOisConnector(abc.ABC):
         """Проверить сигнатуру PDF и сохранить документ в Raw (идемпотентно)."""
         digest = validate_pdf_document(data)
         payload = pdf_payload(
-            source_url=issue.pdf_url or "",
+            source_url=self.document_source_url(issue),
             file_name=file_name,
             sha256=digest,
             size_bytes=len(data),

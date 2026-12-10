@@ -35,7 +35,8 @@ Copy-Item .env.example .env        # один раз
 повторный запуск не создаёт дублей и не перекачивает уже сохранённые PDF.
 
 `sync-ois` принимает и `-Source` — слаги площадок через запятую
-(`tokeon`, `cfahub`, `spbexchange`, `vtb`; по умолчанию все подключённые):
+(`tokeon`, `cfahub`, `spbexchange`, `vtb`, `atomyze`; по умолчанию все
+подключённые):
 
 ```powershell
 ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
@@ -103,6 +104,7 @@ cd ..
 | Seed (идемпотентно) | `cd backend; uv run python -m scripts.seed` |
 | Синхронизация ОИС (живые выпуски) | `cd backend; uv run python -m scripts.sync_ois --limit 15` |
 | Синхронизация только новых площадок | `cd backend; uv run python -m scripts.sync_ois --source spbexchange,vtb --limit 15` |
+| Синхронизация ОИС Атомайз (JSON-каталог + zip-решения) | `cd backend; uv run python -m scripts.sync_ois --source atomyze --limit 15` |
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |

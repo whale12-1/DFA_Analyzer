@@ -435,7 +435,7 @@ MOEX, 3 сырых документа; при пустых таблицах до
 | **ОИС «СПБ Биржа»** | `ois.spbexchange.ru` — HTML-каталог 154 решений, `.zip` → PDF | ✅ подключён (этап 3А-2) |
 | **ОИС «ВТБ»** | `vtb.ru/ir/disclosure/dfa/` — 16 решений в `.zip` → PDF | ✅ подключён (этап 3А-2) |
 | **ОИС «Еврофинанс Моснарбанк»** | `efbank.ru/finassets/release_dfa/` — Word + `.sig` | 🔎 разведка 3А-1: Tier 2, следующий шаг 3А-2 |
-| ОИС «Атомайз» | реестр выпусков собирается JS (20 выпусков после рендера) | ⚠️ Tier 3 — нужен Playwright/реверс XHR |
+| ОИС «Атомайз» | `atomyze.ru/oper-docs/releases/` + открытый JSON BFF `gw.atomyze.ru/bff-platform/v1/emissions/public`, zip → PDF | ✅ подключён (этап 3А-4) |
 | НРД / Сбер / А-Токен | НРД — Next.js без публичного реестра; `dfa.sber.ru` — SPA за авторизацией; `alfabank.ru` — WAF 403 | ❌ вне охвата (Tier 3–4) |
 | Мастерчейн | нет публичного каталога выпусков | ❌ вне охвата |
 | ГИР БО (ФНС) | отчётность эмитентов | ✅ подключён (этап 2Г, шаг 1) |
@@ -494,6 +494,29 @@ PDF новых площадок: **СПБ Биржа** — 9 из 15 `complete` 
 профилей; всего **334** backend-теста, ruff/format/mypy — чисто, миграция не
 понадобилась. Повторные прогоны идемпотентны: `--force` даёт `cashflows 0`,
 новых эмитентов 0.
+
+**Этап 3А-4 (backend, 2026-12-10).** Подключена пятая живая площадка —
+**Атомайз**. Вместо Playwright сработал **Сценарий А**: XHR страницы
+`atomyze.ru/oper-docs/releases/` ведёт на открытый BFF-эндпоинт
+`gw.atomyze.ru/bff-platform/v1/emissions/public` (363 эмиссии, обязательный
+повторяющийся фильтр `status` из 20 значений, `pageSize` до 100), который
+отвечает обычному `MarketHttpClient` — `playwright` в зависимости не добавлен.
+Новый `ingestion/ois/atomyze.py`: постраничный разбор каталога (`ticker` =
+`external_id`, эмитент, дата выпуска из `issuedAt` в UTC → МСК), приоритет
+документа `UNITED_EMISSION_DOCUMENT`, скачивание по подписанной ссылке
+`/files/<uuid>/stream?h=…`; по этому адресу приходит **zip** с PDF решения и
+`.sig`, поэтому `documents.py` научился определять архив **по сигнатуре**
+`PK\x03\x04`, а не по расширению. Одноразовый токен в Raw не пишется: добавлен
+хук `BaseOisConnector.document_source_url` (стабильный `…/files/<uuid>/stream`),
+идемпотентность — по `(ois_name, external_id)`; просроченная ссылка нового
+выпуска не роняет шаг. Регистрация: `MarketSource.OIS_ATOMYZE`, слаг `atomyze`
+в `sync-ois`/`dev.ps1 -Source`. Живой прогон дважды подряд
+`dev.ps1 sync-ois -Source atomyze -Limit 15`: **15 выпусков и 15 PDF** (все
+текстовые, 21 стр., ~34 тыс. знаков, ТБАНК/АНТТЕК/ТРИТОН ТРЕЙД), повторный —
+`скачано 0, переиспользовано 15`, дублей в `dfa_issues`/`raw_documents` нет,
+выпуски `needs_extraction` с `document_raw_id` (готовы для `extract-pdfs`).
+Новые фикстура `atomyze_emissions.json` и 13 тестов (12 юнит + интеграционный
+идемпотентности), ruff/format/mypy — чисто, миграция не понадобилась.
 
 
 ## 8. Результаты автопроверки (2026-12-10)
@@ -581,8 +604,9 @@ PDF новых площадок: **СПБ Биржа** — 9 из 15 `complete` 
 ## 11. Следующие задачи (этап 3)
 
 Этап **3А-2 (backend)** закрыт: подключены **СПБ Биржа** и **ВТБ** (`.zip` → PDF).
-Ближайший шаг — **Еврофинанс Моснарбанк** (`efbank.ru`, Word + `.sig`) и разбор
-скачанных PDF новых площадок через `extract-pdfs`; карта площадок —
+Этап **3А-4 (backend)** закрыт: подключён **Атомайз** (открытый JSON-каталог,
+zip → PDF). Ближайший шаг — **Еврофинанс Моснарбанк** (`efbank.ru`, Word + `.sig`)
+и разбор скачанных PDF новых площадок через `extract-pdfs`; карта площадок —
 `docs/ois-connectors.md` §9.
 
 1. **LLM-экстрактор** со Structured Outputs (`BasePdfExtractor` + `ExtractedPdfResult`):
@@ -609,5 +633,6 @@ PDF новых площадок: **СПБ Биржа** — 9 из 15 `complete` 
 | 2026-12-10 | Этап 3А-1 (backend): `ingestion/html.py` (ссылки на документы, текстовые блоки, маркеры SPA/JSON-API; `beautifulsoup4` + `lxml`), `scripts/recon_ois.py` (1–2 запроса на площадку + один образец PDF), разведка 9 ОИС и карта Tier 1–4 в `docs/ois-connectors.md` §9, 14 новых тестов |
 | 2026-12-10 | Этап 3А-2 (backend): `ingestion/archive.py` (безопасная распаковка `.zip` → PDF), коннекторы СПБ Биржи и ВТБ (`ingestion/ois/spbexchange.py`, `vtb.py`, миксин `documents.py`), фильтр `sync-ois --source` / `dev.ps1 -Source`, снимок HTML-страницы в Raw файлом, 34 новых теста (318 всего), живой прогон 30 выпусков / 30 PDF из `.zip` |
 | 2026-12-10 | Этап 3А-3 (backend): пакет `extraction/templates/` (`common`, `cfahub`, `tokeon`, `spbexchange`, `vtb`) вместо монолитных правил, `deterministic.py` — диспетчер по `ois_name`/шаблону, профили СПБ Биржи и ВТБ по реальным PDF, `extract-pdfs --source`, `with_catalog_defaults` (каталог ОИС дополняет PDF до валидации), 3 фикстуры реальных решений и 16 новых тестов (334 всего); СПБ Биржа 9/15 `complete`, ВТБ 15/15 `complete`, 7 эмитентов, G-spread к ОФЗ 132–1 349 б.п. |
+| 2026-12-10 | Этап 3А-4 (backend): коннектор **Атомайз** (`ingestion/ois/atomyze.py`) — Сценарий А: открытый JSON-каталог `gw.atomyze.ru/bff-platform/v1/emissions/public` (без Playwright), постранично, zip-решение по подписанной ссылке распаковывается по сигнатуре `PK\x03\x04` (`documents.py`), стабильный URL без токена (`BaseOisConnector.document_source_url`), `MarketSource.OIS_ATOMYZE` и слаг `atomyze`; живой прогон 15 выпусков / 15 текстовых PDF, повторный — 0 скачиваний, 13 новых тестов |
 
 

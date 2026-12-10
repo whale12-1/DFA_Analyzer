@@ -1,14 +1,17 @@
-"""Живые коннекторы ОИС (этапы 2Б и 3А-2).
+"""Живые коннекторы ОИС (этапы 2Б, 3А-2 и 3А-4).
 
 Реестр площадок: «Токеон» (публичный JSON + PDF решений), «ЦФА Хаб» (каталог
 эмиссий + подписанные PDF), «СПБ Биржа» и «ВТБ» (статические страницы раскрытия,
-решения в `.zip`, PDF распаковывается). Все источники не требуют авторизации.
+решения в `.zip`, PDF распаковывается), «Атомайз» (открытый JSON-каталог
+эмиссий, подписанные ссылки на zip с PDF решения). Все источники не требуют
+авторизации.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ingestion.ois.atomyze import AtomyzeConnector
 from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisParseError, RawOisIssue
 from ingestion.ois.cfahub import CfahubConnector
 from ingestion.ois.documents import ArchiveDocumentConnector
@@ -24,6 +27,7 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     CfahubConnector,
     SpbExchangeConnector,
     VtbConnector,
+    AtomyzeConnector,
 )
 
 
@@ -47,6 +51,7 @@ def connector_types_for(slugs: Sequence[str] = ()) -> tuple[type[BaseOisConnecto
 __all__ = [
     "CONNECTOR_TYPES",
     "ArchiveDocumentConnector",
+    "AtomyzeConnector",
     "BaseOisConnector",
     "CfahubConnector",
     "DocumentRef",
