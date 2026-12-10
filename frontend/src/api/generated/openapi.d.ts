@@ -153,7 +153,7 @@ export interface paths {
         };
         /**
          * Рыночная сводка (шапка UI)
-         * @description Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics) и объёмы базы.
+         * @description Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics / ОИС / pdf_extraction / girbo) и объёмы базы, включая число эмитентов с БФО.
          */
         get: operations["get_market_meta_api_v1_meta_market_get"];
         put?: never;
@@ -195,6 +195,50 @@ export interface components {
          * @enum {string}
          */
         CouponType: "fixed" | "floater" | "discount";
+        /**
+         * DebtSpiralSchema
+         * @description Результат детектора долговой спирали.
+         */
+        DebtSpiralSchema: {
+            /**
+             * Has Signals
+             * @description Обнаружен хотя бы один сигнал
+             */
+            has_signals: boolean;
+            /**
+             * Signals
+             * @description Найденные сигналы (разные типы, дубли схлопнуты)
+             */
+            signals?: components["schemas"]["DebtSpiralSignalSchema"][];
+            /**
+             * Active Dfa Volume
+             * @description Объём активных (непогашенных) ЦФА, ₽
+             */
+            active_dfa_volume?: string | null;
+        };
+        /**
+         * DebtSpiralSignalSchema
+         * @description Один сигнал долговой спирали по выпускам ЦФА эмитента.
+         */
+        DebtSpiralSignalSchema: {
+            /**
+             * Code
+             * @description Машинный код сигнала
+             */
+            code: string;
+            /** @description Серьёзность сигнала */
+            severity: components["schemas"]["RiskSeverity"];
+            /**
+             * Title
+             * @description Короткий заголовок
+             */
+            title: string;
+            /**
+             * Detail
+             * @description Расшифровка: выпуски, даты, суммы, пороги
+             */
+            detail: string;
+        };
         /**
          * ExtractionNoteItem
          * @description Замечание валидатора извлечённых условий.
@@ -648,13 +692,25 @@ export interface components {
             risk_level: components["schemas"]["RiskLevel"];
             /**
              * Risk Factors
-             * @description Причины риска, сохранённые пайплайном
+             * @description Структурированные факторы риска: code, severity, title, detail
              */
             risk_factors: components["schemas"]["RiskFactor"][];
+            /**
+             * Risk Reasons
+             * @description Человекочитаемые причины риска (совместимость с текущим UI)
+             */
+            risk_reasons?: string[];
             /** @description Скоринг, пересчитанный на запросе */
             risk_assessment: components["schemas"]["RiskAssessmentSchema"];
-            /** Financials */
+            /**
+             * Financials
+             * @description Отчётность ГИР БО по годам (от новых к старым); отсутствующие строки — null
+             */
             financials: components["schemas"]["IssuerFinancialItem"][];
+            /** @description Коэффициенты последнего раскрытого года и динамика год к году */
+            financial_ratios?: components["schemas"]["IssuerFinancialRatiosSchema"] | null;
+            /** @description Сигналы долговой спирали по выпускам ЦФА */
+            debt_spiral: components["schemas"]["DebtSpiralSchema"];
             /** Issues */
             issues: components["schemas"]["IssueListItem"][];
             /** Moex Bonds */
@@ -668,23 +724,76 @@ export interface components {
         /**
          * IssuerFinancialItem
          * @description Финансовые показатели эмитента за отчётный год (ГИР БО).
+         *
+         *     Отсутствующая в форме строка отдаётся как ``null`` (а не ``"0.00"``): ноль
+         *     был бы утверждением о факте, которого в отчётности нет.
          */
         IssuerFinancialItem: {
             /** Year */
             year: number;
-            /** Revenue */
-            revenue: string;
-            /** Net Profit */
-            net_profit: string;
-            /** Total Debt */
-            total_debt: string;
-            /** Equity */
-            equity: string;
-            /** Active Lawsuits Sum */
+            /**
+             * Revenue
+             * @description Выручка (2110), ₽
+             */
+            revenue?: string | null;
+            /**
+             * Net Profit
+             * @description Чистая прибыль (2400), ₽
+             */
+            net_profit?: string | null;
+            /**
+             * Total Debt
+             * @description Совокупный долг (1410 + 1510), ₽
+             */
+            total_debt?: string | null;
+            /**
+             * Short Term Debt
+             * @description Краткосрочные займы (1510), ₽
+             */
+            short_term_debt?: string | null;
+            /**
+             * Long Term Debt
+             * @description Долгосрочные займы (1410), ₽
+             */
+            long_term_debt?: string | null;
+            /**
+             * Equity
+             * @description Собственный капитал (1300), ₽
+             */
+            equity?: string | null;
+            /**
+             * Cash
+             * @description Денежные средства (1250), ₽
+             */
+            cash?: string | null;
+            /**
+             * Current Assets
+             * @description Оборотные активы (1200), ₽
+             */
+            current_assets?: string | null;
+            /**
+             * Total Assets
+             * @description Итого активы (1600), ₽
+             */
+            total_assets?: string | null;
+            /**
+             * Active Lawsuits Sum
+             * @description Сумма активных судебных исков, ₽
+             */
             active_lawsuits_sum: string;
             /**
+             * Source
+             * @description Источник данных: `girbo`; `null` — демо-данные seed
+             */
+            source?: string | null;
+            /**
+             * Fetched At
+             * @description Момент загрузки отчётности из источника (UTC)
+             */
+            fetched_at?: string | null;
+            /**
              * Debt To Equity
-             * @description Долг / собственный капитал
+             * @description Долг / капитал, %
              */
             debt_to_equity?: string | null;
             /**
@@ -692,6 +801,63 @@ export interface components {
              * @description Рентабельность по ЧП, %
              */
             net_margin_percent?: string | null;
+        };
+        /**
+         * IssuerFinancialRatiosSchema
+         * @description Коэффициенты по последнему раскрытому году и динамика год к году.
+         */
+        IssuerFinancialRatiosSchema: {
+            /**
+             * Year
+             * @description Год, за который посчитаны коэффициенты
+             */
+            year?: number | null;
+            /**
+             * Debt To Equity
+             * @description Долг / собственный капитал, x
+             */
+            debt_to_equity?: string | null;
+            /**
+             * Debt To Revenue
+             * @description Долг / выручка, x
+             */
+            debt_to_revenue?: string | null;
+            /**
+             * Short Term Debt Share
+             * @description Доля краткосрочного долга в совокупном, 0..1
+             */
+            short_term_debt_share?: string | null;
+            /**
+             * Cash To Short Term Debt
+             * @description Покрытие краткосрочного долга деньгами, x
+             */
+            cash_to_short_term_debt?: string | null;
+            /**
+             * Net Margin Percent
+             * @description Рентабельность по ЧП, %
+             */
+            net_margin_percent?: string | null;
+            /**
+             * Revenue Yoy Percent
+             * @description Динамика выручки год к году, %
+             */
+            revenue_yoy_percent?: string | null;
+            /**
+             * Net Profit Yoy Percent
+             * @description Динамика чистой прибыли год к году, %
+             */
+            net_profit_yoy_percent?: string | null;
+            /**
+             * Negative Equity
+             * @description Собственный капитал отрицательный или нулевой
+             */
+            negative_equity: boolean;
+            /**
+             * Years Available
+             * @description Сколько отчётных лет есть в базе
+             * @default 0
+             */
+            years_available: number;
         };
         /**
          * IssuerOption
@@ -830,6 +996,14 @@ export interface components {
             needs_review_count: number;
             /** @description Последний запуск разбора PDF «Решений о выпуске» */
             last_pdf_extraction?: components["schemas"]["SyncRunSchema"] | null;
+            /** @description Последняя синхронизация официальной БФО ФНС (ГИР БО) */
+            last_girbo_sync?: components["schemas"]["SyncRunSchema"] | null;
+            /**
+             * Issuers With Financials Count
+             * @description Сколько эмитентов имеют отчётность ГИР БО в базе
+             * @default 0
+             */
+            issuers_with_financials_count: number;
             /**
              * Generated At
              * Format: date-time
@@ -902,12 +1076,16 @@ export interface components {
         };
         /**
          * RiskFactor
-         * @description Одна причина риска из объяснимого скоринга.
+         * @description Один объяснимый фактор риска.
+         *
+         *     Поля ``text``/``points`` сохранены для текущего UI; ``code``/``severity``/
+         *     ``title``/``detail`` — структурированное представление для фильтров и
+         *     раскрывающихся карточек (шаг 2Г-3).
          */
         RiskFactor: {
             /**
              * Text
-             * @description Формулировка риска
+             * @description Формулировка риска одной строкой
              */
             text: string;
             /**
@@ -915,6 +1093,23 @@ export interface components {
              * @description Вклад в балл скоринга
              */
             points?: number | null;
+            /**
+             * Code
+             * @description Машинный код фактора, например `leverage_critical`
+             */
+            code?: string | null;
+            /** @description Серьёзность: `info` / `low` / `medium` / `high` */
+            severity?: components["schemas"]["RiskSeverity"] | null;
+            /**
+             * Title
+             * @description Короткий заголовок фактора
+             */
+            title?: string | null;
+            /**
+             * Detail
+             * @description Расшифровка: какие суммы, пороги и годы сработали
+             */
+            detail?: string | null;
         };
         /**
          * RiskLevel
@@ -922,6 +1117,16 @@ export interface components {
          * @enum {string}
          */
         RiskLevel: "low" | "medium" | "high";
+        /**
+         * RiskSeverity
+         * @description Серьёзность одного фактора риска в объяснимом скоринге.
+         *
+         *     ``info`` — нейтральное примечание (не влияет на «светофор», например
+         *     «отчётность в ГИР БО не раскрывается: банк»); ``low`` — подтверждённо
+         *     нормальный показатель; ``medium`` / ``high`` — факторы, повышающие уровень.
+         * @enum {string}
+         */
+        RiskSeverity: "info" | "low" | "medium" | "high";
         /**
          * SyncRunSchema
          * @description Последний запуск синхронизации по источнику.

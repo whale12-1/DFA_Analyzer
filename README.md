@@ -4,10 +4,12 @@
 доходность до и после НДФЛ, G-spread к кривой ОФЗ, премия за неликвидность к
 облигациям того же эмитента на Мосбирже, объяснимый риск-профиль эмитента.
 
-**Статус:** этап 2Б (часть 1) — живые коннекторы ОИС «Токеон» и «ЦФА Хаб»,
-сохранение PDF «Решений о выпуске» в контуре Raw, нормализатор Raw → БД,
-сопоставление эмитентов с облигациями Мосбиржи по ИНН. Разбор PDF (PyMuPDF + LLM),
-ГИР БО, ЕГРЮЛ и планировщик — этап 2В (см. `docs/project-status.md`).
+**Статус:** этап 2Г завершён — официальная бухгалтерская отчётность ФНС
+(ГИР БО + ЕГРЮЛ), живой объяснимый риск-скоринг («светофор») на её данных,
+детектор «долговой спирали» по выпускам ЦФА и UI «Рентген эмитента» с
+коэффициентами, структурой долга и годами отчётности (см. `docs/project-status.md`,
+ADR 0007). Дальше: LLM-экстрактор PDF, OCR сканов, планировщик и история метрик
+(этап 3).
 
 ## Что внутри
 
@@ -15,11 +17,11 @@
 | --- | --- |
 | Backend | Python 3.12, `uv`, FastAPI, SQLAlchemy 2.0 (async + asyncpg), Alembic, Pydantic v2, structlog, httpx |
 | Домен | чистая логика без I/O: ИНН, графики платежей, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, спред, риск-скоринг |
-| Коннекторы | `ingestion/`: ЦБ РФ DailyInfo (SOAP), MOEX ISS (JSON), ОИС Токеон и ЦФА Хаб, ретраи/backoff, контур Raw (sha256, PDF решений) |
+| Коннекторы | `ingestion/`: ЦБ РФ DailyInfo (SOAP), MOEX ISS (JSON), ОИС Токеон и ЦФА Хаб, ГИР БО и ЕГРЮЛ (ФНС), ретраи/backoff, контур Raw (sha256, PDF решений) |
 | Инфраструктура | PostgreSQL 16, Redis 7 (Docker Compose, healthcheck) |
 | Frontend | Next.js 16 (App Router), React 19, TypeScript `strict`, Tailwind CSS 4, TanStack Query, TanStack Table |
 | Контракт | OpenAPI из Pydantic → `openapi-typescript` → типы TS (единый источник правды) |
-| Качество | ruff, mypy `--strict`, pytest (187 тестов, включая интеграционные на PostgreSQL), eslint, `tsc --noEmit`, `next build` |
+| Качество | ruff, mypy `--strict`, pytest (unit + integration на PostgreSQL), eslint, `tsc --noEmit`, `next build`, `npm run ui:check` (Playwright) |
 
 ## Быстрый старт (3 команды)
 
@@ -36,13 +38,14 @@ Copy-Item .env.example .env          # 1. конфигурация
 ./scripts/dev.ps1 frontend    # Web   -> http://localhost:3000
 ```
 
-Живые данные (ЦБ РФ, MOEX ISS, каталоги ОИС и PDF решений) подтягиваются двумя командами:
+Живые данные (ЦБ РФ, MOEX ISS, каталоги ОИС и PDF решений, БФО ФНС) подтягиваются командами:
 
 ```powershell
 ./scripts/dev.ps1 sync-ois           # ОИС Токеон + ЦФА Хаб → PDF → ИНН → метрики
 ./scripts/dev.ps1 sync-market        # ЦБ РФ → MOEX ISS (бенчмарки) → пересчёт метрик
 ./scripts/dev.ps1 extract-pdfs       # разбор PDF «Решений о выпуске» (PyMuPDF, офлайн) → метрики
-./scripts/dev.ps1 recompute          # только пересчёт метрик (без сети)
+./scripts/dev.ps1 sync-issuers       # ИНН по ОГРН (ЕГРЮЛ) + годовая БФО (ГИР БО) → «светофор»
+./scripts/dev.ps1 recompute          # только пересчёт метрик и рисков (без сети)
 ```
 
 `sync-ois` по умолчанию берёт по **15 свежих выпусков** с площадки
@@ -54,6 +57,15 @@ LLM): извлекает номинал, ставку, даты, график, �
 оговорки (call/put-опционы, обеспечение, ответственность) с цитатой и номером
 страницы. Флаги: `-Limit N` (`0` — все выпуски с документом) и `-Force`
 (переразобрать и уже `complete`-выпуски).
+
+`sync-issuers` — официальная отчётность ФНС: восстановление ИНН по ОГРН через
+ЕГРЮЛ (`egrul.nalog.ru`, поиск ГИР БО не принимает ОГРН) и загрузка годовой БФО
+из ГИР БО (`bo.nalog.gov.ru`) в `issuer_financials`. Суммы переводятся из тысяч
+рублей в рубли строго в `Decimal`, нераскрытые строки баланса остаются `null`
+(в UI — `—`), пауза между запросами — `GIRBO_REQUEST_PAUSE_SECONDS`. Флаг
+`-Limit N` (по умолчанию 15, `0` — все эмитенты); в конце пересчитываются метрики
+и «светофор» (`recompute_risks`). Банки и публичные эмитенты БФО в ГИР БО не
+публикуют — для них отсутствие отчётности это информационное примечание, а не риск.
 
 Первичная установка зависимостей (один раз):
 
@@ -107,6 +119,7 @@ cd frontend; npm install; cd ..
 | `MOEX_REQUEST_PAUSE_SECONDS` | `0.15` | пауза между запросами к MOEX ISS |
 | `OIS_REQUEST_PAUSE_SECONDS` | `0.2` | вежливая пауза между запросами к API ОИС |
 | `OIS_SYNC_LIMIT` | `15` | сколько свежих выпусков брать с площадки (`0` — без лимита) |
+| `GIRBO_REQUEST_PAUSE_SECONDS` | `0.5` | вежливая пауза между запросами к ГИР БО и ЕГРЮЛ |
 
 ### TLS для iss.moex.com (важно на Windows)
 
@@ -129,9 +142,9 @@ cd frontend; npm install; cd ..
 | GET | `/health/ready` | readiness: `SELECT 1` в Postgres + `PING` в Redis |
 | GET | `/api/v1/issues` | скринер: фильтры (`data_scope`, `extraction_status`, …), серверная сортировка (`sort_by`/`sort_dir`), `limit`/`offset`, `total` |
 | GET | `/api/v1/issues/{issue_id}/document` | сохранённый PDF «Решение о выпуске» (`application/pdf`, `inline`), 404 без документа |
-| GET | `/api/v1/issuers/{inn}` | карточка эмитента: финансы, риски, выпуски ЦФА, живые облигации MOEX и выбранный бенчмарк |
+| GET | `/api/v1/issuers/{inn}` | «рентген» эмитента: `risk_level` + структурированные `risk_factors`, `financial_ratios`, `debt_spiral`, отчётность ГИР БО по годам (с `null` вместо нулей), выпуски ЦФА, облигации MOEX и бенчмарк |
 | GET | `/api/v1/meta/filters` | справочники для фильтров |
-| GET | `/api/v1/meta/market` | рыночная шапка: ключевая ставка ЦБ, кривая ОФЗ, статусы `sync_runs` (включая ОИС), счётчики живых/демо/ждут PDF |
+| GET | `/api/v1/meta/market` | рыночная шапка: ключевая ставка ЦБ, кривая ОФЗ, статусы `sync_runs` (включая ОИС, PDF и ГИР БО), счётчики живых/демо/ждут PDF, `issuers_with_financials_count` |
 
 Особенности контракта:
 
@@ -163,21 +176,21 @@ curl.exe -o decision.pdf "http://127.0.0.1:8000/api/v1/issues/16/document"
 ├── scripts/dev.ps1         все команды разработки
 ├── docker-compose.yml      PostgreSQL 16 + Redis 7
 ├── backend/
-│   ├── alembic/            миграции 0001 (схема), 0002 (рынок и метрики), 0003 (ОИС и PDF), 0004 (разбор PDF и оговорки)
+│   ├── alembic/            миграции 0001 (схема), 0002 (рынок и метрики), 0003 (ОИС и PDF), 0004 (разбор PDF и оговорки), 0005 (ГИР БО и строки баланса)
 │   ├── certs/              локальные корневые сертификаты (в .gitignore)
-│   ├── src/domain/         ЧИСТАЯ логика: графики, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, скоринг, ИНН, имена, валидатор условий PDF
+│   ├── src/domain/         ЧИСТАЯ логика: графики, XIRR, НДФЛ, кривая ОФЗ, бенчмарк, скоринг на БФО, коэффициенты, долговая спираль, ИНН, имена, валидатор условий PDF
 │   ├── src/core/           config, logging, time (UTC/MSK), storage (FileStorage)
-│   ├── src/ingestion/      коннекторы ЦБ РФ, MOEX ISS и ОИС (ois/), контур Raw, sync_runs
+│   ├── src/ingestion/      коннекторы ЦБ РФ, MOEX ISS, ОИС (ois/), ГИР БО и ЕГРЮЛ, контур Raw, sync_runs
 │   ├── src/extraction/     разбор PDF (PyMuPDF), правила ЦФА Хаб/Токеон, юр. оговорки, обогащение БД
 │   ├── src/db/             модели SQLAlchemy 2.0 и сессии
-│   ├── src/services/       сценарии: скринер (SQL), метрики, карточка, документы, презентация
+│   ├── src/services/       сценарии: скринер (SQL), метрики, риски, карточка, документы, презентация
 │   ├── src/api/            FastAPI: роутеры, схемы, зависимости
-│   ├── src/scripts/        seed.py, sync_market.py, sync_ois.py, extract_pdfs.py, recompute.py, export_openapi.py
+│   ├── src/scripts/        seed.py, sync_market.py, sync_ois.py, sync_issuers.py, extract_pdfs.py, recompute.py, export_openapi.py
 │   └── tests/              unit (парсеры/домен) + integration (PostgreSQL) + fixtures
 └── frontend/
     └── src/
         ├── app/            App Router: /, /issuers/[inn], /issues/[id]
-        ├── components/     рыночная шапка, таблица выпусков, фильтры, бейджи, юр. оговорки
+        ├── components/     рыночная шапка, таблица выпусков, фильтры, бейджи, юр. оговорки, блоки «рентгена» эмитента
         ├── lib/            api-клиент и форматирование
         └── api/generated/  типы из OpenAPI (НЕ редактировать вручную)
 ```
@@ -188,13 +201,14 @@ curl.exe -o decision.pdf "http://127.0.0.1:8000/api/v1/issues/16/document"
 ./scripts/dev.ps1 help         # полный список
 ./scripts/dev.ps1 sync-ois     # ОИС (Токеон, ЦФА Хаб) → PDF → ИНН → метрики (-Limit 15)
 ./scripts/dev.ps1 sync-market  # ЦБ РФ → MOEX ISS (бенчмарки) → пересчёт метрик
-./scripts/dev.ps1 recompute    # пересчёт метрик без сети
+./scripts/dev.ps1 sync-issuers # ИНН по ОГРН (ЕГРЮЛ) + БФО (ГИР БО) → метрики и риски (-Limit 15)
+./scripts/dev.ps1 recompute    # пересчёт метрик и рисков без сети
 ./scripts/dev.ps1 check        # ruff + mypy + pytest + tsc --noEmit + eslint
 ./scripts/dev.ps1 check -WithBuild   # + next build
 ./scripts/dev.ps1 gen-api      # openapi.json -> TS-типы
 ./scripts/dev.ps1 status       # контейнеры, порты, количество строк в таблицах
 ./scripts/dev.ps1 reset        # пересоздать окружение с нуля
-cd frontend; npm run ui:check  # UI smoke-проверка в headless Chrome (55 проверок)
+cd frontend; npm run ui:check  # UI smoke-проверка в headless Chrome (99 проверок)
 ```
 
 ## Документация
@@ -205,17 +219,22 @@ cd frontend; npm run ui:check  # UI smoke-проверка в headless Chrome (5
 - [`docs/domain-glossary.md`](docs/domain-glossary.md) — термины ЦФА и имена полей в коде;
 - [`docs/project-status.md`](docs/project-status.md) — что готово, что дальше;
 - [`docs/adr/`](docs/adr) — архитектурные решения (монолит, тонкий Next.js, Decimal,
-  материализация метрик, живые коннекторы ОИС и PDF в Raw);
+  материализация метрик, живые коннекторы ОИС и PDF в Raw, БФО ГИР БО и риск-скоринг);
 - [`.clinerules/`](.clinerules) — обязательные правила для разработки.
 
 ## Ограничения текущего этапа
 
 - ЦФА Хаб не публикует параметры выпуска: такие выпуски сохраняются со статусом
-  `needs_extraction` (доходность `null`) до разбора PDF на этапе 2В;
-- у части выпусков Токеона нет ИНН — карточка эмитента и бенчмарк появятся после
-  сопоставления (ИНН извлекается из PDF/ЕГРЮЛ на этапе 2В);
+  `needs_extraction` (доходность `null`) до разбора PDF; 11 живых выпусков пока без
+  купонного календаря — их добивает LLM-экстрактор/OCR на следующем этапе;
+- у части выпусков Токеона нет ИНН — он извлекается из PDF, а для выпусков ЦФА Хаб
+  восстанавливается по ОГРН через ЕГРЮЛ (`sync-issuers`);
+- БФО в ГИР БО публикуется не для всех: банки и публичные эмитенты сдают отчётность
+  по форме Банка России — для них это информационное примечание, а не риск, а
+  нераскрытые строки баланса показываются как `—` (никогда `0`);
 - облигации MOEX сопоставляются по ИНН из поиска ISS (в выгрузке доски ИНН нет);
-- синхронизация данных запускается вручную (`sync-market`, `sync-ois`), планировщик — 2В;
+- синхронизация данных запускается вручную (`sync-market`, `sync-ois`,
+  `extract-pdfs`, `sync-issuers`), планировщик — этап 3;
 - `issue_metrics` хранит текущий срез, истории доходностей пока нет;
 - `FileStorage` реализован только для локальной папки.
 

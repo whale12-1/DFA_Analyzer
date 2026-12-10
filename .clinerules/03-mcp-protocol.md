@@ -94,7 +94,10 @@ select lower('СЕВЕРСТАЛЬ');               -- северсталь
 5. блок облигаций MOEX: тикер, YTM, погашение, ликвидность (оборот/сделки),
    время обновления, подсветка выбранного бенчмарка и отметка «не торгуется»;
 6. `generateMetadata` работает: в `<title>` — имя эмитента (проверяется через
-   `browser_snapshot` или `curl` HTML).
+   `browser_snapshot` или `curl` HTML);
+7. блоки ГИР БО: структурированные `risk_factors` с серьёзностью, `debt_spiral`
+   с объёмом активных ЦФА, коэффициенты (`financial_ratios`), таблица БФО по
+   годам, `—` вместо любого `null`.
 
 **Правила:**
 
@@ -106,7 +109,7 @@ select lower('СЕВЕРСТАЛЬ');               -- северсталь
 проверку из репозитория:
 
 ```powershell
-cd frontend; npm run ui:check      # headless Chrome через Playwright, 34 проверки
+cd frontend; npm run ui:check      # headless Chrome через Playwright, 99 проверок
 ```
 
 Скрипт `frontend/scripts/ui-check.mjs` проверяет рендер данных из БД, сортировку,

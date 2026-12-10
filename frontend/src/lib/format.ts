@@ -6,7 +6,7 @@
  * только приводят их к человекочитаемому виду для ru-RU.
  */
 
-import type { CouponType, PremiumClass, RiskLevel } from "@/lib/api";
+import type { CouponType, PremiumClass, RiskLevel, RiskSeverity } from "@/lib/api";
 
 const moneyFormatter = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 0,
@@ -65,12 +65,28 @@ export function formatPercent(value: string | null | undefined, withSign = false
   return `${sign}${percentFormatter.format(parsed)}%`;
 }
 
-export function formatoRatio(value: string | null | undefined): string {
+/**
+ * Множитель («x») — коэффициенты долговой нагрузки и покрытия.
+ * Пример: `"13.6902"` → `13,69×`. `null` остаётся `—`, а не `0`.
+ */
+export function formatRatio(value: string | null | undefined): string {
   const parsed = toNumber(value);
   if (parsed === null) {
     return "—";
   }
-  return `${percentFormatter.format(parsed)}%`;
+  return `${percentFormatter.format(parsed)}×`;
+}
+
+/**
+ * Доля `0..1` → проценты. Умножение на 100 — только приведение к читаемому
+ * виду: сам коэффициент посчитан на backend в `Decimal`.
+ */
+export function formatShare(value: string | null | undefined): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  return `${percentFormatter.format(parsed * 100)}%`;
 }
 
 export function formatBps(value: string | null | undefined): string {
@@ -129,6 +145,30 @@ export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = {
   high: "Высокий",
 };
 
+/** Серьёзность одного фактора объяснимого скоринга (не путать с итоговым `risk_level`). */
+export const RISK_SEVERITY_LABELS: Record<RiskSeverity, string> = {
+  high: "Высокая",
+  medium: "Средняя",
+  low: "Низкая",
+  info: "Инфо",
+};
+
+/** Источник годовой отчётности эмитента (`issuer_financials.source`). */
+export const FINANCIAL_SOURCE_LABELS: Record<string, string> = {
+  girbo: "ГИР БО",
+};
+
+/**
+ * Подпись источника отчётности: `girbo` — официальная БФО ФНС, `null` — демо-seed.
+ * Неизвестный источник показывается как есть, без догадок.
+ */
+export function financialSourceLabel(source: string | null | undefined): string {
+  if (!source) {
+    return "Демо";
+  }
+  return FINANCIAL_SOURCE_LABELS[source] ?? source;
+}
+
 export const PREMIUM_LABELS: Record<PremiumClass, string> = {
   critical_premium: "Критическая премия",
   high_premium: "Высокая премия",
@@ -151,6 +191,8 @@ export const SYNC_SOURCE_LABELS: Record<string, string> = {
   ois_cfahub: "ОИС ЦФА Хаб",
   moex_issuer_link: "ИНН эмитентов (MOEX)",
   pdf_extraction: "Разбор PDF решений",
+  girbo: "БФО ФНС (ГИР БО)",
+  egrul: "ЕГРЮЛ (ИНН по ОГРН)",
 };
 
 export const EXTRACTION_STATUS_LABELS: Record<string, string> = {

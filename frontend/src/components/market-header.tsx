@@ -28,7 +28,7 @@ export async function MarketHeader() {
   return (
     <section
       aria-label="Рыночные данные"
-      className="grid gap-3 rounded-lg border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid gap-3 rounded-lg border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-5"
     >
       <div className="flex flex-col gap-0.5">
         <span className="text-xs tracking-wide text-muted uppercase">Ключевая ставка ЦБ</span>
@@ -47,6 +47,21 @@ export async function MarketHeader() {
         </span>
         <span className="text-xs text-muted">
           {meta.ofz_curve_date ? `на ${formatDate(meta.ofz_curve_date)}` : "нет данных"}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-0.5">
+        <span className="text-xs tracking-wide text-muted uppercase">БФО ФНС (ГИР БО)</span>
+        <span className="tabular text-lg font-semibold text-foreground">
+          {meta.issuers_with_financials_count}
+        </span>
+        <span className="text-xs text-muted">
+          эмитентов с отчётностью ·{" "}
+          {meta.last_girbo_sync
+            ? `${SYNC_STATUS_LABELS[meta.last_girbo_sync.status] ?? meta.last_girbo_sync.status} ${formatDateTime(
+                meta.last_girbo_sync.finished_at ?? meta.last_girbo_sync.started_at,
+              )}`
+            : "синхронизаций не было"}
         </span>
       </div>
 

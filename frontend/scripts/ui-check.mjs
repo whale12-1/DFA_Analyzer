@@ -1,8 +1,11 @@
 /**
- * Smoke-проверка UI в headless Chrome: рыночная шапка, скринер с серверной
- * сортировкой/пагинацией, переключатель источника данных (Все / Живые ОИС / Демо),
- * бейджи «Демо» и «Ждёт разбора PDF», ссылки на PDF «Решение о выпуске» и страницу
- * ОИС, карточка эмитента и отсутствие ошибок в консоли браузера.
+ * Smoke-проверка UI в headless Chrome: рыночная шапка (ставка ЦБ, кривая ОФЗ,
+ * отчётность ГИР БО), скринер с серверной сортировкой/пагинацией, переключатель
+ * источника данных (Все / Живые ОИС / Демо), бейджи «Демо» и «Ждёт разбора PDF»,
+ * ссылки на PDF «Решение о выпуске» и страницу ОИС, «рентген» эмитента на живых
+ * данных ГИР БО (светофор, структурированные факторы, долговая спираль,
+ * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), карточка выпуска
+ * и отсутствие ошибок в консоли браузера.
  *
  * Запуск: npm run ui:check (нужны запущенные backend :8000 и frontend :3000).
  */
@@ -60,6 +63,17 @@ check("шапка: значение ставки из API", /ключевая с
 check("шапка: кривая ОФЗ", /кривая офз\s*\d+ точек/i.test(bodyText));
 check("шапка: статус синхронизации", bodyText.includes("Пересчёт метрик"));
 check("шапка: счётчики живых/демо/ждут PDF", /живых\s*\d+\s*·\s*демо\s*\d+/.test(bodyText));
+check("шапка: индикатор отчётности ГИР БО", /БФО ФНС \(ГИР БО\)/.test(bodyText));
+check(
+  "шапка: число эмитентов с отчётностью ГИР БО",
+  /БФО ФНС \(ГИР БО\)\s*\d+\s*эмитентов с отчётностью/.test(bodyText),
+  firstMatch(bodyText, /БФО ФНС \(ГИР БО\)\s*\d+\s*эмитентов с отчётностью/),
+);
+check(
+  "шапка: время синхронизации ГИР БО",
+  /эмитентов с отчётностью\s*·\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
+  firstMatch(bodyText, /эмитентов с отчётностью[^\n]*/),
+);
 check("скринер: колонка «Спред к ОФЗ»", /спред к офз/i.test(bodyText));
 check("скринер: колонка «Документы»", /документы/i.test(bodyText));
 check("скринер: премия в базисных пунктах", bodyText.includes("б.п."));
@@ -271,7 +285,110 @@ check(
   highRiskBody.includes("Ритейл Факторинг") && highRiskBody.toLowerCase().includes("высок"),
 );
 
-// --- 11. 404 для отсутствующего в базе ИНН ---------------------------------
+// --- 11. «Рентген» эмитента на живых данных ГИР БО ------------------------
+// ООО «ТАЛЬВЕН» (9715335241) — единственный живой эмитент уровня `high`
+// с загруженной БФО: светофор, структурированные факторы, спираль, коэффициенты.
+await page.goto("http://localhost:3000/issuers/9715335241", { waitUntil: "networkidle" });
+const talvenBody = await page.innerText("body");
+const talvenTitle = await page.title();
+check("Тальвен: SEO-заголовок с ИНН", talvenTitle.includes("ИНН"), talvenTitle);
+check("Тальвен: итоговый «светофор» — высокий риск", talvenBody.includes("Высокий"));
+check(
+  "Тальвен: структурированные факторы риска (code + title + detail)",
+  talvenBody.includes("leverage_critical") &&
+    talvenBody.includes("debt_to_revenue_critical") &&
+    talvenBody.includes("dfa_volume_high") &&
+    talvenBody.includes("Критическая долговая нагрузка"),
+);
+const talvenHighBadges = await page.getByTitle("Серьёзность фактора: высокая").count();
+check("Тальвен: бейджи серьёзности high", talvenHighBadges >= 2, `badges=${talvenHighBadges}`);
+check(
+  "Тальвен: информационный фактор с нейтральной серьёзностью",
+  (await page.getByTitle("Серьёзность фактора: инфо").count()) >= 1,
+);
+check("Тальвен: блок «Долговая спираль и нагрузка ЦФА»", /долговая спираль/i.test(talvenBody));
+check(
+  "Тальвен: заявленный объём активных ЦФА",
+  /10\s*млрд\s*₽/.test(talvenBody) && /10\s*000\s*000\s*000\s*₽/.test(talvenBody),
+  firstMatch(talvenBody, /10\s*млрд\s*₽/),
+);
+check(
+  "Тальвен: сигнал спирали с расшифровкой",
+  talvenBody.includes("Объём ЦФА высок относительно бизнеса") &&
+    talvenBody.includes("dfa_volume_high"),
+);
+check("Тальвен: коэффициент долг/капитал = 13,69", talvenBody.includes("13,69"));
+check("Тальвен: коэффициент долг/выручка = 7,55", talvenBody.includes("7,55"));
+check(
+  "Тальвен: динамика выручки и прибыли год к году",
+  /Динамика выручки/i.test(talvenBody) && /Динамика чистой прибыли/i.test(talvenBody),
+  firstMatch(talvenBody, /Динамика чистой прибыли[^\n]*\n?[^\n]*/),
+);
+
+const talvenFin = await page
+  .locator('section[aria-label="Годовая бухгалтерская отчётность (ГИР БО)"]')
+  .innerText();
+check(
+  "Тальвен: таблица БФО по годам 2025/2024/2023",
+  ["2025", "2024", "2023"].every((year) => new RegExp(`^${year}\\b`, "m").test(talvenFin)),
+);
+check(
+  "Тальвен: расшифровка краткосрочного и долгосрочного долга",
+  talvenFin.includes("кратк.") && talvenFin.includes("долгоср."),
+);
+check("Тальвен: источник отчётности ГИР БО", talvenFin.includes("ГИР БО"));
+check(
+  "Тальвен: дата обновления отчётности",
+  /\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}/.test(talvenFin),
+  firstMatch(talvenFin, /\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}/),
+);
+
+// ПАО «СмартТехГрупп» (9704168849): часть строк баланса в ГИР БО не раскрыта —
+// такие поля обязаны показываться как «—», а не как 0.
+await page.goto("http://localhost:3000/issuers/9704168849", { waitUntil: "networkidle" });
+const stgFin = await page
+  .locator('section[aria-label="Годовая бухгалтерская отчётность (ГИР БО)"]')
+  .innerText();
+const stgDashes = (stgFin.match(/—/g) ?? []).length;
+check(
+  "СмартТехГрупп: «—» вместо нераскрытых строк баланса",
+  stgDashes >= 3 && /^2024\b.*—/m.test(stgFin) && /^2023\b.*—/m.test(stgFin),
+  `dashes=${stgDashes}`,
+);
+
+// АО «АБ «РОССИЯ» (7831000122) — банк без БФО в ГИР БО: карточка не падает,
+// вместо `high` — информационный фактор и понятная заглушка коэффициентов.
+const bankResponse = await page.goto("http://localhost:3000/issuers/7831000122", {
+  waitUntil: "networkidle",
+});
+const bankBody = await page.innerText("body");
+const bankTitle = await page.title();
+check(
+  "АБ «Россия»: карточка открывается без падения",
+  bankResponse?.status() === 200,
+  `status=${bankResponse?.status()}`,
+);
+check("АБ «Россия»: заголовок с именем и ИНН", bankTitle.includes("РОССИЯ") && bankTitle.includes("ИНН"), bankTitle);
+check(
+  "АБ «Россия»: уровень риска не high",
+  bankBody.includes("Низкий") && !bankBody.includes("Высокий"),
+);
+check(
+  "АБ «Россия»: информационный фактор вместо high",
+  bankBody.includes("financials_not_disclosed_bank") &&
+    (await page.getByTitle("Серьёзность фактора: высокая").count()) === 0,
+);
+check(
+  "АБ «Россия»: заглушка отсутствия БФО",
+  /отчётность в ГИР БО не опубликована/i.test(bankBody) &&
+    /сдают отчётность по форме Банка России/i.test(bankBody),
+);
+check(
+  "АБ «Россия»: спокойная плашка по долговой спирали",
+  /Признаков долговой спирали по выпускам ЦФА не выявлено/.test(bankBody),
+);
+
+// --- 12. 404 для отсутствующего в базе ИНН ---------------------------------
 const notFoundResponse = await page.goto("http://localhost:3000/issuers/7707083893", {
   waitUntil: "networkidle",
 });
@@ -290,7 +407,7 @@ check(
   `status=${invalidInnResponse?.status()}`,
 );
 
-// --- 12. Карточка выпуска: оговорки из PDF, график выплат, бейджи ----------
+// --- 13. Карточка выпуска: оговорки из PDF, график выплат, бейджи ----------
 const liveResponse = await context.request.get(`${apiBase}/api/v1/issues?data_scope=live&limit=50`);
 const liveIssues = await liveResponse.json();
 const issueWithFlags = liveIssues.items.find((item) => item.has_call_option || item.has_collateral);
@@ -392,7 +509,7 @@ check(
   `status=${issueNotFound?.status()}`,
 );
 
-// --- 13. Консоль браузера --------------------------------------------------
+// --- 14. Консоль браузера --------------------------------------------------
 check(
   "консоль браузера без ошибок",
   consoleErrors.length === 0 && pageErrors.length === 0,

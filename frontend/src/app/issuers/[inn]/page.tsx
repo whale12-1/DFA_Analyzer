@@ -3,17 +3,19 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RiskBadge } from "@/components/badges";
 import { IssuesTable } from "@/components/issues-table";
+import { DebtSpiralPanel } from "@/components/issuer-debt-spiral";
+import { FinancialRatiosGrid, FinancialsTable } from "@/components/issuer-financials";
+import { RiskAnalysis } from "@/components/issuer-risk";
 import { MarketHeader } from "@/components/market-header";
 import { fetchIssuer, type IssuerCardResponse } from "@/lib/api";
 import {
   LIQUIDITY_LABELS,
   RISK_LEVEL_LABELS,
+  financialSourceLabel,
   formatDate,
   formatDateTime,
-  formatMoney,
   formatMoneyCompact,
   formatPercent,
-  formatoRatio,
 } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -77,6 +79,8 @@ export default async function IssuerPage({ params }: PageProps) {
   }
 
   const latestFinancials = issuer.financials.at(0);
+  const riskFactors = issuer.risk_factors ?? [];
+  const riskReasons = issuer.risk_reasons ?? issuer.risk_assessment.reasons;
 
   return (
     <article className="flex flex-col gap-6">
@@ -109,94 +113,29 @@ export default async function IssuerPage({ params }: PageProps) {
         </div>
 
         {latestFinancials ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-md bg-surface-muted p-3">
-              <div className="text-xs text-muted">Выручка ({latestFinancials.year})</div>
-              <div className="tabular text-base font-semibold">
-                {formatMoneyCompact(latestFinancials.revenue)}
-              </div>
-            </div>
-            <div className="rounded-md bg-surface-muted p-3">
-              <div className="text-xs text-muted">Чистая прибыль</div>
-              <div className="tabular text-base font-semibold">
-                {formatMoneyCompact(latestFinancials.net_profit)}
-              </div>
-            </div>
-            <div className="rounded-md bg-surface-muted p-3">
-              <div className="text-xs text-muted">Долг / капитал</div>
-              <div className="tabular text-base font-semibold">
-                {formatoRatio(latestFinancials.debt_to_equity)}
-              </div>
-            </div>
-            <div className="rounded-md bg-surface-muted p-3">
-              <div className="text-xs text-muted">Рентабельность по ЧП</div>
-              <div className="tabular text-base font-semibold">
-                {formatoRatio(latestFinancials.net_margin_percent)}
-              </div>
-            </div>
-          </div>
-        ) : null}
+          <p className="text-xs text-muted">
+            Последняя отчётность: {financialSourceLabel(latestFinancials.source)} за{" "}
+            {latestFinancials.year} · загружена {formatDateTime(latestFinancials.fetched_at)}
+          </p>
+        ) : (
+          <p className="text-xs text-muted">
+            Годовая бухгалтерская отчётность в ГИР БО не загружена.
+          </p>
+        )}
       </header>
 
-      <section className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-lg border border-line bg-surface p-4">
-          <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-            Факторы риска
-          </h2>
-          {issuer.risk_assessment.reasons.length === 0 ? (
-            <p className="mt-2 text-sm text-muted">
-              Существенных факторов риска по правилам скоринга не выявлено.
-            </p>
-          ) : (
-            <ul className="mt-2 flex flex-col gap-1.5 text-sm">
-              {issuer.risk_assessment.reasons.map((reason) => (
-                <li key={reason} className="flex gap-2">
-                  <span aria-hidden="true" className="text-muted">
-                    •
-                  </span>
-                  <span>{reason}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-3 text-xs text-muted">
-            Правила и пороги описаны в <code>docs/domain-glossary.md</code>. Уровень риска
-            пересчитывается на каждый запрос из актуальных финансовых данных.
-          </p>
-        </div>
+      <RiskAnalysis
+        level={issuer.risk_level}
+        score={issuer.risk_assessment.score}
+        factors={riskFactors}
+        reasons={riskReasons}
+      />
 
-        <div className="rounded-lg border border-line bg-surface p-4">
-          <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-            Финансовые показатели (ГИР БО)
-          </h2>
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full min-w-[460px] text-sm">
-              <thead>
-                <tr className="text-left text-xs text-muted uppercase">
-                  <th className="py-1 pr-3 font-semibold">Год</th>
-                  <th className="py-1 pr-3 font-semibold">Выручка</th>
-                  <th className="py-1 pr-3 font-semibold">ЧП</th>
-                  <th className="py-1 pr-3 font-semibold">Долг</th>
-                  <th className="py-1 pr-3 font-semibold">Капитал</th>
-                  <th className="py-1 font-semibold">Иски</th>
-                </tr>
-              </thead>
-              <tbody>
-                {issuer.financials.map((item) => (
-                  <tr key={item.year} className="border-t border-line">
-                    <td className="tabular py-1.5 pr-3">{item.year}</td>
-                    <td className="tabular py-1.5 pr-3">{formatMoney(item.revenue)}</td>
-                    <td className="tabular py-1.5 pr-3">{formatMoney(item.net_profit)}</td>
-                    <td className="tabular py-1.5 pr-3">{formatMoney(item.total_debt)}</td>
-                    <td className="tabular py-1.5 pr-3">{formatMoney(item.equity)}</td>
-                    <td className="tabular py-1.5">{formatMoney(item.active_lawsuits_sum)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+      <DebtSpiralPanel debtSpiral={issuer.debt_spiral} />
+
+      <FinancialRatiosGrid ratios={issuer.financial_ratios} />
+
+      <FinancialsTable items={issuer.financials} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">

@@ -3,8 +3,21 @@
  * Никакой логики расчётов — только визуализация значений из API.
  */
 
-import type { CouponType, ExtractionStatus, PremiumClass, RiskLevel } from "@/lib/api";
-import { COUPON_TYPE_LABELS, EXTRACTION_STATUS_LABELS, PREMIUM_LABELS, RISK_LEVEL_LABELS, toNumber } from "@/lib/format";
+import type {
+  CouponType,
+  ExtractionStatus,
+  PremiumClass,
+  RiskLevel,
+  RiskSeverity,
+} from "@/lib/api";
+import {
+  COUPON_TYPE_LABELS,
+  EXTRACTION_STATUS_LABELS,
+  PREMIUM_LABELS,
+  RISK_LEVEL_LABELS,
+  RISK_SEVERITY_LABELS,
+  toNumber,
+} from "@/lib/format";
 
 const RISK_STYLES: Record<RiskLevel, string> = {
   low: "bg-risk-low-bg text-risk-low ring-risk-low/30",
@@ -20,6 +33,32 @@ export function RiskBadge({ level, compact = false }: { level: RiskLevel; compac
     >
       <span aria-hidden="true">●</span>
       {compact ? RISK_LEVEL_LABELS[level].slice(0, 1) : RISK_LEVEL_LABELS[level]}
+    </span>
+  );
+}
+
+const SEVERITY_STYLES: Record<RiskSeverity, string> = {
+  high: "bg-risk-high-bg text-risk-high ring-risk-high/30",
+  medium: "bg-risk-medium-bg text-risk-medium ring-risk-medium/30",
+  low: "bg-risk-low-bg text-risk-low ring-risk-low/30",
+  info: "bg-surface-muted text-muted ring-line",
+};
+
+/**
+ * Серьёзность отдельного фактора риска: `high` — красный, `medium` — янтарный,
+ * `low` — зелёный, `info` — нейтральный. Это подпись фактора, а не итоговый
+ * уровень эмитента (для него — `RiskBadge`).
+ */
+export function SeverityBadge({ severity }: { severity: RiskSeverity | null | undefined }) {
+  if (!severity) {
+    return null;
+  }
+  return (
+    <span
+      className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${SEVERITY_STYLES[severity]}`}
+      title={`Серьёзность фактора: ${RISK_SEVERITY_LABELS[severity].toLowerCase()}`}
+    >
+      {RISK_SEVERITY_LABELS[severity]}
     </span>
   );
 }
