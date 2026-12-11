@@ -8,6 +8,7 @@ from db.models.issuer import Issuer, IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
+from db.models.rating import IssuerRating
 from db.models.raw import RawDocument
 from db.models.sync import SyncRun
 
@@ -18,6 +19,7 @@ __all__ = [
     "IssueMetrics",
     "Issuer",
     "IssuerFinancial",
+    "IssuerRating",
     "MoexBond",
     "OfzYieldCurve",
     "RawDocument",

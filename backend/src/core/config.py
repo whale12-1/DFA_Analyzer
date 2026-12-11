@@ -76,6 +76,15 @@ class Settings(BaseSettings):
     ois_sync_limit: int = 15
     #: Вежливая пауза между запросами к ГИР БО ФНС (`sync-issuers`), секунды.
     girbo_request_pause_seconds: float = 0.5
+    #: Вежливая пауза между запросами к реестрам рейтинговых агентств
+    #: (`sync-ratings`), секунды: АКРА и Эксперт РА не любят частые запросы.
+    ratings_request_pause_seconds: float = 1.0
+    #: Дополнительный CA-bundle для источников рейтингов. `acra-ratings.ru`
+    #: отдаёт неполную TLS-цепочку (без промежуточного сертификата GlobalSign),
+    #: поэтому проверка TLS требует этого файла; `raexpert.ru` проходит и без него.
+    ratings_http_ca_bundle: Path | None = Path(
+        "backend/certs/globalsign_gcc_r46_ov_tls_ca_2025.pem"
+    )
 
     # --- Финансовые константы (используются в расчётах и подписях UI) ---
     ndfl_base_rate: Decimal = Decimal("0.13")
@@ -101,6 +110,20 @@ class Settings(BaseSettings):
     def resolved_market_ca_bundle(self) -> Path | None:
         """Абсолютный путь к дополнительному CA-bundle (если задан и существует)."""
         bundle = self.market_http_ca_bundle
+        if bundle is None:
+            return None
+        path = bundle if bundle.is_absolute() else (REPO_ROOT / bundle)
+        return path if path.is_file() else None
+
+    @property
+    def resolved_ratings_ca_bundle(self) -> Path | None:
+        """Абсолютный путь к CA-bundle источников рейтингов (если файл есть).
+
+        Отдельная настройка, потому что требования разные: `iss.moex.com`
+        нужен корневой сертификат Минцифры, а `acra-ratings.ru` — промежуточный
+        сертификат GlobalSign (свой корень уже есть в `certifi`).
+        """
+        bundle = self.ratings_http_ca_bundle
         if bundle is None:
             return None
         path = bundle if bundle.is_absolute() else (REPO_ROOT / bundle)

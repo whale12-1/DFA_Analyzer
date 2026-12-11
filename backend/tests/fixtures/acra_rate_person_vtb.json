@@ -1,0 +1,74 @@
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "type": "row",
+        "title": "БАНК ВТБ (ПАО)",
+        "info": [
+          {
+            "ratePerson": {
+              "type": "ratePerson",
+              "value": {
+                "title": "БАНК ВТБ (ПАО)",
+                "id": "87331",
+                "url": "/ratings/issuers/365/"
+              }
+            },
+            "rate": {
+              "type": "rate",
+              "value": {
+                "id": "18483",
+                "sca_id": "18487",
+                "scale": "106",
+                "title": "AAA(RU)",
+                "rating_scale": "Национальная рейтинговая шкала",
+                "rating_scale_id": "106",
+                "action_type": "AF",
+                "action_name": "Подтвержден",
+                "action_icon": "check",
+                "forecast": "Стабильный",
+                "forecast_id": "STA",
+                "is_withdrawn": false,
+                "rate_type": "Credit Rating",
+                "methodology": null
+              }
+            },
+            "sector": {
+              "type": "sector",
+              "value": {
+                "title": "Кредитные организации",
+                "id": "banks",
+                "have_active_type": "0"
+              }
+            },
+            "pressRelease": {
+              "type": "pressRelease",
+              "value": {
+                "date": "18 авг 2026",
+                "timestamp": 1787045480,
+                "url": "/press-releases/7191/",
+                "id": "203776"
+              }
+            },
+            "emission": {
+              "type": "emission",
+              "value": {
+                "title": null,
+                "code": null,
+                "id": null,
+                "url": null,
+                "isin": null,
+                "series": "",
+                "other_id": null,
+                "type": ""
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "total": 1,
+    "count_pages": 1
+  }
+}

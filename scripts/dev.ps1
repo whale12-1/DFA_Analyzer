@@ -14,6 +14,8 @@
     sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ) + PDF решений
                + ИНН + метрики (-Source spbexchange,vtb — только выбранные площадки)
     sync-issuers — ИНН по ОГРН + годовая бухотчётность ФНС (ГИР БО) в issuer_financials
+    sync-ratings — кредитные рейтинги АКРА и Эксперт РА в issuer_ratings
+               (-Source acra,raexpert — выбранные агентства, -Limit 15)
     extract-pdfs — разбор PDF «Решений о выпуске» (PyMuPDF, локально) + метрики
     recompute — пересчёт метрик выпусков и рисков эмитентов без сетевых запросов
     backend  — запустить API (uvicorn --reload) на BACKEND_PORT
@@ -33,6 +35,8 @@
     ./scripts/dev.ps1 sync-ois -Limit 15
     ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
     ./scripts/dev.ps1 sync-issuers -Limit 0
+    ./scripts/dev.ps1 sync-ratings -Limit 0
+    ./scripts/dev.ps1 sync-ratings -Source acra -Limit 15
     ./scripts/dev.ps1 extract-pdfs -Limit 0
     ./scripts/dev.ps1 check -WithBuild
     ./scripts/dev.ps1 test -TestArgs "tests/unit/test_xirr.py -q"
@@ -41,7 +45,8 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet(
-        'infra', 'migrate', 'seed', 'sync-market', 'sync-ois', 'sync-issuers', 'extract-pdfs',
+        'infra', 'migrate', 'seed', 'sync-market', 'sync-ois', 'sync-issuers', 'sync-ratings',
+        'extract-pdfs',
         'recompute', 'backend', 'frontend', 'gen-api', 'check', 'test', 'lint', 'format',
         'reset', 'status', 'help'
     )]
@@ -187,6 +192,21 @@ function Invoke-SyncIssuers {
     Invoke-Checked "Синхронизация эмитентов и бухотчётности ГИР БО (limit=$Limit, 0 = все эмитенты)" {
         Push-Location $BackendDir
         try { uv run python -m scripts.sync_issuers --limit $Limit } finally { Pop-Location }
+    }
+}
+
+function Invoke-SyncRatings {
+    Import-DotEnv
+    $sourceArg = ''
+    $hint = 'АКРА + Эксперт РА'
+    if ($Source.Count -gt 0) {
+        $slugs = ($Source -join ',')
+        $sourceArg = " --source $slugs"
+        $hint = $slugs
+    }
+    Invoke-Checked "Синхронизация кредитных рейтингов ($hint, limit=$Limit, 0 = все эмитенты)" {
+        Push-Location $BackendDir
+        try { Invoke-Expression "uv run python -m scripts.sync_ratings --limit $Limit$sourceArg" } finally { Pop-Location }
     }
 }
 
@@ -365,6 +385,9 @@ DFA Analyzer — команды разработки
                                 (-Source spbexchange,vtb,atomyze — только эти площадки)
   ./scripts/dev.ps1 sync-issuers  ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
                                 (-Limit 15 по умолчанию, 0 = все эмитенты)
+  ./scripts/dev.ps1 sync-ratings  кредитные рейтинги АКРА и Эксперт РА -> issuer_ratings
+                                (-Limit 15 по умолчанию, 0 = все эмитенты)
+                                (-Source acra,raexpert — только эти агентства)
   ./scripts/dev.ps1 extract-pdfs  разбор PDF решений (PyMuPDF, офлайн) + метрики
                                 (-Limit 0 = все, -Force = переразобрать всё)
   ./scripts/dev.ps1 recompute   пересчёт метрик и рисков эмитентов (без сети)
@@ -390,6 +413,7 @@ switch ($Command) {
     'sync-market' { Invoke-SyncMarket }
     'sync-ois' { Invoke-SyncOis }
     'sync-issuers' { Invoke-SyncIssuers }
+    'sync-ratings' { Invoke-SyncRatings }
     'extract-pdfs' { Invoke-ExtractPdfs }
     'recompute' { Invoke-Recompute }
     'backend' { Invoke-Backend }

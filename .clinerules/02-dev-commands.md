@@ -12,6 +12,7 @@ Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 seed             # идемпотентные демо-данные + fallback рынка
 ./scripts/dev.ps1 sync-ois         # ОИС (Токеон, ЦФА Хаб) → PDF → ИНН → метрики
 ./scripts/dev.ps1 sync-issuers     # ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
+./scripts/dev.ps1 sync-ratings     # кредитные рейтинги АКРА и Эксперт РА
 ./scripts/dev.ps1 sync-market      # ЦБ РФ → MOEX ISS → пересчёт метрик
 ./scripts/dev.ps1 extract-pdfs     # разбор PDF «Решений о выпуске» (PyMuPDF) → метрики
 ./scripts/dev.ps1 recompute        # метрики выпусков + риски эмитентов (без сети)
@@ -20,8 +21,8 @@ Copy-Item .env.example .env        # один раз
 ```
 
 `dev.ps1` поддерживает: `infra`, `migrate`, `seed`, `sync-market`, `sync-ois`,
-`sync-issuers`, `extract-pdfs`, `recompute`, `backend`, `frontend`, `gen-api`,
-`check`, `test`, `lint`, `format`, `reset`, `status`, `help`.
+`sync-issuers`, `sync-ratings`, `extract-pdfs`, `recompute`, `backend`, `frontend`,
+`gen-api`, `check`, `test`, `lint`, `format`, `reset`, `status`, `help`.
 
 `sync-issuers` — официальная бухотчётность ФНС: восстановление ИНН по ОГРН
 (ГИР БО `bo.nalog.gov.ru` + ЕГРЮЛ `egrul.nalog.ru`) и загрузка годовой БФО в
@@ -29,6 +30,20 @@ Copy-Item .env.example .env        # один раз
 ГИР БО переводятся из тысяч рублей в рубли). Пауза между запросами —
 `GIRBO_REQUEST_PAUSE_SECONDS` (по умолчанию 0.5 с). Эквивалент без PowerShell:
 `cd backend; uv run python -m scripts.sync_issuers --limit 0`.
+
+`sync-ratings` — актуальные кредитные рейтинги живых эмитентов (`is_demo=false`,
+валидный ИНН) из официальных реестров **АКРА** и **Эксперт РА** в таблицу
+`issuer_ratings` (идемпотентный upsert по `(issuer_inn, agency)`, сырые ответы —
+в `raw_documents`). Принимает `-Limit N` (`0` — все эмитенты) и `-Source`
+(`acra`, `raexpert`; по умолчанию оба). АКРА ищется **строго по ИНН** (её AJAX-поиск
+принимает ИНН), Эксперт РА — по названию с обязательной сверкой ИНН в карточке
+компании. Каждое агентство — отдельный шаг `sync_runs` (`ratings_acra`,
+`ratings_raexpert`). Эквивалент без PowerShell:
+
+```powershell
+cd backend; uv run python -m scripts.sync_ratings --limit 0
+cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15
+```
 
 `sync-ois` принимает `-Limit N` (по умолчанию 15, `0` — без лимита) и передаёт
 его в Python CLI `python -m scripts.sync_ois --limit N`. Прогон идемпотентен:
@@ -107,6 +122,8 @@ cd ..
 | Синхронизация ОИС Атомайз (JSON-каталог + zip-решения) | `cd backend; uv run python -m scripts.sync_ois --source atomyze --limit 15` |
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
+| Синхронизация кредитных рейтингов (АКРА + Эксперт РА) | `cd backend; uv run python -m scripts.sync_ratings --limit 0` |
+| Рейтинги только одного агентства | `cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
@@ -165,6 +182,16 @@ cd ..
    Этот же bundle используется живыми коннекторами ОИС (`tokeon.ru`,
    `cfahub.ru`), проверку TLS **не отключайте**. `www.cbr.ru` работает со
    стандартным набором `certifi`.
+   Отдельный случай — `acra-ratings.ru`: сайт отдаёт **неполную** TLS-цепочку
+   (только листовой сертификат, без промежуточного GlobalSign), поэтому для
+   `sync-ratings` нужен `RATINGS_HTTP_CA_BUNDLE`
+   (`backend/certs/globalsign_gcc_r46_ov_tls_ca_2025.pem`, значение по умолчанию).
+   Проверка TLS остаётся включённой; `raexpert.ru` проходит и без этого файла.
+   Сертификат берётся из AIA-ссылки листового сертификата (DER → PEM):
+   `http://secure.globalsign.com/cacert/gsgccr46ovtlsca2025.crt`. Каталог
+   `backend/certs/` в `.gitignore` (сертификаты получаются локально); без файла
+   шаг `ratings_acra` падает с TLS-ошибкой, а данные `ratings_raexpert`
+   сохраняются — агентства изолированы.
 8. **`httpx`, а не `httpx2`.** Коннекторы используют официальный `httpx` (async).
    `starlette.testclient` в установленной версии требует форк `httpx2` и кидает
    deprecation-warning, поэтому smoke-тесты API ходят через

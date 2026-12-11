@@ -133,3 +133,6 @@ class MarketSource(StrEnum):
     PDF_EXTRACTION = "pdf_extraction"
     #: Официальная бухотчётность ФНС — ГИР БО (bo.nalog.gov.ru), этап 2Г.
     GIRBO = "girbo"
+    #: Кредитные рейтинги: официальные реестры АКРА и Эксперт РА (этап 3Б-1).
+    RATINGS_ACRA = "ratings_acra"
+    RATINGS_RAEXPERT = "ratings_raexpert"
