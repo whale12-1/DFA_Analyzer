@@ -7,6 +7,18 @@ import {
   formatPercent,
 } from "@/lib/format";
 
+/** Последний запуск синхронизации в терминах БД (`sync_runs`). */
+type SyncInfo = NonNullable<MarketMetaResponse["last_ratings_acra_sync"]>;
+
+/** Подпись статуса синхронизации: «успешно 11.12.2026, 11:43» или «нет данных». */
+function syncSummary(run: SyncInfo | null | undefined, emptyLabel = "нет данных"): string {
+  if (!run) {
+    return emptyLabel;
+  }
+  const status = SYNC_STATUS_LABELS[run.status] ?? run.status;
+  return `${status} ${formatDateTime(run.finished_at ?? run.started_at)}`;
+}
+
 /**
  * Рыночная шапка: ключевая ставка ЦБ РФ, кривая ОФЗ и статусы синхронизаций.
  *
@@ -28,7 +40,7 @@ export async function MarketHeader() {
   return (
     <section
       aria-label="Рыночные данные"
-      className="grid gap-3 rounded-lg border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-5"
+      className="grid gap-3 rounded-lg border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
     >
       <div className="flex flex-col gap-0.5">
         <span className="text-xs tracking-wide text-muted uppercase">Ключевая ставка ЦБ</span>
@@ -63,6 +75,40 @@ export async function MarketHeader() {
               )}`
             : "синхронизаций не было"}
         </span>
+      </div>
+
+      <div className="flex flex-col gap-0.5">
+        <span className="text-xs tracking-wide text-muted uppercase">Кредитные рейтинги</span>
+        <span className="tabular text-lg font-semibold text-foreground">
+          {meta.issuers_with_ratings_count}
+        </span>
+        <span className="text-xs text-muted">эмитентов с действующим рейтингом</span>
+        <ul className="flex flex-col gap-0.5 text-xs">
+          <li className="flex flex-wrap items-baseline gap-x-1.5">
+            <span className="text-muted">АКРА:</span>
+            <span
+              className={
+                meta.last_ratings_acra_sync?.status === "failed"
+                  ? "font-medium text-risk-high"
+                  : "font-medium text-foreground"
+              }
+            >
+              {syncSummary(meta.last_ratings_acra_sync, "синхронизаций не было")}
+            </span>
+          </li>
+          <li className="flex flex-wrap items-baseline gap-x-1.5">
+            <span className="text-muted">Эксперт РА:</span>
+            <span
+              className={
+                meta.last_ratings_raexpert_sync?.status === "failed"
+                  ? "font-medium text-risk-high"
+                  : "font-medium text-foreground"
+              }
+            >
+              {syncSummary(meta.last_ratings_raexpert_sync, "синхронизаций не было")}
+            </span>
+          </li>
+        </ul>
       </div>
 
       <div className="flex flex-col gap-0.5">

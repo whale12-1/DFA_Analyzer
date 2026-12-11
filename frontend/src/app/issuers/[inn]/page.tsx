@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { RiskBadge } from "@/components/badges";
+import { RatingBadge, RiskBadge } from "@/components/badges";
 import { IssuesTable } from "@/components/issues-table";
 import { DebtSpiralPanel } from "@/components/issuer-debt-spiral";
 import { FinancialRatiosGrid, FinancialsTable } from "@/components/issuer-financials";
+import { IssuerRatingsPanel } from "@/components/issuer-ratings";
 import { RiskAnalysis } from "@/components/issuer-risk";
 import { MarketHeader } from "@/components/market-header";
 import { fetchIssuer, type IssuerCardResponse } from "@/lib/api";
@@ -47,7 +48,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const description =
     `Уровень риска: ${RISK_LEVEL_LABELS[issuer.risk_level].toLowerCase()} ` +
     `(оценка ${issuer.risk_assessment.score}/100). ` +
-    `Кредитный рейтинг: ${issuer.credit_rating ?? "нет"}. ` +
+    `Кредитный рейтинг: ${issuer.best_rating ?? issuer.credit_rating ?? "нет"}. ` +
     `Выпусков ЦФА: ${issuer.issues.length}. ` +
     `Облигации Мосбиржи для сравнения: ${issuer.moex_bonds.length}.`;
 
@@ -67,7 +68,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-function formatRating(rating: string | null): string {
+function formatRating(rating: string | null | undefined): string {
   return rating ?? "рейтинг не присвоен";
 }
 
@@ -81,6 +82,12 @@ export default async function IssuerPage({ params }: PageProps) {
   const latestFinancials = issuer.financials.at(0);
   const riskFactors = issuer.risk_factors ?? [];
   const riskReasons = issuer.risk_reasons ?? issuer.risk_assessment.reasons;
+  const ratings = issuer.ratings ?? [];
+  // Группа качества для бейджа в шапке: берётся из уже готового `ratings[]`,
+  // сравнение кодов — не расчёт, а поиск значения, пришедшего из API.
+  const bestRatingItem = issuer.best_rating
+    ? ratings.find((item) => !item.is_withdrawn && item.rating === issuer.best_rating)
+    : undefined;
 
   return (
     <article className="flex flex-col gap-6">
@@ -101,11 +108,20 @@ export default async function IssuerPage({ params }: PageProps) {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
               <span className="tabular">ИНН {issuer.inn}</span>
               {issuer.ogrn ? <span className="tabular">ОГРН {issuer.ogrn}</span> : null}
-              <span>Рейтинг: {formatRating(issuer.credit_rating)}</span>
+              <span>Рейтинг: {formatRating(issuer.best_rating ?? issuer.credit_rating)}</span>
             </div>
           </div>
           <div className="flex flex-col items-end gap-1">
-            <RiskBadge level={issuer.risk_level} />
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <RiskBadge level={issuer.risk_level} />
+              {issuer.best_rating ? (
+                <RatingBadge
+                  rating={issuer.best_rating}
+                  quality={bestRatingItem?.quality}
+                  title={`Действующий кредитный рейтинг агентств: ${issuer.best_rating}`}
+                />
+              ) : null}
+            </div>
             <span className="text-xs text-muted">
               риск-скоринг: {issuer.risk_assessment.score}/100
             </span>
@@ -123,6 +139,8 @@ export default async function IssuerPage({ params }: PageProps) {
           </p>
         )}
       </header>
+
+      <IssuerRatingsPanel ratings={issuer.ratings} />
 
       <RiskAnalysis
         level={issuer.risk_level}

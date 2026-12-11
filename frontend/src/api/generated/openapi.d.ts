@@ -53,7 +53,7 @@ export interface paths {
         };
         /**
          * Скринер выпусков ЦФА
-         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed.
+         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. В каждой строке — актуальный рейтинг эмитента (`issuer_rating` из реестров АКРА / Эксперт РА). Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed.
          */
         get: operations["list_issues_api_v1_issues_get"];
         put?: never;
@@ -113,7 +113,7 @@ export interface paths {
         };
         /**
          * Карточка эмитента («рентген»)
-         * @description Возвращает эмитента: ИНН/ОГРН, кредитный рейтинг, уровень риска и причины, финансовые показатели по годам (ГИР БО), все выпуски ЦФА с доходностью и облигации Мосбиржи для сравнения спреда.
+         * @description Возвращает эмитента: ИНН/ОГРН, кредитные рейтинги агентств АКРА и Эксперт РА (`ratings[]` с прогнозом, датой действия, признаком отзыва и группой качества, плюс `best_rating` — актуальный рейтинг для бейджа), уровень риска и причины, финансовые показатели по годам (ГИР БО), все выпуски ЦФА с доходностью и облигации Мосбиржи для сравнения спреда.
          */
         get: operations["get_issuer_api_v1_issuers__inn__get"];
         put?: never;
@@ -153,7 +153,7 @@ export interface paths {
         };
         /**
          * Рыночная сводка (шапка UI)
-         * @description Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics / ОИС / pdf_extraction / girbo) и объёмы базы, включая число эмитентов с БФО.
+         * @description Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы последних синхронизаций по источникам (cbr / moex / metrics / ОИС / pdf_extraction / girbo / ratings_acra / ratings_raexpert) и объёмы базы, включая число эмитентов с БФО и с действующим кредитным рейтингом.
          */
         get: operations["get_market_meta_api_v1_meta_market_get"];
         put?: never;
@@ -344,6 +344,11 @@ export interface components {
             issuer_name: string;
             /** Issuer Credit Rating */
             issuer_credit_rating: string | null;
+            /**
+             * Issuer Rating
+             * @description Актуальный действующий рейтинг эмитента (АКРА / Эксперт РА)
+             */
+            issuer_rating?: string | null;
             risk_level: components["schemas"]["RiskLevel"] | null;
             coupon_type: components["schemas"]["CouponType"] | null;
             /** Nominal */
@@ -465,8 +470,16 @@ export interface components {
              * @description Наименование эмитента для отображения
              */
             issuer_name: string;
-            /** Issuer Credit Rating */
+            /**
+             * Issuer Credit Rating
+             * @description Рейтинг из колонки `issuers.credit_rating` (legacy / demo)
+             */
             issuer_credit_rating?: string | null;
+            /**
+             * Issuer Rating
+             * @description Актуальный действующий рейтинг эмитента из реестров АКРА / Эксперт РА (`AAA(RU)`, `ruA`); `null` — рейтинга нет
+             */
+            issuer_rating?: string | null;
             /** @description Уровень риска эмитента; null — эмитент ещё не связан по ИНН */
             risk_level?: components["schemas"]["RiskLevel"] | null;
             /** @description Тип купона; null — параметры только в PDF решения */
@@ -686,8 +699,21 @@ export interface components {
             short_name: string | null;
             /** Ogrn */
             ogrn: string | null;
-            /** Credit Rating */
-            credit_rating: string | null;
+            /**
+             * Credit Rating
+             * @description Рейтинг из колонки `issuers.credit_rating` (legacy / демо-данные seed)
+             */
+            credit_rating?: string | null;
+            /**
+             * Ratings
+             * @description Рейтинги агентств АКРА / Эксперт РА (действующие и отозванные)
+             */
+            ratings?: components["schemas"]["IssuerRatingItem"][];
+            /**
+             * Best Rating
+             * @description Актуальный рейтинг для карточки: лучший действующий из реестров агентств, иначе значение legacy-колонки `credit_rating`; `null` — действующего рейтинга нет
+             */
+            best_rating?: string | null;
             /** @description Уровень риска из БД (результат пайплайна) */
             risk_level: components["schemas"]["RiskLevel"];
             /**
@@ -871,6 +897,53 @@ export interface components {
             risk_level: components["schemas"]["RiskLevel"];
         };
         /**
+         * IssuerRatingItem
+         * @description Кредитный рейтинг эмитента от одного агентства (`issuer_ratings`).
+         *
+         *     Код хранится в записи источника: АКРА — ``AAA(RU)``, Эксперт РА — ``ruAAA``.
+         *     Отозванный рейтинг остаётся в истории с ``is_withdrawn=true`` и **не**
+         *     считается действующим: в скоринге риска он не участвует.
+         */
+        IssuerRatingItem: {
+            /**
+             * Agency
+             * @description Слаг агентства: `acra` или `raexpert`
+             */
+            agency: string;
+            /**
+             * Rating
+             * @description Код рейтинга в записи агентства: `AAA(RU)`, `ruAAA`
+             */
+            rating: string;
+            /**
+             * Outlook
+             * @description Прогноз: Стабильный / Негативный / ...
+             */
+            outlook?: string | null;
+            /**
+             * Rating Date
+             * @description Дата последнего рейтингового действия (МСК)
+             */
+            rating_date?: string | null;
+            /**
+             * Is Withdrawn
+             * @description Рейтинг отозван и не является действующим
+             */
+            is_withdrawn: boolean;
+            /**
+             * Source Url
+             * @description Карточка рейтинга в источнике
+             */
+            source_url?: string | null;
+            /**
+             * Fetched At
+             * @description Момент загрузки рейтинга из источника (UTC)
+             */
+            fetched_at?: string | null;
+            /** @description Группа качества: `investment_prime` (AAA..AA-), `investment_mid` (A+..BBB-), `speculative` (BB+..B-), `distressed` (CCC..D); `null` — код не распознан */
+            quality?: components["schemas"]["RatingQuality"] | null;
+        };
+        /**
          * KeyRateSchema
          * @description Действующая ключевая ставка Банка России.
          */
@@ -998,12 +1071,22 @@ export interface components {
             last_pdf_extraction?: components["schemas"]["SyncRunSchema"] | null;
             /** @description Последняя синхронизация официальной БФО ФНС (ГИР БО) */
             last_girbo_sync?: components["schemas"]["SyncRunSchema"] | null;
+            /** @description Последняя синхронизация кредитных рейтингов АКРА */
+            last_ratings_acra_sync?: components["schemas"]["SyncRunSchema"] | null;
+            /** @description Последняя синхронизация кредитных рейтингов Эксперт РА */
+            last_ratings_raexpert_sync?: components["schemas"]["SyncRunSchema"] | null;
             /**
              * Issuers With Financials Count
              * @description Сколько эмитентов имеют отчётность ГИР БО в базе
              * @default 0
              */
             issuers_with_financials_count: number;
+            /**
+             * Issuers With Ratings Count
+             * @description Сколько эмитентов имеют действующий рейтинг агентств
+             * @default 0
+             */
+            issuers_with_ratings_count: number;
             /**
              * Generated At
              * Format: date-time
@@ -1060,6 +1143,17 @@ export interface components {
          * @enum {string}
          */
         PremiumClass: "critical_premium" | "high_premium" | "moderate_premium" | "in_line" | "negative_premium";
+        /**
+         * RatingQuality
+         * @description Группа качества кредитного рейтинга на единой шкале.
+         *
+         *     АКРА пишет ``AAA(RU)``, Эксперт РА — ``ruAAA``; для скоринга и UI важно не
+         *     написание, а группа: рейтинги ``AAA``..``AA-`` — первоклассный
+         *     инвестиционный, ``A+``..``BBB-`` — инвестиционный среднего уровня,
+         *     ``BB+``..``B-`` — спекулятивный, ``CCC``..``D`` — преддефолтный.
+         * @enum {string}
+         */
+        RatingQuality: "investment_prime" | "investment_mid" | "speculative" | "distressed";
         /**
          * RiskAssessmentSchema
          * @description Результат риск-скоринга на момент запроса.

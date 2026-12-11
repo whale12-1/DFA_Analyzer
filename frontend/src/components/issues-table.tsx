@@ -18,6 +18,7 @@ import {
   ExtractionBadge,
   LegalFlags,
   PremiumBadge,
+  RatingBadge,
   RiskBadge,
 } from "@/components/badges";
 import { issueDocumentUrl, type IssueListItem } from "@/lib/api";
@@ -66,6 +67,16 @@ const columns = [
           {name}
           <div className="flex flex-wrap items-center gap-1">
             {issue.risk_level ? <RiskBadge level={issue.risk_level} /> : null}
+            {issue.issuer_rating ? (
+              <RatingBadge rating={issue.issuer_rating} />
+            ) : (
+              <span
+                className="text-[11px] text-muted"
+                title="Действующего рейтинга АКРА и Эксперт РА у эмитента нет"
+              >
+                —
+              </span>
+            )}
             {issue.is_demo ? <DemoBadge /> : null}
             <ExtractionBadge status={issue.extraction_status} />
             {issue.is_qualified_only ? (

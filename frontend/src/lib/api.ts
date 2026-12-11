@@ -17,6 +17,10 @@ export type IssueFiltersResponse = components["schemas"]["IssueFiltersResponse"]
 export type IssuerCardResponse = components["schemas"]["IssuerCardResponse"];
 export type IssuerOption = components["schemas"]["IssuerOption"];
 export type IssuerFinancialItem = components["schemas"]["IssuerFinancialItem"];
+/** Кредитный рейтинг одного агентства (`issuer_ratings`): код, прогноз, отзыв. */
+export type IssuerRatingItem = components["schemas"]["IssuerRatingItem"];
+/** Группа качества рейтинга на единой шкале (АКРА и Эксперт РА не переводятся). */
+export type RatingQuality = components["schemas"]["RatingQuality"];
 export type MoexBondItem = components["schemas"]["MoexBondItem"];
 export type RiskFactor = components["schemas"]["RiskFactor"];
 export type RiskAssessment = components["schemas"]["RiskAssessmentSchema"];

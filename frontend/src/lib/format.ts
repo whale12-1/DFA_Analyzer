@@ -6,7 +6,7 @@
  * только приводят их к человекочитаемому виду для ru-RU.
  */
 
-import type { CouponType, PremiumClass, RiskLevel, RiskSeverity } from "@/lib/api";
+import type { CouponType, PremiumClass, RatingQuality, RiskLevel, RiskSeverity } from "@/lib/api";
 
 const moneyFormatter = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 0,
@@ -169,6 +169,45 @@ export function financialSourceLabel(source: string | null | undefined): string 
   return FINANCIAL_SOURCE_LABELS[source] ?? source;
 }
 
+/**
+ * Группа качества кредитного рейтинга (`RatingQuality` из API). Названия групп
+ * приходят с backend уже посчитанными: UI не переводит шкалы `AAA(RU)` и `ruAAA`
+ * друг в друга, а только подписывает группу.
+ */
+export const RATING_QUALITY_LABELS: Record<RatingQuality, string> = {
+  investment_prime: "Первоклассный инвестиционный",
+  investment_mid: "Инвестиционный",
+  speculative: "Спекулятивный",
+  distressed: "Преддефолтный",
+};
+
+/** Слаги агентств (`issuer_ratings.agency`) → названия реестров. */
+export const RATING_AGENCY_LABELS: Record<string, string> = {
+  acra: "АКРА",
+  raexpert: "Эксперт РА",
+};
+
+/**
+ * Прогнозы, которые домен считает негативными (`domain/ratings.py::NEGATIVE_OUTLOOKS`).
+ * Используется только для акцента в UI: сам уровень риска уже посчитан на backend.
+ */
+export const NEGATIVE_OUTLOOKS: readonly string[] = [
+  "Негативный",
+  "Развивающийся",
+  "На пересмотре",
+];
+
+export function ratingAgencyLabel(agency: string | null | undefined): string {
+  if (!agency) {
+    return "—";
+  }
+  return RATING_AGENCY_LABELS[agency] ?? agency;
+}
+
+export function isNegativeOutlook(outlook: string | null | undefined): boolean {
+  return outlook ? NEGATIVE_OUTLOOKS.includes(outlook) : false;
+}
+
 export const PREMIUM_LABELS: Record<PremiumClass, string> = {
   critical_premium: "Критическая премия",
   high_premium: "Высокая премия",
@@ -193,6 +232,8 @@ export const SYNC_SOURCE_LABELS: Record<string, string> = {
   pdf_extraction: "Разбор PDF решений",
   girbo: "БФО ФНС (ГИР БО)",
   egrul: "ЕГРЮЛ (ИНН по ОГРН)",
+  ratings_acra: "Рейтинги АКРА",
+  ratings_raexpert: "Рейтинги Эксперт РА",
 };
 
 export const EXTRACTION_STATUS_LABELS: Record<string, string> = {

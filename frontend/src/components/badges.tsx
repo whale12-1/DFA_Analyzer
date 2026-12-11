@@ -7,6 +7,7 @@ import type {
   CouponType,
   ExtractionStatus,
   PremiumClass,
+  RatingQuality,
   RiskLevel,
   RiskSeverity,
 } from "@/lib/api";
@@ -14,6 +15,7 @@ import {
   COUPON_TYPE_LABELS,
   EXTRACTION_STATUS_LABELS,
   PREMIUM_LABELS,
+  RATING_QUALITY_LABELS,
   RISK_LEVEL_LABELS,
   RISK_SEVERITY_LABELS,
   toNumber,
@@ -33,6 +35,68 @@ export function RiskBadge({ level, compact = false }: { level: RiskLevel; compac
     >
       <span aria-hidden="true">●</span>
       {compact ? RISK_LEVEL_LABELS[level].slice(0, 1) : RISK_LEVEL_LABELS[level]}
+    </span>
+  );
+}
+
+/** Палитра бейджа рейтинга по группе качества (`quality` из API). */
+const RATING_QUALITY_STYLES: Record<RatingQuality, string> = {
+  investment_prime: "bg-risk-low-bg text-risk-low ring-risk-low/40",
+  investment_mid: "bg-surface-muted text-accent ring-accent/30",
+  speculative: "bg-risk-medium-bg text-risk-medium ring-risk-medium/40",
+  distressed: "bg-risk-high-bg text-risk-high ring-risk-high/40",
+};
+
+/** Нейтральная палитра: группа качества неизвестна (например, `quality = null`). */
+const RATING_NEUTRAL_STYLES = "bg-surface-muted text-foreground ring-line";
+
+/** Отозванный рейтинг — приглушённый и зачёркнутый: он не действующий. */
+const RATING_WITHDRAWN_STYLES = "bg-surface-muted text-muted ring-line";
+
+/**
+ * Компактный бейдж кредитного рейтинга агентства (`AAA(RU)`, `ruAAA`).
+ *
+ * Раскраска — по группе качества из API (`investment_prime` — зелёный,
+ * `investment_mid` — нейтрально-синий, `speculative` — янтарный,
+ * `distressed` — красный). Код рейтинга выводится как есть: шкалы АКРА и
+ * Эксперт РА не переводятся друг в друга, а сравнение — только по грейду
+ * (`domain/ratings.py`). `withdrawn` показывает отозванный рейтинг приглушённо.
+ */
+export function RatingBadge({
+  rating,
+  quality,
+  withdrawn = false,
+  title,
+}: {
+  rating: string | null | undefined;
+  quality?: RatingQuality | null;
+  withdrawn?: boolean;
+  title?: string;
+}) {
+  if (!rating) {
+    return null;
+  }
+
+  const palette = withdrawn
+    ? RATING_WITHDRAWN_STYLES
+    : quality
+      ? RATING_QUALITY_STYLES[quality]
+      : RATING_NEUTRAL_STYLES;
+  const hint =
+    title ??
+    (withdrawn
+      ? `Кредитный рейтинг ${rating} отозван — не является действующим`
+      : quality
+        ? `Кредитный рейтинг: ${rating} · ${RATING_QUALITY_LABELS[quality].toLowerCase()}`
+        : `Кредитный рейтинг: ${rating}`);
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${palette}`}
+      title={hint}
+    >
+      <span className={withdrawn ? "line-through decoration-1" : undefined}>{rating}</span>
+      {withdrawn ? <span className="text-[10px]">Отозван</span> : null}
     </span>
   );
 }

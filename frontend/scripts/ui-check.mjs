@@ -1,11 +1,13 @@
 /**
  * Smoke-проверка UI в headless Chrome: рыночная шапка (ставка ЦБ, кривая ОФЗ,
- * отчётность ГИР БО), скринер с серверной сортировкой/пагинацией, переключатель
+ * отчётность ГИР БО, кредитные рейтинги), скринер с серверной
+ * сортировкой/пагинацией и бейджем рейтинга эмитента, переключатель
  * источника данных (Все / Живые ОИС / Демо), бейджи «Демо» и «Ждёт разбора PDF»,
  * ссылки на PDF «Решение о выпуске» и страницу ОИС, «рентген» эмитента на живых
  * данных ГИР БО (светофор, структурированные факторы, долговая спираль,
- * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), карточка выпуска
- * и отсутствие ошибок в консоли браузера.
+ * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), блок «Кредитные
+ * рейтинги» АКРА и Эксперт РА (прогноз, дата, отзыв, ссылка на первоисточник),
+ * карточка выпуска и отсутствие ошибок в консоли браузера.
  *
  * Запуск: npm run ui:check (нужны запущенные backend :8000 и frontend :3000).
  */
@@ -74,6 +76,24 @@ check(
   /эмитентов с отчётностью\s*·\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
   firstMatch(bodyText, /эмитентов с отчётностью[^\n]*/),
 );
+
+// Рыночная шапка: индикатор кредитных рейтингов (этап 3Б).
+const ratingsCounter = bodyText.match(/кредитные рейтинги\s*(\d+)\s*эмитентов с действующим рейтингом/i);
+check(
+  "шапка: индикатор кредитных рейтингов",
+  Boolean(ratingsCounter) && Number(ratingsCounter[1]) > 0,
+  ratingsCounter ? `эмитентов=${ratingsCounter[1]}` : firstMatch(bodyText, /кредитные рейтинги[^\n]*/i),
+);
+check(
+  "шапка: статус синхронизации рейтингов АКРА",
+  /АКРА:\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
+  firstMatch(bodyText, /АКРА:[^\n]*/),
+);
+check(
+  "шапка: статус синхронизации рейтингов Эксперт РА",
+  /Эксперт РА:\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
+  firstMatch(bodyText, /Эксперт РА:[^\n]*/),
+);
 check("скринер: колонка «Спред к ОФЗ»", /спред к офз/i.test(bodyText));
 check("скринер: колонка «Документы»", /документы/i.test(bodyText));
 check("скринер: премия в базисных пунктах", bodyText.includes("б.п."));
@@ -114,11 +134,10 @@ if (pdfHref) {
   );
 }
 const oisLink = page.locator('table tbody a[title="Страница выпуска на сайте ОИС"]').first();
-check(
-  "источник: ссылка на страницу выпуска ОИС",
-  /^https:\/\/(tokeon|cfahub)\.ru/.test((await oisLink.getAttribute("href")) ?? ""),
-  (await oisLink.getAttribute("href")) ?? "",
-);
+const oisHref = (await oisLink.getAttribute("href")) ?? "";
+// Площадок ОИС несколько (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ, Атомайз) — проверяется
+// https-адрес карточки выпуска на сайте площадки, а не конкретный домен.
+check("источник: ссылка на страницу выпуска ОИС", /^https:\/\/[a-z0-9.-]+\.(ru|com)\//.test(oisHref), oisHref);
 
 await selectScope("Демо");
 const demoTotal = await totalCount();
@@ -292,6 +311,14 @@ await page.goto("http://localhost:3000/issuers/9715335241", { waitUntil: "networ
 const talvenBody = await page.innerText("body");
 const talvenTitle = await page.title();
 check("Тальвен: SEO-заголовок с ИНН", talvenTitle.includes("ИНН"), talvenTitle);
+check(
+  "Тальвен: заглушка отсутствия рейтингов АКРА и Эксперт РА",
+  /Действующих рейтингов АКРА и Эксперт РА не найдено/.test(talvenBody),
+);
+check(
+  "Тальвен: уровень риска high сохранён",
+  (await page.locator('header span[title="Уровень риска: высокий"]').count()) === 1,
+);
 check("Тальвен: итоговый «светофор» — высокий риск", talvenBody.includes("Высокий"));
 check(
   "Тальвен: структурированные факторы риска (code + title + detail)",
@@ -388,7 +415,66 @@ check(
   /Признаков долговой спирали по выпускам ЦФА не выявлено/.test(bankBody),
 );
 
-// --- 12. 404 для отсутствующего в базе ИНН ---------------------------------
+// --- 11.1. Кредитные рейтинги АКРА и Эксперт РА (этап 3Б) ------------------
+// БАНК ВТБ (ПАО) — 7702070139: первоклассные рейтинги обоих агентств, уровень
+// риска после калибровки скоринга — `medium`.
+await page.goto("http://localhost:3000/issuers/7702070139", { waitUntil: "networkidle" });
+const vtbRatingsSection = page.locator('section[aria-label="Кредитные рейтинги"]');
+const vtbRatingsText = await vtbRatingsSection.innerText();
+check("ВТБ: блок «Кредитные рейтинги» есть в карточке", /Кредитные рейтинги/i.test(vtbRatingsText));
+check(
+  "ВТБ: рейтинг АКРА AAA(RU)",
+  vtbRatingsText.includes("АКРА") && vtbRatingsText.includes("AAA(RU)"),
+  firstMatch(vtbRatingsText, /AAA\(RU\)/),
+);
+check(
+  "ВТБ: рейтинг Эксперт РА ruAAA",
+  vtbRatingsText.includes("Эксперт РА") && vtbRatingsText.includes("ruAAA"),
+  firstMatch(vtbRatingsText, /ruAAA/),
+);
+check(
+  "ВТБ: дата рейтингового действия",
+  /\d{2}\.\d{2}\.\d{4}/.test(vtbRatingsText),
+  firstMatch(vtbRatingsText, /\d{2}\.\d{2}\.\d{4}/),
+);
+check(
+  "ВТБ: ссылки на первоисточники рейтингов",
+  (await vtbRatingsSection.locator('a[href^="https://"]').count()) === 2,
+  `links=${await vtbRatingsSection.locator('a[href^="https://"]').count()}`,
+);
+check(
+  "ВТБ: уровень риска medium, а не high",
+  (await page.locator('header span[title="Уровень риска: средний"]').count()) === 1 &&
+    (await page.locator('header span[title="Уровень риска: высокий"]').count()) === 0,
+);
+check(
+  "ВТБ: лучший действующий рейтинг в шапке карточки",
+  (await page.locator('header span[title^="Действующий кредитный рейтинг агентств"]').count()) === 1,
+);
+
+// ПАО АФК «Система» (7703104630): АКРА — «Негативный», Эксперт РА — «Развивающийся»
+// прогноз; такие прогнозы выделяются янтарным акцентом.
+await page.goto("http://localhost:3000/issuers/7703104630", { waitUntil: "networkidle" });
+const sistemaSection = page.locator('section[aria-label="Кредитные рейтинги"]');
+const sistemaRatingsText = await sistemaSection.innerText();
+check(
+  "АФК «Система»: негативный прогноз по рейтингу АКРА",
+  sistemaRatingsText.includes("Негативный"),
+  firstMatch(sistemaRatingsText, /Негативный/),
+);
+check(
+  "АФК «Система»: развивающийся прогноз Эксперт РА",
+  sistemaRatingsText.includes("Развивающийся"),
+  firstMatch(sistemaRatingsText, /Развивающийся/),
+);
+check(
+  "АФК «Система»: негативные прогнозы выделены акцентом",
+  (await sistemaSection
+    .locator('span[title="Прогноз предполагает возможный пересмотр рейтинга вниз"]')
+    .count()) >= 2,
+);
+
+
 const notFoundResponse = await page.goto("http://localhost:3000/issuers/7707083893", {
   waitUntil: "networkidle",
 });
@@ -491,6 +577,44 @@ if (callIssue) {
   await page.fill('input[type="search"]', "");
   await page.waitForTimeout(1200);
 }
+
+// Скринер: действующий рейтинг эмитента (`issuer_rating`) рядом с названием.
+const allIssuesResponse = await context.request.get(`${apiBase}/api/v1/issues?limit=100`);
+const allIssues = await allIssuesResponse.json();
+const ratedIssue = allIssues.items.find((item) => item.issuer_rating);
+const unratedIssue = allIssues.items.find((item) => !item.issuer_rating);
+check(
+  "API: у эмитентов есть действующий рейтинг агентств",
+  Boolean(ratedIssue),
+  `issues=${allIssues.items.length}`,
+);
+check("API: есть эмитенты без действующего рейтинга", Boolean(unratedIssue));
+
+await page.fill('input[type="search"]', "ВТБ");
+await page.waitForTimeout(1500);
+const vtbScreenerText = await page.innerText("table tbody");
+check(
+  "скринер: бейдж рейтинга AAA(RU) у выпусков ВТБ",
+  vtbScreenerText.includes("AAA(RU)"),
+  firstMatch(vtbScreenerText, /AAA\(RU\)/),
+);
+check("скринер: уровень риска ВТБ в таблице — средний", vtbScreenerText.includes("Средний"));
+
+if (unratedIssue) {
+  await page.fill('input[type="search"]', unratedIssue.external_id);
+  await page.waitForTimeout(1500);
+  const dashMarks = await page
+    .locator('table tbody span[title="Действующего рейтинга АКРА и Эксперт РА у эмитента нет"]')
+    .count();
+  check(
+    "скринер: у эмитента без рейтинга — спокойный «—»",
+    dashMarks >= 1,
+    `dash=${dashMarks} ${unratedIssue.external_id}`,
+  );
+}
+
+await page.fill('input[type="search"]', "");
+await page.waitForTimeout(1200);
 
 // Название выпуска в скринере ведёт на карточку /issues/{id}.
 const issueLink = page.locator('table tbody a[href^="/issues/"]').first();
