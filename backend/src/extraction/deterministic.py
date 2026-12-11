@@ -31,16 +31,25 @@ from extraction.templates import PROFILE_CLASSES, TemplateProfile, resolve_profi
 from extraction.templates.atomyze import TEMPLATE as TEMPLATE_ATOMYZE
 from extraction.templates.cfahub import TEMPLATE as TEMPLATE_CFAHUB
 from extraction.templates.common import BaseTermsProfile
+from extraction.templates.lighthouse import TEMPLATE as TEMPLATE_LIGHTHOUSE
 from extraction.templates.spbexchange import TEMPLATE as TEMPLATE_SPBEXCHANGE
 from extraction.templates.tokeon import TEMPLATE_DECISION as TEMPLATE_TOKEON
 from extraction.templates.tokeon import TEMPLATE_SPECIAL as TEMPLATE_TOKEON_SPECIAL
+from extraction.templates.uralsib import TEMPLATE as TEMPLATE_URALSIB
 from extraction.templates.vtb import TEMPLATE as TEMPLATE_VTB
+from extraction.templates.vtbcapital import TEMPLATE as TEMPLATE_VTBCAPITAL
 from extraction.text import flatten
 
 TEMPLATE_UNKNOWN = "unknown"
 
 #: Маркеры площадок, которые нельзя определить по заголовку решения.
 _SPBEXCHANGE_MARKERS = ("спб биржа",)
+#: Банк Уралсиб: заголовок «РЕШЕНИE о выпуске цифровых финансовых активов № …»
+#: совпадает с ЦФА Хаб, а площадка определяется по оператору из раздела 3.
+_URALSIB_MARKERS = ("банк уралсиб",)
+#: Лайтхаус: «РЕШЕНИЕ № N О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ (ТОКЕНОВ) …» —
+#: маркер «(ТОКЕНОВ)» проверяется до общего заголовка ЦФА Хаб.
+_LIGHTHOUSE_MARKERS = ("финансовых активов (токенов)",)
 _VTB_MARKERS = ("втб капитал трейдинг", "банк втб", "vtbcapital", "системы распределенного реестра")
 #: Атомайз: заголовок первого листа «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ
 #: ФИНАНСОВЫХ АКТИВОВ № N» (тот же заголовок у «Специальных условий» Токеона —
@@ -51,9 +60,13 @@ _ATOMYZE_MARKERS = ("решение о выпуске долговых цифр�
 def detect_template(document: PdfDocument) -> str:
     """Определить шаблон документа по заголовкам первых страниц.
 
-    Площадочные маркеры (СПБ Биржа, ВТБ, Атомайз) проверяются раньше общего
-    заголовка «решение о выпуске цифровых финансовых активов»: он есть у всех
-    трёх шаблонов, а правила разбора у площадок разные.
+    Площадочные маркеры (СПБ Биржа, Банк Уралсиб, Лайтхаус, ВТБ, Атомайз)
+    проверяются раньше общего заголовка «решение о выпуске цифровых финансовых
+    активов»: он есть у всех этих шаблонов, а правила разбора у площадок разные.
+
+    Решения ООО «ВТБ Капитал Трейдинг» и Банка ВТБ совпадают по макету
+    («vtb_decision») — площадка различается по каталогу ОИС
+    (:data:`extraction.templates.OIS_PROFILE_CLASSES`), а не по тексту.
     """
     head = flatten(" ".join(page.text for page in document.pages[:3])).lower()
     if "специальные условия" in head and (
@@ -64,6 +77,11 @@ def detect_template(document: PdfDocument) -> str:
         return TEMPLATE_TOKEON
     if any(marker in head for marker in _SPBEXCHANGE_MARKERS):
         return TEMPLATE_SPBEXCHANGE
+    if any(marker in head for marker in _URALSIB_MARKERS):
+        # Раздел 3 решения — «СВЕДЕНИЯ ОБ ОПЕРАТОРЕ»: ПАО «БАНК УРАЛСИБ».
+        return TEMPLATE_URALSIB
+    if any(marker in head for marker in _LIGHTHOUSE_MARKERS):
+        return TEMPLATE_LIGHTHOUSE
     if any(marker in head for marker in _VTB_MARKERS):
         return TEMPLATE_VTB
     if any(marker in head for marker in _ATOMYZE_MARKERS):
@@ -119,11 +137,14 @@ __all__ = [
     "PROFILE_CLASSES",
     "TEMPLATE_ATOMYZE",
     "TEMPLATE_CFAHUB",
+    "TEMPLATE_LIGHTHOUSE",
     "TEMPLATE_SPBEXCHANGE",
     "TEMPLATE_TOKEON",
     "TEMPLATE_TOKEON_SPECIAL",
     "TEMPLATE_UNKNOWN",
+    "TEMPLATE_URALSIB",
     "TEMPLATE_VTB",
+    "TEMPLATE_VTBCAPITAL",
     "DeterministicPdfExtractor",
     "detect_template",
     "resolve_profile",

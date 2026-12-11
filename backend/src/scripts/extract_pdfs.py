@@ -138,8 +138,8 @@ def main() -> None:
         "--source",
         default=None,
         help=(
-            "Слаги площадок через запятую (tokeon, cfahub, spbexchange, vtb); "
-            "по умолчанию — все выпуски с документом"
+            "Слаги площадок через запятую (tokeon, cfahub, spbexchange, vtb, atomyze, "
+            "uralsib, vtbcapital, lighthouse); по умолчанию — все выпуски с документом"
         ),
     )
     args = parser.parse_args()

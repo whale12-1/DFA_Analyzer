@@ -19,9 +19,12 @@ from typing import Final
 from extraction.templates.atomyze import AtomyzeProfile
 from extraction.templates.cfahub import CfahubProfile
 from extraction.templates.common import BaseTermsProfile, TemplateProfile
+from extraction.templates.lighthouse import LighthouseProfile
 from extraction.templates.spbexchange import SpbexchangeProfile
 from extraction.templates.tokeon import TokeonProfile, TokeonSpecialProfile
+from extraction.templates.uralsib import UralsibProfile
 from extraction.templates.vtb import VtbProfile
+from extraction.templates.vtbcapital import VtbcapitalProfile
 
 #: Профили по машинному имени шаблона (его возвращает ``detect_template``).
 PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyType(
@@ -32,6 +35,9 @@ PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyType(
         SpbexchangeProfile.name: SpbexchangeProfile,
         VtbProfile.name: VtbProfile,
         AtomyzeProfile.name: AtomyzeProfile,
+        UralsibProfile.name: UralsibProfile,
+        VtbcapitalProfile.name: VtbcapitalProfile,
+        LighthouseProfile.name: LighthouseProfile,
     }
 )
 
@@ -43,6 +49,9 @@ OIS_PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyT
         "СПБ Биржа": SpbexchangeProfile,
         "ВТБ": VtbProfile,
         "Атомайз": AtomyzeProfile,
+        "Банк Уралсиб": UralsibProfile,
+        "ВТБ Капитал Трейдинг": VtbcapitalProfile,
+        "Лайтхаус": LighthouseProfile,
     }
 )
 
@@ -54,6 +63,9 @@ OIS_TEMPLATES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "СПБ Биржа": frozenset({SpbexchangeProfile.name}),
         "ВТБ": frozenset({VtbProfile.name}),
         "Атомайз": frozenset({AtomyzeProfile.name}),
+        "Банк Уралсиб": frozenset({UralsibProfile.name}),
+        "ВТБ Капитал Трейдинг": frozenset({VtbcapitalProfile.name}),
+        "Лайтхаус": frozenset({LighthouseProfile.name}),
     }
 )
 
@@ -65,6 +77,9 @@ SLUG_TO_OIS_NAME: Final[Mapping[str, str]] = MappingProxyType(
         "spbexchange": "СПБ Биржа",
         "vtb": "ВТБ",
         "atomyze": "Атомайз",
+        "uralsib": "Банк Уралсиб",
+        "vtbcapital": "ВТБ Капитал Трейдинг",
+        "lighthouse": "Лайтхаус",
     }
 )
 
@@ -107,11 +122,14 @@ __all__ = [
     "AtomyzeProfile",
     "BaseTermsProfile",
     "CfahubProfile",
+    "LighthouseProfile",
     "SpbexchangeProfile",
     "TemplateProfile",
     "TokeonProfile",
     "TokeonSpecialProfile",
+    "UralsibProfile",
     "VtbProfile",
+    "VtbcapitalProfile",
     "ois_names_for_slugs",
     "resolve_profile_class",
 ]

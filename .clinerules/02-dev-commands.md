@@ -74,8 +74,9 @@ cd backend; uv run python -m scripts.extract_pdfs --limit 0
 cd backend; uv run python -m scripts.extract_pdfs --limit 0 --force
 ```
 
-`--source` (слаги через запятую: `tokeon`, `cfahub`, `spbexchange`, `vtb`)
-ограничивает прогон одной-двумя площадками — удобно при правке профиля
+`--source` (слаги через запятую: `tokeon`, `cfahub`, `spbexchange`, `vtb`,
+`atomyze`, `uralsib`, `vtbcapital`, `lighthouse`) ограничивает прогон одной-двумя
+площадками — удобно при правке профиля
 `extraction/templates/<площадка>.py`:
 
 ```powershell

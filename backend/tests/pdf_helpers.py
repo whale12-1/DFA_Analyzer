@@ -29,6 +29,13 @@ VTB_VTBFI9 = "vtb_decision_vtbfi9.txt"
 #: Урезанные фрагменты реальных PDF Атомайза (этап 3А-5).
 ATOMYZE_ANTTEK = "atomyze_decision_anttek.txt"
 ATOMYZE_TBANK = "atomyze_decision_tbank.txt"
+#: Урезанные фрагменты реальных PDF Банка Уралсиб, ВТБ Капитал Трейдинга и
+#: Лайтхауса (этап 3Г-3).
+URALSIB_INTLIZ_D42 = "uralsib_decision_intliz_d42.txt"
+URALSIB_INTLIZ_D27 = "uralsib_decision_intliz_d27.txt"
+VTBCAPITAL_VTB11 = "vtbcapital_decision_vtb11.txt"
+LIGHTHOUSE_GRADIENT = "lighthouse_decision_gradient.txt"
+LIGHTHOUSE_VTBF = "lighthouse_decision_vtbf.txt"
 
 
 def load_pages(name: str) -> list[str]:
@@ -73,11 +80,16 @@ __all__ = [
     "CFAHUB_COMPLETE",
     "CFAHUB_OZON",
     "FIXTURES",
+    "LIGHTHOUSE_GRADIENT",
+    "LIGHTHOUSE_VTBF",
     "PAGE_SEPARATOR",
     "SPBEXCHANGE_AKBF",
     "SPBEXCHANGE_URUS",
     "TOKEON_FLOATER",
     "TOKEON_SPECIAL",
+    "URALSIB_INTLIZ_D27",
+    "URALSIB_INTLIZ_D42",
+    "VTBCAPITAL_VTB11",
     "VTB_VTBFI9",
     "load_document",
     "load_pages",
