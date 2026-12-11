@@ -1,9 +1,11 @@
-"""Живые коннекторы ОИС (этапы 2Б, 3А-2 и 3А-4).
+"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4 и 3Г-2).
 
 Реестр площадок: «Токеон» (публичный JSON + PDF решений), «ЦФА Хаб» (каталог
 эмиссий + подписанные PDF), «СПБ Биржа» и «ВТБ» (статические страницы раскрытия,
 решения в `.zip`, PDF распаковывается), «Атомайз» (открытый JSON-каталог
-эмиссий, подписанные ссылки на zip с PDF решения). Все источники не требуют
+эмиссий, подписанные ссылки на zip с PDF решения), «Банк Уралсиб» (список
+прямых PDF решений), «ВТБ Капитал Трейдинг» (PDF + `.zip`, `.rar` пропускается)
+и «Лайтхаус» (PDF + `.zip` в блоках раскрытия). Все источники не требуют
 авторизации.
 """
 
@@ -15,11 +17,14 @@ from ingestion.ois.atomyze import AtomyzeConnector
 from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisParseError, RawOisIssue
 from ingestion.ois.cfahub import CfahubConnector
 from ingestion.ois.documents import ArchiveDocumentConnector
+from ingestion.ois.lighthouse import LighthouseConnector
 from ingestion.ois.normalizer import NormalizedIssue, NormalizeReport, normalize_raw_issue
 from ingestion.ois.spbexchange import SpbExchangeConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
 from ingestion.ois.tokeon import TokeonConnector
+from ingestion.ois.uralsib import UralsibConnector
 from ingestion.ois.vtb import VtbConnector
+from ingestion.ois.vtbcapital import VtbCapitalConnector
 
 #: Порядок подключения площадок в `scripts.sync_ois`.
 CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
@@ -28,6 +33,9 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     SpbExchangeConnector,
     VtbConnector,
     AtomyzeConnector,
+    UralsibConnector,
+    VtbCapitalConnector,
+    LighthouseConnector,
 )
 
 
@@ -55,6 +63,7 @@ __all__ = [
     "BaseOisConnector",
     "CfahubConnector",
     "DocumentRef",
+    "LighthouseConnector",
     "NormalizeReport",
     "NormalizedIssue",
     "OisCatalog",
@@ -63,6 +72,8 @@ __all__ = [
     "RawOisIssue",
     "SpbExchangeConnector",
     "TokeonConnector",
+    "UralsibConnector",
+    "VtbCapitalConnector",
     "VtbConnector",
     "connector_types_for",
     "normalize_raw_issue",

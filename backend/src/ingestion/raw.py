@@ -40,6 +40,10 @@ SOURCE_OIS_SPBEXCHANGE = "ois_spbexchange"
 SOURCE_OIS_VTB = "ois_vtb"
 #: Открытый JSON-каталог эмиссий и zip-решения (этап 3А-4).
 SOURCE_OIS_ATOMYZE = "ois_atomyze"
+#: Списки PDF/ZIP-решений трёх площадок Tier 1 реестра ЦБ РФ (этап 3Г-2).
+SOURCE_OIS_URALSIB = "ois_uralsib"
+SOURCE_OIS_VTBCAPITAL = "ois_vtbcapital"
+SOURCE_OIS_LIGHTHOUSE = "ois_lighthouse"
 #: ГИР БО ФНС: результат поиска организации и её годовая бухотчётность.
 SOURCE_GIRBO_SEARCH = "girbo_search"
 SOURCE_GIRBO_BFO = "girbo_bfo"

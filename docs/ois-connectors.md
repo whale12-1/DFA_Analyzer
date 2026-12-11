@@ -368,7 +368,7 @@ cd backend; uv run python -m scripts.recon_ois                           # вс�
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | ООО «Атомайз» | `atomyze.ru` + JSON BFF `gw.atomyze.ru/bff-platform/v1/emissions/public` | JSON API | 363 эмиссии | **1** | ✅ подключён (3А-4) |
 | 2 | ПАО Сбербанк | `dfa.sber.ru` | JS SPA-стаб 3 КБ, каталог за Сбер ID | 0 публичных | 4 | не подключаем |
-| 3 | ООО «Лайтхаус» | `cfa.digital/disclosure` | HTML + PDF/ZIP решений | **10** (9 PDF + 1 ZIP) | **1** | ⏳ кандидат 3Г-2 |
+| 3 | ООО «Лайтхаус» | `cfa.digital/disclosure` | HTML + PDF/ZIP решений | **10** (9 PDF + 1 ZIP) | **1** | ✅ подключён (3Г-2) |
 | 4 | АО «Альфа-Банк» (А-Токен) | `alfabank.ru/corporate/a-token/` | WAF (`HTTP 403`) | 0 | 4 | не подключаем |
 | 5 | ООО «Системы распределенного реестра» (Мастерчейн) | `masterchain.ru/products/digital_assets/` | Static HTML, только маркетинг и правила | 0 | 3 | не приоритет |
 | 6 | ООО «Токены» (Токеон) | `partnerapi.tokeon.ru/dfa` | JSON API | 225 | **1** | ✅ подключён (2Б) |
@@ -378,14 +378,14 @@ cd backend; uv run python -m scripts.recon_ois                           # вс�
 | 10 | НКО АО НРД | `nsd.ru` | Next.js + GraphQL | 0 (только сервисы и новости) | 3 | не приоритет |
 | 11 | АО «ТБанк» | `tbank.ru/invest/promo/dfa/` | Static HTML-лендинг, правила на `atomyze-site-static` | 0 | 3 | не приоритет |
 | 12 | ООО «Токеник» | `tokenique.org` | JS SPA-стаб 1 КБ | 0 | 4 | не подключаем |
-| 13 | ООО «ВТБ Капитал Трейдинг» | `vtbcapital.ru/about/information-disclosure/dfa/` | HTML + PDF/ZIP решений | **29** (14 PDF + 23 ZIP) | **1/2** | ⏳ кандидат 3Г-2 |
+| 13 | ООО «ВТБ Капитал Трейдинг» | `vtbcapital.ru/about/information-disclosure/dfa/` | HTML + PDF/ZIP решений (`.rar` не распаковывается) | **29** (14 PDF + 23 ZIP) | **1/2** | ✅ подключён (3Г-2) |
 | 14 | АО «МРЦ» | `mrz.ru/company/raskrytie-informatsii-o-platforme-tsfa/` | HTML + ZIP | **2** (в ZIP — 6-стр. текстовые PDF) | 2 | ⏳ кандидат 3Г-2 |
 | 15 | ООО «Компания БКС» | `bcs.ru/` | JS SPA-стаб 2 КБ | 0 | 4 | не подключаем |
 | 16 | АО Банк Синара | `sinara.ru/raskrytie-informacii` | HTML общего раскрытия (МСФО), решений ЦФА нет | 0 | 4 | не подключаем |
 | 17 | ООО «Мадригал ОИС» | `цфа-мадригал.рф/disclosure` | HTML + PDF решений (+`.sig`) | **1** | **1** (малый) | не приоритет |
 | 18 | Банк ГПБ (АО) | `gazprombank.ru/personal/page/cfa/` | HTML продуктовая страница + 5 архивов | 0 (согласия/правила) | 3 | не приоритет |
 | 19 | АО «СТАТУС» | `dfa.rostatus.ru` | JS SPA (`<div id="app">`), 51 КБ | 0 без JS | 3 | нужен Playwright |
-| 20 | ПАО «Банк Уралсиб» | `uralsib.ru/investicii/cfa` | HTML + PDF решений | **44** (46 PDF + 44 `.sig`) | **1** | ⏳ кандидат 3Г-2 |
+| 20 | ПАО «Банк Уралсиб» | `uralsib.ru/investicii/cfa` | HTML + PDF решений | **44** (46 PDF + 44 `.sig`) | **1** | ✅ подключён (3Г-2) |
 | 21 | ООО «Спутник ЦФА» | `sputnik-cfa.ru` | Next.js, 16 PDF правил/тарифов | 0 | 3 | не приоритет |
 | 22 | ООО «Озон Банк» | `finance.ozon.ru/docs/disclosure` | Static HTML, правила и уведомления | 0 | 4 | не подключаем |
 | 23 | АО «Волтари» | `dfa.vaultary.ru` | Static HTML + API документов (`/api/documents/file/…`) | 0 (правила/тарифы) | 3 | нет каталога выпусков |
@@ -397,6 +397,10 @@ cd backend; uv run python -m scripts.recon_ois                           # вс�
 ВТБ Капитал Трейдинг по формату архивов), **Tier 3 — 7** (Мастерчейн, НРД, Т-Банк,
 Газпромбанк, СТАТУС, Спутник ЦФА, Волтари), **Tier 4 — 7** (Сбер, А-Токен,
 Токеник, БКС, Банк Синара, Озон Банк, СПбМТСБ).
+
+**Шаг 3Г-2 подключил три площадки Tier 1** (Лайтхаус, ВТБ Капитал Трейдинг,
+Уралсиб) — итого в проекте **8 живых ОИС из 25** реестра ЦБ РФ; детали, числа и
+особенности разметки — §10.6.
 
 ### 10.2 Tier 1 и Tier 2 — кандидаты в 3Г-2
 
@@ -460,6 +464,34 @@ cd backend; uv run python -m scripts.recon_ois                           # вс�
 
 Не берём: Еврофинанс Моснарбанк (Word — отдельная ветка `docx`→текст),
 Мадригал (1 выпуск), все Tier 3/4 (нет публичного каталога либо нужен Playwright).
+
+### 10.6 Подключено в 3Г-2: Уралсиб, ВТБ Капитал Трейдинг, Лайтхаус
+
+Три площадки Tier 1 из §10.5 подключены как штатные коннекторы пакета
+`ingestion/ois/`: один GET каталога за прогон, снимок HTML — файлом в
+`raw_documents`, документы — в `FileStorage` (SHA-256), выпуски — со статусом
+`needs_extraction` до разбора PDF. Миграция БД не потребовалась: `ois_name` и
+`raw_documents.source`/`sync_runs.source` — свободные строки, а не `Enum`.
+
+| Площадка | Модуль / слаг | Каталог | Документы | Особенность разметки |
+| --- | --- | --- | --- | --- |
+| Банк Уралсиб | `ois/uralsib.py`, `uralsib` | `uralsib.ru/investicii/cfa` (573 КБ HTML) | 44 прямых PDF + 44 `.sig` (пропускаются) | «Решени**e** о выпуске» с **латинской** `e`; код выпуска — из имени файла без хэш-суффикса (`rov-intliz-d-42_7yjrwesh.pdf` → `INTLIZ-D-42`) |
+| ВТБ Капитал Трейдинг | `ois/vtbcapital.py`, `vtbcapital` | `vtbcapital.ru/…/dfa/` (150 КБ HTML) | 3 PDF + 1 `.zip`; **22 `.rar` пропускаются** (нет `unrar`) | код выпуска из подписи/имени файла (`VTB11`, `VTBFI7`…`VTBFI9`, `VTBF6`, `DP10`); пропуск виден в `raw_payload.documents_skipped` |
+| Лайтхаус | `ois/lighthouse.py`, `lighthouse` | `cfa.digital/disclosure` (16 КБ HTML) | 9 PDF + 1 `.zip` | текст ссылки у всех документов — «Скачать», поэтому заголовок и дата берутся из `h2.documents-item__heading` и связываются по номеру `№ N`; дата — по-русски («25» февраля 2026 г.) |
+
+Живой прогон `dev.ps1 sync-ois -Source uralsib,vtbcapital,lighthouse -Limit 15`
+(11.12.2026): **Уралсиб — 15 выпусков / 15 PDF**, **ВТБ Капитал Трейдинг —
+4 / 4** (3 PDF + 1 распакованный `.zip`, 22 `.rar` пропущены),
+**Лайтхаус — 10 / 10** (9 PDF + 1 `.zip`). Все 29 файлов в `storage/raw/`
+начинаются с `%PDF-`; повторный прогон — `скачано 0, переиспользовано 15/4/10`,
+дублей в `dfa_issues`/`raw_documents` нет (`group by source, external_id
+having count(*) > 1` — 0 строк).
+
+Ограничения шага: профили разбора PDF новых площадок (`extract-pdfs`) ещё не
+написаны — для их 58 документов нужны шаблоны в `extraction/templates/`; `.rar`
+остаётся неподдержанным (22 решения ВТБ Капитал Трейдинг видны в
+`documents_skipped`, но в выпуски не попадают).
+
 
 
 

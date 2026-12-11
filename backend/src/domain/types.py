@@ -142,6 +142,10 @@ class MarketSource(StrEnum):
     OIS_VTB = "ois_vtb"
     #: Живой коннектор ОИС с открытым JSON-каталогом эмиссий (этап 3А-4).
     OIS_ATOMYZE = "ois_atomyze"
+    #: Живые коннекторы ОИС Tier 1 реестра ЦБ РФ со списком PDF/ZIP-решений (этап 3Г-2).
+    OIS_URALSIB = "ois_uralsib"
+    OIS_VTBCAPITAL = "ois_vtbcapital"
+    OIS_LIGHTHOUSE = "ois_lighthouse"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

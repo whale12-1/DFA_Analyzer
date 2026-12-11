@@ -11,8 +11,9 @@
     migrate  — применить миграции Alembic и проверить отсутствие дрейфа
     seed     — залить демо-данные (идемпотентно)
     sync-market — синхронизация ЦБ РФ → MOEX ISS → пересчёт метрик
-    sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ) + PDF решений
-               + ИНН + метрики (-Source spbexchange,vtb — только выбранные площадки)
+    sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ, Атомайз,
+               Банк Уралсиб, ВТБ Капитал Трейдинг, Лайтхаус) + PDF решений
+               + ИНН + метрики (-Source uralsib,vtbcapital,lighthouse — выбранные)
     sync-issuers — ИНН по ОГРН + годовая бухотчётность ФНС (ГИР БО) в issuer_financials
     sync-ratings — кредитные рейтинги АКРА и Эксперт РА в issuer_ratings
                (-Source acra,raexpert — выбранные агентства, -Limit 15)
@@ -34,6 +35,7 @@
     ./scripts/dev.ps1 sync-market
     ./scripts/dev.ps1 sync-ois -Limit 15
     ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
+    ./scripts/dev.ps1 sync-ois -Source uralsib,vtbcapital,lighthouse -Limit 15
     ./scripts/dev.ps1 sync-issuers -Limit 0
     ./scripts/dev.ps1 sync-ratings -Limit 0
     ./scripts/dev.ps1 sync-ratings -Source acra -Limit 15
@@ -57,8 +59,9 @@ param(
     #: Сколько свежих выпусков забирать с каждой площадки ОИС (0 — без лимита);
     #: для sync-issuers — сколько эмитентов загружать из ГИР БО.
     [int]$Limit = 15,
-    #: sync-ois: слаги площадок через запятую (tokeon,cfahub,spbexchange,vtb,atomyze);
-    #: пусто — все подключённые. Принимает и список: -Source spbexchange,vtb
+    #: sync-ois: слаги площадок через запятую (tokeon,cfahub,spbexchange,vtb,
+    #: atomyze,uralsib,vtbcapital,lighthouse); пусто — все подключённые.
+    #: Принимает и список: -Source uralsib,vtbcapital,lighthouse
     [string[]]$Source = @(),
     #: extract-pdfs: разбирать все выпуски с PDF, а не только новые и needs_extraction.
     [switch]$Force
@@ -382,7 +385,8 @@ DFA Analyzer — команды разработки
   ./scripts/dev.ps1 sync-market ЦБ РФ + MOEX ISS -> пересчёт метрик
   ./scripts/dev.ps1 sync-ois    каталоги ОИС + PDF решений + ИНН + метрики
                                 (-Limit 15 по умолчанию, 0 = без лимита)
-                                (-Source spbexchange,vtb,atomyze — только эти площадки)
+                                (-Source spbexchange,vtb,atomyze,uralsib,
+                                 vtbcapital,lighthouse — только эти площадки)
   ./scripts/dev.ps1 sync-issuers  ИНН по ОГРН + годовая БФО ФНС (ГИР БО)
                                 (-Limit 15 по умолчанию, 0 = все эмитенты)
   ./scripts/dev.ps1 sync-ratings  кредитные рейтинги АКРА и Эксперт РА -> issuer_ratings
