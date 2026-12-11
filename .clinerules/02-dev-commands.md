@@ -127,7 +127,7 @@ cd ..
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
-| Разведка площадок ОИС (1–2 запроса на площадку, без записи в БД) | `cd backend; uv run python -m scripts.recon_ois` (флаги `--only slug1,slug2`, `--skip-pdf`, `--timeout 15`) |
+| Разведка площадок ОИС (1–2 запроса на площадку, без записи в БД) | `cd backend; uv run python -m scripts.recon_ois` (флаги `--only slug1,slug2`, `--remaining` — 20 неподключённых ОИС реестра ЦБ, `--skip-pdf`, `--timeout 15`) |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
 | API (без reload) | `cd backend; uv run uvicorn api.main:app --port 8000` |
 | Экспорт OpenAPI | `cd backend; uv run python -m scripts.export_openapi` |
