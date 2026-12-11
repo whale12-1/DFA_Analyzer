@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pydantic import Field
 
 from api.schemas.common import ApiModel
+from domain.monte_carlo import PdAnchorSource, SimulationImpact
 from domain.types import (
     CouponType,
     ExtractionStatus,
@@ -237,5 +238,82 @@ class IssueCardResponse(ApiModel):
     cashflows: list[IssueCashFlowItem] = Field(default_factory=list)
     metrics: IssueMetricsSchema | None = Field(
         default=None, description="Материализованные метрики (XIRR, спреды)"
+    )
+    generated_at: datetime
+
+
+class SimulationDriverItem(ApiModel):
+    """Фактор, сдвинувший базовую вероятность дефолта в симуляции."""
+
+    code: str = Field(
+        description=(
+            "Машинный код: rating_anchor / financials_anchor / sme_baseline / "
+            "rating_outlook_negative / negative_equity / leverage_critical / "
+            "stress_revenue_shock / stress_key_rate_shift / collateral / no_collateral"
+        )
+    )
+    label: str = Field(description="Человекочитаемое пояснение с множителем PD")
+    impact: SimulationImpact = Field(description="Направление влияния на риск дефолта")
+
+
+class SimulationHistogramBinItem(ApiModel):
+    """Корзина гистограммы распределения доходности (для графика)."""
+
+    bin_start_pct: str = Field(description="Нижняя граница корзины, % годовых")
+    bin_end_pct: str = Field(description="Верхняя граница корзины, % годовых")
+    count: int = Field(description="Число сценариев в корзине")
+    share_pct: str = Field(description="Доля сценариев в корзине, %")
+
+
+class IssueSimulationResponse(ApiModel):
+    """Результат Монте-Карло симуляции выпуска (риск-скорректированная доходность)."""
+
+    issue_id: int
+    ois_name: str
+    external_id: str
+    title: str
+    issuer_inn: str | None
+    issuer_name: str
+    issuer_rating: str | None = Field(
+        default=None,
+        description="Действующий рейтинг, по которому калибровалась PD (АКРА / Эксперт РА)",
+    )
+    rating_grade: int | None = Field(
+        default=None,
+        description="Грейд рейтинга 0..21 (0 — AAA, 21 — D); null — калибровка по БФО/базе МСБ",
+    )
+    risk_level: RiskLevel | None
+    coupon_type: CouponType | None
+    nominal: str | None = Field(default=None, description="Номинал, ₽")
+    maturity_date: date | None
+    maturity_years: float = Field(description="Горизонт симуляции, лет")
+    key_rate_pct: str = Field(description="Ключевая ставка ЦБ, применённая в модели, %")
+    key_rate_shift_bps: int = Field(description="Сдвиг ставки из стресс-теста, б.п.")
+    revenue_shock_pct: str = Field(description="Шок выручки из стресс-теста, %")
+    n_simulations: int
+    seed: int = Field(description="Seed генератора (фиксирован — результат воспроизводим)")
+    promised_xirr_pct: str = Field(description="Обещанная доходность выпуска (XIRR до НДФЛ), %")
+    expected_xirr_pct: str = Field(description="Ожидаемая доходность (среднее по сценариям), %")
+    median_xirr_pct: str = Field(description="Медиана распределения доходности, %")
+    var_95_xirr_pct: str = Field(description="VaR 95%: 5-й перцентиль доходности, %")
+    p10_xirr_pct: str = Field(description="10-й перцентиль доходности, %")
+    p90_xirr_pct: str = Field(description="90-й перцентиль доходности, %")
+    default_probability_pct: str = Field(description="Вероятность дефолта на горизонте выпуска, %")
+    call_probability_pct: str = Field(description="Вероятность досрочного выкупа (call), %")
+    assumed_annual_pd_pct: str = Field(description="Принятая годовая PD после поправок, %")
+    assumed_recovery_rate_pct: str = Field(description="Ожидаемый recovery rate, % номинала")
+    pd_anchor_source: PdAnchorSource = Field(
+        description=(
+            "Источник якоря PD: credit_rating — рейтинг агентства, "
+            "girbo_financials — отчётность ГИР БО, sme_baseline — база МСБ без данных"
+        )
+    )
+    has_collateral: bool = Field(description="Обеспечение/поручительство учтено в recovery")
+    has_call_option: bool = Field(description="Call-опцион учтён в симуляции")
+    drivers: list[SimulationDriverItem] = Field(
+        default_factory=list, description="Почему получилась именно такая PD"
+    )
+    histogram: list[SimulationHistogramBinItem] = Field(
+        default_factory=list, description="Гистограмма распределения доходности"
     )
     generated_at: datetime

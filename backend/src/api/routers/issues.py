@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 
 from api.deps import SessionDep, StorageDep
 from api.schemas.common import utc_now
-from api.schemas.issues import IssueCardResponse, IssueListResponse
+from api.schemas.issues import IssueCardResponse, IssueListResponse, IssueSimulationResponse
 from domain.types import CouponType, ExtractionStatus, RiskLevel
 from services.documents import fetch_issue_document
 from services.issues import (
@@ -19,7 +19,8 @@ from services.issues import (
     fetch_issue_card,
     fetch_issues,
 )
-from services.presenters import issue_card_response, issue_list_item
+from services.presenters import issue_card_response, issue_list_item, issue_simulation_response
+from services.simulation import SimulationUnavailableError, simulate_issue
 
 router = APIRouter(prefix="/issues", tags=["issues"])
 
@@ -43,7 +44,8 @@ router = APIRouter(prefix="/issues", tags=["issues"])
 async def list_issues(
     session: SessionDep,
     ois_name: Annotated[
-        str | None, Query(description="Информационная система (ОИС), например «Атомайз»")
+        str | None,
+        Query(description="Информационная система (ОИС), например «Атомайз»"),
     ] = None,
     coupon_type: Annotated[CouponType | None, Query(description="Тип купона")] = None,
     risk_level: Annotated[RiskLevel | None, Query(description="Уровень риска эмитента")] = None,
@@ -51,7 +53,10 @@ async def list_issues(
         bool | None,
         Query(description="true — только доступные неквалифицированным инвесторам"),
     ] = None,
-    search: Annotated[str | None, Query(description="Поиск по эмитенту, названию или ИНН")] = None,
+    search: Annotated[
+        str | None,
+        Query(description="Поиск по эмитенту, названию или ИНН"),
+    ] = None,
     data_scope: Annotated[
         DataScope,
         Query(description="Источник данных: all — всё, live — живые ОИС, demo — seed"),
@@ -167,6 +172,79 @@ async def get_issue_document(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get(
+    "/{issue_id}/simulation",
+    response_model=IssueSimulationResponse,
+    summary="Монте-Карло симуляция риск-скорректированной доходности",
+    description=(
+        "10 000 сценариев однофакторной модели Мертона с траекторией ключевой ставки ЦБ "
+        "(процесс Орнштейна—Уленбека), recovery rate из Beta-распределения (центр ~50% "
+        "при обеспечении и ~20% без него) и call-опционом. Базовая годовая PD "
+        "калибруется по действующему рейтингу (АКРА / Эксперт РА), по коэффициентам "
+        "БФО ГИР БО или по консервативной базе МСБ — источник виден в "
+        "`pd_anchor_source`, а каждая поправка — в `drivers` (почему получилась именно "
+        "такая вероятность дефолта). Стресс-тест: `key_rate_shift_bps` и "
+        "`revenue_shock_pct` сдвигают эффективную PD. Результат воспроизводим: "
+        "`seed` фиксирован. 422 — если выпуск не разобран (`needs_extraction`), уже "
+        "погашен, у него нет даты погашения или материализованной доходности; "
+        "404 — если выпуск не найден."
+    ),
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "Выпуск не найден"},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": (
+                "Данных выпуска недостаточно для симуляции; `detail` содержит "
+                "машинный код причины и пояснение"
+            )
+        },
+    },
+)
+async def get_issue_simulation(
+    session: SessionDep,
+    issue_id: Annotated[int, Path(ge=1, description="Идентификатор выпуска в DFA Analyzer")],
+    key_rate_shift_bps: Annotated[
+        int,
+        Query(
+            ge=-1000,
+            le=1000,
+            description="Стресс-тест: сдвиг траектории ставки ЦБ, б.п.",
+        ),
+    ] = 0,
+    revenue_shock_pct: Annotated[
+        float,
+        Query(
+            ge=-80,
+            le=50,
+            description="Стресс-тест: дополнительный шок выручки эмитента, %",
+        ),
+    ] = 0.0,
+    n_simulations: Annotated[
+        int,
+        Query(ge=1000, le=25000, description="Число сценариев Монте-Карло"),
+    ] = 10_000,
+) -> IssueSimulationResponse:
+    """Риск-скорректированная доходность выпуска по 10 000 сценариям."""
+    try:
+        data = await simulate_issue(
+            session,
+            issue_id,
+            key_rate_shift_bps=key_rate_shift_bps,
+            revenue_shock_pct=revenue_shock_pct,
+            n_simulations=n_simulations,
+        )
+    except SimulationUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    if data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Выпуск не найден",
+        )
+    return issue_simulation_response(data)
 
 
 __all__ = ["router"]

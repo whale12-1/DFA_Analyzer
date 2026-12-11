@@ -24,6 +24,7 @@ dependencies = [
     # `lxml` — только как парсер для bs4, напрямую не импортируется.
     "beautifulsoup4>=4.15.0",
     "lxml>=6.2.1",
+    "numpy>=2.5.5",
 ]
 
 [build-system]

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from api.schemas.common import bps_to_str, money_to_str, percent_to_str, utc_now
+from api.schemas.common import bps_to_str, decimal_to_str, money_to_str, percent_to_str, utc_now
 from api.schemas.issuers import (
     DebtSpiralSchema,
     DebtSpiralSignalSchema,
@@ -30,7 +30,10 @@ from api.schemas.issues import (
     IssueCashFlowItem,
     IssueListItem,
     IssueMetricsSchema,
+    IssueSimulationResponse,
     LegalClauseItem,
+    SimulationDriverItem,
+    SimulationHistogramBinItem,
 )
 from core.time import moscow_today
 from db.models.issuer import Issuer, IssuerFinancial
@@ -47,6 +50,15 @@ from domain.scoring import RiskFactor as DomainRiskFactor
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
 from services.risks import financial_year, rating_snapshot
+from services.simulation import IssueSimulation
+
+#: Точность процентов в ответе симуляции: модель считает до 0.01 п.п.
+SIMULATION_PRECISION = Decimal("0.01")
+
+
+def _pct2(value: Decimal) -> str:
+    """Процент симуляции канонической строкой с 2 знаками (``"18.42"``)."""
+    return decimal_to_str(value, SIMULATION_PRECISION)
 
 
 def issuer_rating_item(rating: IssuerRating) -> IssuerRatingItem:
@@ -357,6 +369,63 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         moex_bonds=[
             moex_bond_item(bond, benchmarks)
             for bond in sorted(issuer.moex_bonds, key=lambda item: item.maturity_date)
+        ],
+        generated_at=utc_now(),
+    )
+
+
+def issue_simulation_response(data: IssueSimulation) -> IssueSimulationResponse:
+    """Результат симуляции Монте-Карло → схема API (все проценты — строки, 2 знака)."""
+    issue = data.issue
+    issuer = issue.issuer
+    result = data.result
+    issuer_name = (
+        (issuer.short_name or issuer.name) if issuer is not None else issue.issuer_name
+    ) or issue.external_id
+    return IssueSimulationResponse(
+        issue_id=issue.id,
+        ois_name=issue.ois_name,
+        external_id=issue.external_id,
+        title=issue.title,
+        issuer_inn=issue.issuer_inn,
+        issuer_name=issuer_name,
+        issuer_rating=data.rating_label,
+        rating_grade=data.rating_grade,
+        risk_level=issuer.risk_level if issuer is not None else None,
+        coupon_type=issue.coupon_type,
+        nominal=money_to_str(issue.nominal),
+        maturity_date=issue.maturity_date,
+        maturity_years=round(result.maturity_years, 4),
+        key_rate_pct=percent_to_str(data.key_rate_pct) or "0.0000",
+        key_rate_shift_bps=data.key_rate_shift_bps,
+        revenue_shock_pct=_pct2(Decimal(str(data.revenue_shock_pct))),
+        n_simulations=result.n_simulations,
+        seed=result.seed,
+        promised_xirr_pct=_pct2(result.promised_xirr_pct),
+        expected_xirr_pct=_pct2(result.expected_xirr_pct),
+        median_xirr_pct=_pct2(result.median_xirr_pct),
+        var_95_xirr_pct=_pct2(result.var_95_xirr_pct),
+        p10_xirr_pct=_pct2(result.p10_xirr_pct),
+        p90_xirr_pct=_pct2(result.p90_xirr_pct),
+        default_probability_pct=_pct2(result.default_probability_pct),
+        call_probability_pct=_pct2(result.call_probability_pct),
+        assumed_annual_pd_pct=_pct2(result.assumed_annual_pd_pct),
+        assumed_recovery_rate_pct=_pct2(result.assumed_recovery_rate_pct),
+        pd_anchor_source=result.pd_anchor_source,
+        has_collateral=data.has_collateral,
+        has_call_option=data.has_call_option,
+        drivers=[
+            SimulationDriverItem(code=item.code, label=item.label, impact=item.impact)
+            for item in result.drivers
+        ],
+        histogram=[
+            SimulationHistogramBinItem(
+                bin_start_pct=_pct2(bin_item.bin_start_pct),
+                bin_end_pct=_pct2(bin_item.bin_end_pct),
+                count=bin_item.count,
+                share_pct=_pct2(bin_item.share_pct),
+            )
+            for bin_item in result.histogram
         ],
         generated_at=utc_now(),
     )
