@@ -13,6 +13,9 @@
 * безопасно вытаскивать очищенные текстовые блоки по CSS-селектору
   (строки таблиц выпусков, карточки параметров) — «безопасно» означает,
   что битый селектор возвращает пустой список, а не роняет разбор;
+* собирать строки таблиц раскрытия вместе с ссылками строки
+  (:func:`extract_table_rows`) — так устроены каталоги МРЦ и Мадригал ОИС,
+  где решение о выпуске привязано к строке «эмитент / дата / статус»;
 * распознавать маркеры SPA/встроенного JSON и кандидатов в JSON-API, чтобы
   разведка отличала статический HTML от JS-приложения.
 
@@ -35,8 +38,10 @@ __all__ = [
     "PDF_SUFFIXES",
     "SIGNATURE_SUFFIXES",
     "ExtractedLink",
+    "TableRow",
     "detect_spa_markers",
     "extract_document_links",
+    "extract_table_rows",
     "extract_text_blocks",
     "guess_api_endpoints",
     "normalize_whitespace",
@@ -115,6 +120,27 @@ class ExtractedLink:
         return path.rsplit("/", 1)[-1] or "document"
 
 
+@dataclass(frozen=True, slots=True)
+class TableRow:
+    """Строка таблицы раскрытия ОИС: тексты ячеек и ссылки внутри строки.
+
+    Каталоги-таблицы (МРЦ, Мадригал ОИС) публикуют решение о выпуске не отдельным
+    блоком, а ячейкой строки «эмитент / объём / дата / статус / документ».
+    Ячейки и ссылки собираются вместе, чтобы коннектор не склеивал строки по
+    порядку в документе (у площадок бывают вложенные таблицы).
+    """
+
+    #: Тексты ячеек (`td`/`th`) в порядке разметки, пробелы нормализованы.
+    cells: tuple[str, ...]
+    #: Ссылки строки в порядке разметки (абсолютные адреса, дубли убраны).
+    links: tuple[ExtractedLink, ...] = ()
+
+    @property
+    def text(self) -> str:
+        """Все ячейки одной строкой — удобно искать дату и статус."""
+        return normalize_whitespace(" ".join(self.cells))
+
+
 def normalize_whitespace(value: str) -> str:
     """Схлопнуть любые пробелы (включая ``\\u00a0``) и обрезать края."""
     return _WHITESPACE.sub(" ", value).strip()
@@ -161,6 +187,49 @@ def extract_document_links(html: str, base_url: str) -> list[ExtractedLink]:
         seen.add(url)
         links.append(ExtractedLink(url=url, text=text, is_pdf=is_pdf, is_archive=is_archive))
     return links
+
+
+def extract_table_rows(
+    html: str,
+    base_url: str,
+    selector: str = "table tr",
+) -> list[TableRow]:
+    """Собрать строки таблицы раскрытия: тексты ячеек + ссылки строки.
+
+    Селектор по умолчанию — «строка любой таблицы». Ссылки строки резолвятся от
+    ``base_url`` (без фильтра по расширению: коннектор сам решает, что считать
+    документом решения). Как и :func:`extract_text_blocks`, функция не падает на
+    чужой вёрстке: битый селектор даёт пустой список.
+    """
+    soup = _make_soup(html)
+    try:
+        nodes = soup.select(selector)
+    except Exception:
+        return []
+    rows: list[TableRow] = []
+    for node in nodes:
+        cells = tuple(normalize_whitespace(cell.get_text(" ")) for cell in node.select("td, th"))
+        links: list[ExtractedLink] = []
+        seen: set[str] = set()
+        for anchor in node.find_all("a", href=True):
+            href = anchor.get("href")
+            if not isinstance(href, str):
+                continue
+            url = resolve_link(href, base_url)
+            if url is None or url in seen:
+                continue
+            seen.add(url)
+            suffix = _suffix(url)
+            links.append(
+                ExtractedLink(
+                    url=url,
+                    text=normalize_whitespace(anchor.get_text(" ")),
+                    is_pdf=suffix in PDF_SUFFIXES,
+                    is_archive=suffix in ARCHIVE_SUFFIXES,
+                )
+            )
+        rows.append(TableRow(cells=cells, links=tuple(links)))
+    return rows
 
 
 def extract_text_blocks(html: str, selector: str) -> list[str]:

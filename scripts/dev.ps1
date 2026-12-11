@@ -12,8 +12,8 @@
     seed     — залить демо-данные (идемпотентно)
     sync-market — синхронизация ЦБ РФ → MOEX ISS → пересчёт метрик
     sync-ois — живые каталоги ОИС (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ, Атомайз,
-               Банк Уралсиб, ВТБ Капитал Трейдинг, Лайтхаус) + PDF решений
-               + ИНН + метрики (-Source uralsib,vtbcapital,lighthouse — выбранные)
+               Банк Уралсиб, ВТБ Капитал Трейдинг, Лайтхаус, МРЦ, Мадригал ОИС)
+               + PDF решений + ИНН + метрики (-Source mrz,madrigal — выбранные)
     sync-issuers — ИНН по ОГРН + годовая бухотчётность ФНС (ГИР БО) в issuer_financials
     sync-ratings — кредитные рейтинги АКРА и Эксперт РА в issuer_ratings
                (-Source acra,raexpert — выбранные агентства, -Limit 15)
@@ -60,7 +60,7 @@ param(
     #: для sync-issuers — сколько эмитентов загружать из ГИР БО.
     [int]$Limit = 15,
     #: sync-ois: слаги площадок через запятую (tokeon,cfahub,spbexchange,vtb,
-    #: atomyze,uralsib,vtbcapital,lighthouse); пусто — все подключённые.
+    #: atomyze,uralsib,vtbcapital,lighthouse,mrz,madrigal); пусто — все подключённые.
     #: Принимает и список: -Source uralsib,vtbcapital,lighthouse
     [string[]]$Source = @(),
     #: extract-pdfs: разбирать все выпуски с PDF, а не только новые и needs_extraction.

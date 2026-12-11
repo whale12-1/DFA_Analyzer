@@ -4,7 +4,9 @@
 
 * ``GET https://cfahub.ru/api/Emission`` — массив эмиссий: эмитент, статус,
   срок обращения, ссылки на PDF решения и его подпись (``p7s``);
-* PDF лежит на ``https://img.cfahub.ru/files/emission/<номер>/<файл>.pdf``.
+* документ лежит на ``https://img.cfahub.ru/files/emission/<номер>/<файл>.pdf``
+  (часть карточек отдаёт вместо PDF **zip** — такой ответ распаковывается
+  `ingestion.archive`, см. `ArchiveDocumentConnector`).
 
 Каталог **не содержит** номинала, ставки, дат размещения/погашения и ИНН —
 эти параметры есть только внутри PDF, поэтому выпуски нормализуются со
@@ -18,12 +20,12 @@ from datetime import date
 from typing import Any, ClassVar
 
 from ingestion.ois.base import (
-    BaseOisConnector,
     OisCatalog,
     OisParseError,
     RawOisIssue,
     as_dict,
 )
+from ingestion.ois.documents import ArchiveDocumentConnector
 
 CFAHUB_API_BASE = "https://cfahub.ru"
 CFAHUB_SITE_BASE = "https://cfahub.ru"
@@ -61,7 +63,7 @@ def emission_external_id(pdf_url: str) -> str | None:
     return f"{folder}/{name}" if folder else name
 
 
-class CfahubConnector(BaseOisConnector):
+class CfahubConnector(ArchiveDocumentConnector):
     """Каталог эмиссий площадки «ЦФА Хаб» (`cfahub.ru`)."""
 
     ois_name: ClassVar[str] = "ЦФА Хаб"

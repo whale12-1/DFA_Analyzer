@@ -80,6 +80,8 @@ SLUG_TO_OIS_NAME: Final[Mapping[str, str]] = MappingProxyType(
         "uralsib": "Банк Уралсиб",
         "vtbcapital": "ВТБ Капитал Трейдинг",
         "lighthouse": "Лайтхаус",
+        "mrz": "МРЦ",
+        "madrigal": "Мадригал ОИС",
     }
 )
 

@@ -146,6 +146,9 @@ class MarketSource(StrEnum):
     OIS_URALSIB = "ois_uralsib"
     OIS_VTBCAPITAL = "ois_vtbcapital"
     OIS_LIGHTHOUSE = "ois_lighthouse"
+    #: Точечные площадки реестра ЦБ РФ: таблица раскрытия + архив/прямой PDF (этап 3Г-4).
+    OIS_MRZ = "ois_mrz"
+    OIS_MADRIGAL = "ois_madrigal"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

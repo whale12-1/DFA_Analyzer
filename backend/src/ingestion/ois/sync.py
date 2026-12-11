@@ -18,9 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
 from core.time import moscow_today, now_utc
+from ingestion.archive import ArchiveError
+from ingestion.http import MarketHttpError
 from ingestion.ois.base import BaseOisConnector, OisCatalog
 from ingestion.ois.normalizer import NormalizeReport, normalize_and_upsert, normalize_raw_issue
 from ingestion.raw import (
+    RawDocumentError,
     find_raw_document,
     json_payload,
     store_raw_binary_document,
@@ -44,6 +47,8 @@ class OisSyncResult:
     documents_reused: int
     report: NormalizeReport
     catalog_raw_created: bool
+    #: Сколько документов пропущено (битый файл или недоступная ссылка).
+    documents_skipped: int = 0
 
     @property
     def issues_written(self) -> int:
@@ -60,6 +65,7 @@ class OisSyncResult:
             (
                 f"  PDF: скачано {self.documents_stored}, "
                 f"переиспользовано из хранилища {self.documents_reused}"
+                + (f", пропущено {self.documents_skipped}" if self.documents_skipped else "")
             ),
         ]
         lines.extend(f"  {line}" for line in self.report.as_lines())
@@ -91,8 +97,24 @@ async def sync_ois_connector(
     document_ids: dict[str, int] = {}
     stored = 0
     reused = 0
+    skipped = 0
     for issue in catalog.issues:
-        document = await connector.fetch_document(session, storage, issue=issue)
+        try:
+            document = await connector.fetch_document(session, storage, issue=issue)
+        except (ArchiveError, RawDocumentError, MarketHttpError) as exc:
+            # Один битый или недоступный файл не должен обнулять площадку:
+            # выпуск остаётся в каталоге со статусом `needs_extraction` без
+            # привязанного документа, а причина видна в логах.
+            skipped += 1
+            logger.warning(
+                "ois_document_skipped",
+                ois=connector.slug,
+                external_id=issue.external_id,
+                url=issue.pdf_url,
+                error=type(exc).__name__,
+                detail=str(exc)[:300],
+            )
+            continue
         if document is None:
             continue
         document_ids[issue.external_id] = document.raw_document_id
@@ -118,6 +140,7 @@ async def sync_ois_connector(
         issues=len(catalog.issues),
         documents_stored=stored,
         documents_reused=reused,
+        documents_skipped=skipped,
         complete=report.complete,
         needs_extraction=report.needs_extraction,
     )
@@ -129,6 +152,7 @@ async def sync_ois_connector(
         documents_reused=reused,
         report=report,
         catalog_raw_created=catalog_raw_created,
+        documents_skipped=skipped,
     )
 
 

@@ -1,12 +1,13 @@
-"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4 и 3Г-2).
+"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4, 3Г-2 и 3Г-4).
 
 Реестр площадок: «Токеон» (публичный JSON + PDF решений), «ЦФА Хаб» (каталог
 эмиссий + подписанные PDF), «СПБ Биржа» и «ВТБ» (статические страницы раскрытия,
 решения в `.zip`, PDF распаковывается), «Атомайз» (открытый JSON-каталог
 эмиссий, подписанные ссылки на zip с PDF решения), «Банк Уралсиб» (список
-прямых PDF решений), «ВТБ Капитал Трейдинг» (PDF + `.zip`, `.rar` пропускается)
-и «Лайтхаус» (PDF + `.zip` в блоках раскрытия). Все источники не требуют
-авторизации.
+прямых PDF решений), «ВТБ Капитал Трейдинг» (PDF + `.zip`, `.rar` пропускается),
+«Лайтхаус» (PDF + `.zip` в блоках раскрытия), «МРЦ» (таблица раскрытия +
+решения в `.zip`) и «Мадригал ОИС» (таблица раскрытия + прямые PDF решений).
+Все источники не требуют авторизации.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisPar
 from ingestion.ois.cfahub import CfahubConnector
 from ingestion.ois.documents import ArchiveDocumentConnector
 from ingestion.ois.lighthouse import LighthouseConnector
+from ingestion.ois.madrigal import MadrigalConnector
+from ingestion.ois.mrz import MrzConnector
 from ingestion.ois.normalizer import NormalizedIssue, NormalizeReport, normalize_raw_issue
 from ingestion.ois.spbexchange import SpbExchangeConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
@@ -36,6 +39,8 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     UralsibConnector,
     VtbCapitalConnector,
     LighthouseConnector,
+    MrzConnector,
+    MadrigalConnector,
 )
 
 
@@ -64,6 +69,8 @@ __all__ = [
     "CfahubConnector",
     "DocumentRef",
     "LighthouseConnector",
+    "MadrigalConnector",
+    "MrzConnector",
     "NormalizeReport",
     "NormalizedIssue",
     "OisCatalog",
