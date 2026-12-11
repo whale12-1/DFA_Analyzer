@@ -69,6 +69,13 @@ class IssueListItem(ApiModel):
         description="Полнота данных: complete / needs_extraction / needs_review / failed"
     )
     is_demo: bool = Field(description="Демонстрационные данные seed")
+    is_matured: bool = Field(
+        default=False,
+        description=(
+            "Выпуск погашен: дата погашения раньше сегодняшней (МСК). "
+            "Считается на backend — UI не сравнивает даты сам"
+        ),
+    )
     source_url: str | None = Field(default=None, description="Страница выпуска на сайте ОИС")
     has_document: bool = Field(
         description=(
@@ -206,6 +213,10 @@ class IssueCardResponse(ApiModel):
     floater_spread: str | None
     placement_date: date | None
     maturity_date: date | None
+    is_matured: bool = Field(
+        default=False,
+        description="Выпуск погашен: дата погашения раньше сегодняшней (МСК)",
+    )
     is_qualified_only: bool
     has_call_option: bool
     has_put_option: bool | None

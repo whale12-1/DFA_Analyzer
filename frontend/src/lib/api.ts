@@ -84,6 +84,8 @@ export interface IssuesQuery {
   search?: string;
   dataScope?: DataScope;
   extractionStatus?: ExtractionStatus;
+  /** `false` — показать погашенные выпуски (по умолчанию только действующие). */
+  onlyActive?: boolean;
   sortBy?: SortField;
   sortDir?: SortOrder;
   limit?: number;
@@ -113,6 +115,11 @@ export function buildIssuesQuery(query: IssuesQuery): string {
   }
   if (query.extractionStatus) {
     search.set("extraction_status", query.extractionStatus);
+  }
+  // По умолчанию API отдаёт только действующие выпуски: параметр нужен лишь
+  // для показа погашенных (`?only_active=false`).
+  if (query.onlyActive === false) {
+    search.set("only_active", "false");
   }
   if (query.sortBy) {
     search.set("sort_by", query.sortBy);

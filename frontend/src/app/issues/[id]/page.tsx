@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CouponBadge, ExtractionBadge, LegalFlags, RiskBadge } from "@/components/badges";
+import { CouponBadge, ExtractionBadge, LegalFlags, MaturedBadge, RiskBadge } from "@/components/badges";
 import { LegalClauses } from "@/components/legal-clauses";
 import { MarketHeader } from "@/components/market-header";
 import { fetchIssueCard, issueDocumentUrl, type IssueCardResponse } from "@/lib/api";
@@ -163,6 +163,7 @@ export default async function IssuePage({ params }: PageProps) {
               {issue.risk_level ? <RiskBadge level={issue.risk_level} /> : null}
               {issue.coupon_type ? <CouponBadge type={issue.coupon_type} /> : null}
               <ExtractionBadge status={issue.extraction_status} />
+              {issue.is_matured ? <MaturedBadge /> : null}
               <LegalFlags
                 hasCallOption={issue.has_call_option}
                 hasPutOption={issue.has_put_option}

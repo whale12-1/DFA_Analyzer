@@ -53,7 +53,7 @@ export interface paths {
         };
         /**
          * Скринер выпусков ЦФА
-         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. В каждой строке — актуальный рейтинг эмитента (`issuer_rating` из реестров АКРА / Эксперт РА). Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed.
+         * @description Возвращает страницу выпусков ЦФА с материализованными метриками: XIRR до НДФЛ и после НДФЛ (13% / 15%), G-spread к кривой ОФЗ и премию к облигации того же эмитента на Мосбирже. В каждой строке — актуальный рейтинг эмитента (`issuer_rating` из реестров АКРА / Эксперт РА). Фильтры и сортировка выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных данных seed. `only_active=true` (по умолчанию) скрывает погашенные выпуски (`maturity_date` в прошлом); `only_active=false` возвращает их вместе с признаком `is_matured`.
          */
         get: operations["list_issues_api_v1_issues_get"];
         put?: never;
@@ -365,6 +365,12 @@ export interface components {
             placement_date: string | null;
             /** Maturity Date */
             maturity_date: string | null;
+            /**
+             * Is Matured
+             * @description Выпуск погашен: дата погашения раньше сегодняшней (МСК)
+             * @default false
+             */
+            is_matured: boolean;
             /** Is Qualified Only */
             is_qualified_only: boolean;
             /** Has Call Option */
@@ -544,6 +550,12 @@ export interface components {
              * @description Демонстрационные данные seed
              */
             is_demo: boolean;
+            /**
+             * Is Matured
+             * @description Выпуск погашен: дата погашения раньше сегодняшней (МСК). Считается на backend — UI не сравнивает даты сам
+             * @default false
+             */
+            is_matured: boolean;
             /**
              * Source Url
              * @description Страница выпуска на сайте ОИС
@@ -1348,6 +1360,8 @@ export interface operations {
                 data_scope?: "all" | "live" | "demo";
                 /** @description Фильтр по полноте данных выпуска */
                 extraction_status?: components["schemas"]["ExtractionStatus"] | null;
+                /** @description true (по умолчанию) — только действующие выпуски: дата погашения не в прошлом; false — вместе с погашенными */
+                only_active?: boolean;
                 /** @description Поле сортировки */
                 sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "maturity_date" | "risk_level";
                 /** @description Направление сортировки */

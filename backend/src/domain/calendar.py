@@ -102,6 +102,17 @@ def add_months(value: date, months: int) -> date:
             day -= 1
 
 
+def is_matured(maturity_date: date | None, today: date) -> bool:
+    """Выпуск погашен, если дата погашения строго раньше ``today``.
+
+    Выпуск без известной даты погашения погашенным **не** считается: дата могла
+    не извлечься из PDF решения о выпуске, и прятать такой выпуск из скринера
+    нельзя. Домен не знает про «сегодня» — опорная дата приходит извне
+    (``core.time.moscow_today`` для API).
+    """
+    return maturity_date is not None and maturity_date < today
+
+
 def shift_to_business_day(value: date, *, convention: str = "previous") -> date:
     """Скорректировать дату по конвенции ``previous`` или ``following``."""
     if convention == "previous":

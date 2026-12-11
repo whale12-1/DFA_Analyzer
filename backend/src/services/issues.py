@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal
 
 from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, raiseload, selectinload
 
+from core.time import moscow_today
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
 from db.models.metrics import IssueMetrics
@@ -64,6 +66,11 @@ class IssueFilters:
     search: str | None = None
     data_scope: DataScope = "all"
     extraction_status: ExtractionStatus | None = None
+    #: Скринер по умолчанию показывает только действующие выпуски: погашенные
+    #: (``maturity_date < today``) скрываются, но из БД не удаляются.
+    only_active: bool = True
+    #: Опорная дата для ``only_active`` (по умолчанию — сегодня по Москве).
+    today: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +135,11 @@ def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) ->
         stmt = stmt.where(Issuer.risk_level == filters.risk_level)
     if filters.available_to_non_qualified is not None:
         stmt = stmt.where(DfaIssue.is_qualified_only.is_(not filters.available_to_non_qualified))
+    if filters.only_active:
+        today = filters.today or moscow_today()
+        # Выпуск без даты погашения не считается погашенным: дата могла не
+        # извлечься из PDF, и скрывать его из скринера нельзя.
+        stmt = stmt.where(or_(DfaIssue.maturity_date.is_(None), DfaIssue.maturity_date >= today))
     if filters.search:
         pattern = f"%{filters.search.strip().lower()}%"
         stmt = stmt.where(

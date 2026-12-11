@@ -468,6 +468,30 @@ CSRF-токеном из `<meta name="api-token">`, ответ `data.items[].inf
 теста идемпотентности/изоляции ошибок (`dfa_analyzer_test`), backend-проверки
 (`ruff`, `ruff format --check`, `mypy --strict`, `pytest`) — зелёные, 456 тестов.
 
+## 4.7 Скринер: по умолчанию только действующие выпуски
+
+- ✅ `GET /api/v1/issues` получил query-параметр `only_active: bool = True`:
+  при `true` из выборки исключаются погашенные выпуски (`maturity_date` раньше
+  сегодняшней даты по Москве), при `false` они возвращаются вместе с флагом
+  `is_matured`. Выпуски **без** даты погашения погашенными не считаются — дата
+  могла не извлечься из PDF, и скрывать такой выпуск нельзя. Из БД ничего не
+  удаляется: погашенный выпуск по-прежнему открывается по прямой ссылке
+  `/issues/{id}`, виден в карточке эмитента `/issuers/{inn}` и в скринере с
+  `?only_active=false`.
+- ✅ `IssueFilters.only_active` (`services/issues.py`) фильтрует в SQL
+  (`maturity_date is null or maturity_date >= today`); опорная дата —
+  `core.time.moscow_today()`, в тестах подменяется полем `IssueFilters.today`.
+- ✅ `is_matured` считается на backend (`domain.calendar.is_matured`) и отдаётся
+  в `IssueListItem` и `IssueCardResponse` — UI даты не сравнивает.
+- ✅ UI: чекбокс **«Только действующие»** в фильтрах скринера (включён по
+  умолчанию), выключение пишет в адрес `?only_active=false` (и читается на SSR);
+  в колонке «Погашение» вместо `0 дн.` — спокойный серый бейдж **«Погашен»**,
+  строка приглушается (`opacity-70`). В карточке выпуска у погашенного выпуска
+  тоже бейдж «Погашен».
+- ✅ Тесты: `tests/integration/test_issues_active_filter.py` (`only_active=true`
+  по умолчанию, `only_active=false`), `tests/unit/test_issue_maturity.py`
+  (`domain.calendar.is_matured`). Миграция БД не понадобилась.
+
 ## 5. Живые данные (срез 2026-12-11)
 
 | Показатель | Значение | Источник |
@@ -704,7 +728,7 @@ Backend-строки — по прогону шага 3Б-2, frontend-строк
 | Линтер | `uv run ruff check .` | ✅ All checks passed |
 | Формат | `uv run ruff format --check .` | ✅ 113 files already formatted |
 | Типы backend | `uv run mypy src tests` | ✅ Success: no issues found in 112 source files |
-| Тесты | `uv run pytest` | ✅ **413 passed** (unit + integration, прогон шага 3Б-2) |
+| Тесты | `uv run pytest` | ✅ **495 passed** (unit + integration, прогон после фикса погашенных выпусков) |
 | Типы frontend | `npm run typecheck` | ✅ без ошибок (шаг 3Б-3) |
 | ESLint | `npm run lint` | ✅ 0 ошибок (1 известное предупреждение React Compiler про `useReactTable`) |
 | Сборка | `npm run build` | ✅ `/`, `/issuers/[inn]`, `/issues/[id]` — dynamic; `/_not-found` — static |
@@ -713,12 +737,15 @@ Backend-строки — по прогону шага 3Б-2, frontend-строк
 | Карточка эмитента | `GET /api/v1/issuers/{inn}` | ✅ 200 с `ratings[]`, `best_rating`, `risk_factors`, `debt_spiral` |
 | Карточка выпуска | `GET /api/v1/issues/{id}` | ✅ 200 с метриками, графиком и `legal_terms`; 404 для неизвестного id |
 | PDF-документ | `GET /api/v1/issues/{id}/document` | ✅ 200 `application/pdf` для живого выпуска, 404 без документа |
-| UI-проверка | `npm run ui:check` | ✅ **119/119** (99 + 22 проверки рейтингов шага 3Б-3), консоль браузера без ошибок |
+| UI-проверка | `npm run ui:check` | ✅ **130/130** (119 + 10 проверок фильтра «Только действующие» + 1 замечание `volume_mismatch`), консоль браузера без ошибок |
 
 Проверка UI покрывает: рыночную шапку (ставка ЦБ, кривая ОФЗ, счётчики живых/демо/
 ждут PDF/на проверке, статусы синхронизаций, **число эмитентов с БФО и время
 синхронизации ГИР БО**, **число эмитентов с действующим рейтингом и статусы
 `ratings_acra`/`ratings_raexpert`**), переключатель **Все / Живые ОИС / Демо**,
+**фильтр «Только действующие»** (по умолчанию погашенные скрыты: `total` 620 из
+825, при выключении — `?only_active=false`, бейдж **«Погашен»** вместо `0 дн.` и
+приглушённая строка `opacity-70`),
 бейджи «Демо», «Ждёт разбора PDF» и «На проверке», индикаторы `Call`/`Put`/`Обеспечение`,
 ссылку PDF (`application/pdf` через API) и страницу выпуска ОИС (любой площадки),
 **бейдж кредитного рейтинга эмитента в скринере** (`AAA(RU)` и спокойный `—`),

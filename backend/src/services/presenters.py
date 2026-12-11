@@ -32,10 +32,12 @@ from api.schemas.issues import (
     IssueMetricsSchema,
     LegalClauseItem,
 )
+from core.time import moscow_today
 from db.models.issuer import Issuer, IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
 from db.models.rating import IssuerRating
+from domain.calendar import is_matured
 from domain.debt_spiral import DebtSpiralAssessment
 from domain.money import HUNDRED
 from domain.ratings import best_active_rating, rating_quality
@@ -107,6 +109,7 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
         validation_status=issue.validation_status,
         extraction_status=issue.extraction_status,
         is_demo=issue.is_demo,
+        is_matured=is_matured(issue.maturity_date, moscow_today()),
         source_url=issue.source_url,
         has_document=issue.document_raw_id is not None,
         yield_gross_percent=percent_to_str(metrics.gross_xirr) if metrics else None,
@@ -211,6 +214,7 @@ def issue_card_response(row: IssueRow) -> IssueCardResponse:
         extraction_notes=_extraction_notes(row),
         legal_terms=_legal_terms(row),
         is_demo=issue.is_demo,
+        is_matured=is_matured(issue.maturity_date, moscow_today()),
         source_url=issue.source_url,
         has_document=has_document,
         document_url=f"/api/v1/issues/{issue.id}/document" if has_document else None,

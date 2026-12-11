@@ -47,9 +47,12 @@ const DEFAULT_SORTING: SortingState = [{ id: "yield_net_percent", desc: true }];
 export function Screener({
   initialData,
   filters,
+  initialOnlyActive = true,
 }: {
   initialData: IssueListResponse;
   filters: IssueFiltersResponse;
+  /** Начальное состояние фильтра «Только действующие» (из URL `?only_active=false`). */
+  initialOnlyActive?: boolean;
 }) {
   const [oisName, setOisName] = useState("");
   const [couponType, setCouponType] = useState<CouponType | "">("");
@@ -57,6 +60,7 @@ export function Screener({
   const [search, setSearch] = useState("");
   const [dataScope, setDataScope] = useState<DataScope>("all");
   const [availableToNonQualified, setAvailableToNonQualified] = useState(false);
+  const [onlyActive, setOnlyActive] = useState(initialOnlyActive);
   const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORTING);
   const [offset, setOffset] = useState(0);
 
@@ -87,6 +91,22 @@ export function Screener({
     setAvailableToNonQualified(value);
     setOffset(0);
   };
+  /**
+   * Показ погашенных выпусков синхронизирован с URL: `?only_active=false`
+   * включает их, значение по умолчанию (только действующие) параметр убирает.
+   * `history.replaceState` — «мягкое» обновление адреса без перезапроса SSR.
+   */
+  const handleOnlyActiveChange = (value: boolean) => {
+    setOnlyActive(value);
+    setOffset(0);
+    const url = new URL(window.location.href);
+    if (value) {
+      url.searchParams.delete("only_active");
+    } else {
+      url.searchParams.set("only_active", "false");
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  };
 
   const sortBy = SORT_FIELD_BY_COLUMN[sorting.at(0)?.id ?? ""] ?? "net_xirr_13";
   const sortDir: SortOrder = sorting.at(0)?.desc === false ? "asc" : "desc";
@@ -99,6 +119,7 @@ export function Screener({
       search: deferredSearch.trim() || undefined,
       dataScope,
       availableToNonQualified: availableToNonQualified ? true : undefined,
+      onlyActive,
       sortBy,
       sortDir,
       limit: PAGE_SIZE,
@@ -111,6 +132,7 @@ export function Screener({
       deferredSearch,
       dataScope,
       availableToNonQualified,
+      onlyActive,
       sortBy,
       sortDir,
       offset,
@@ -124,6 +146,7 @@ export function Screener({
     !query.search &&
     query.dataScope === "all" &&
     query.availableToNonQualified === undefined &&
+    query.onlyActive === initialOnlyActive &&
     query.sortBy === "net_xirr_13" &&
     query.sortDir === "desc" &&
     offset === 0;
@@ -147,7 +170,8 @@ export function Screener({
     Boolean(riskLevel) ||
     Boolean(search) ||
     dataScope !== "all" ||
-    availableToNonQualified;
+    availableToNonQualified ||
+    !onlyActive;
 
   const resetFilters = () => {
     setOisName("");
@@ -156,6 +180,7 @@ export function Screener({
     setSearch("");
     setDataScope("all");
     setAvailableToNonQualified(false);
+    handleOnlyActiveChange(true);
     setOffset(0);
   };
 
@@ -277,6 +302,19 @@ export function Screener({
             className="h-4 w-4 rounded border-line accent-[var(--accent)]"
           />
           Доступно неквалам
+        </label>
+
+        <label
+          className="flex h-9 items-center gap-2 text-sm"
+          title="Погашенные выпуски скрыты: дата погашения уже прошла"
+        >
+          <input
+            type="checkbox"
+            checked={onlyActive}
+            onChange={(event) => handleOnlyActiveChange(event.target.checked)}
+            className="h-4 w-4 rounded border-line accent-[var(--accent)]"
+          />
+          Только действующие
         </label>
 
         <div className="ml-auto flex items-center gap-3">

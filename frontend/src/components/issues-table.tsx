@@ -17,6 +17,7 @@ import {
   DemoBadge,
   ExtractionBadge,
   LegalFlags,
+  MaturedBadge,
   PremiumBadge,
   RatingBadge,
   RiskBadge,
@@ -183,14 +184,23 @@ const columns = [
     header: "Погашение",
     cell: (info) => {
       const issue = info.row.original;
+      const volume = formatMoneyCompact(issue.issue_volume);
       return (
         <div className="flex flex-col gap-0.5">
           <span className="tabular text-sm text-foreground">{formatDate(issue.maturity_date)}</span>
-          <span className="tabular text-xs text-muted">
-            {issue.days_to_maturity === null || issue.days_to_maturity === undefined
-              ? formatMoneyCompact(issue.issue_volume)
-              : `${issue.days_to_maturity} дн. · ${formatMoneyCompact(issue.issue_volume)}`}
-          </span>
+          {issue.is_matured ? (
+            // Погашенный выпуск: вместо «0 дн.» — спокойный бейдж из API (`is_matured`).
+            <div className="flex items-center gap-1">
+              <MaturedBadge />
+              <span className="tabular text-xs text-muted">{volume}</span>
+            </div>
+          ) : (
+            <span className="tabular text-xs text-muted">
+              {issue.days_to_maturity === null || issue.days_to_maturity === undefined
+                ? volume
+                : `${issue.days_to_maturity} дн. · ${volume}`}
+            </span>
+          )}
         </div>
       );
     },
@@ -308,7 +318,12 @@ export function IssuesTable({
         </thead>
         <tbody>
           {table.getRowModel().rows.map((row) => (
-            <tr key={row.id} className="border-b border-line last:border-b-0 hover:bg-surface-muted/60">
+            <tr
+              key={row.id}
+              className={`border-b border-line last:border-b-0 hover:bg-surface-muted/60 ${
+                row.original.is_matured ? "opacity-70" : ""
+              }`}
+            >
               {row.getVisibleCells().map((cell) => (
                 <td key={cell.id} className="px-3 py-3 align-top">
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

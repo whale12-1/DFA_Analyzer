@@ -35,7 +35,9 @@ router = APIRouter(prefix="/issues", tags=["issues"])
         "(`issuer_rating` из реестров АКРА / Эксперт РА). Фильтры и сортировка "
         "выполняются в SQL, сортировка — с `NULLS LAST` (выпуски без бенчмарка не "
         "попадают в топ). `data_scope` отделяет живые выпуски ОИС от демонстрационных "
-        "данных seed."
+        "данных seed. `only_active=true` (по умолчанию) скрывает погашенные выпуски "
+        "(`maturity_date` в прошлом); `only_active=false` возвращает их вместе с "
+        "признаком `is_matured`."
     ),
 )
 async def list_issues(
@@ -58,6 +60,15 @@ async def list_issues(
         ExtractionStatus | None,
         Query(description="Фильтр по полноте данных выпуска"),
     ] = None,
+    only_active: Annotated[
+        bool,
+        Query(
+            description=(
+                "true (по умолчанию) — только действующие выпуски: дата погашения "
+                "не в прошлом; false — вместе с погашенными"
+            )
+        ),
+    ] = True,
     sort_by: Annotated[SortField, Query(description="Поле сортировки")] = "net_xirr_13",
     sort_dir: Annotated[Literal["asc", "desc"], Query(description="Направление сортировки")] = (
         "desc"
@@ -75,6 +86,7 @@ async def list_issues(
             search=search,
             data_scope=data_scope,
             extraction_status=extraction_status,
+            only_active=only_active,
         ),
         sort_by=sort_by,
         sort_order=sort_dir,

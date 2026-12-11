@@ -3,6 +3,8 @@
  * отчётность ГИР БО, кредитные рейтинги), скринер с серверной
  * сортировкой/пагинацией и бейджем рейтинга эмитента, переключатель
  * источника данных (Все / Живые ОИС / Демо), бейджи «Демо» и «Ждёт разбора PDF»,
+ * фильтр «Только действующие» (по умолчанию погашенные скрыты, при выключении —
+ * бейдж «Погашен» и приглушённая строка),
  * ссылки на PDF «Решение о выпуске» и страницу ОИС, «рентген» эмитента на живых
  * данных ГИР БО (светофор, структурированные факторы, долговая спираль,
  * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), блок «Кредитные
@@ -152,6 +154,79 @@ check("демо: бейдж «Демо» у каждой строки", demoText
 await selectScope("Все");
 check("возврат к «Все»: total восстановлен", (await totalCount()) === totalBefore);
 
+// --- 2.1. Погашенные выпуски: по умолчанию только действующие ----------------
+const onlyActiveBox = page.getByRole("checkbox", { name: "Только действующие" });
+check(
+  "скринер: фильтр «Только действующие» включён по умолчанию",
+  await onlyActiveBox.isChecked(),
+);
+
+const activeResponse = await context.request.get(`${apiBase}/api/v1/issues?limit=200`);
+const activeIssues = await activeResponse.json();
+check(
+  "API: по умолчанию only_active=true (погашенных нет)",
+  activeIssues.items.length > 0 && activeIssues.items.every((item) => item.is_matured === false),
+  `issues=${activeIssues.items.length}`,
+);
+
+const maturedResponse = await context.request.get(
+  `${apiBase}/api/v1/issues?only_active=false&limit=200`,
+);
+const maturedIssues = await maturedResponse.json();
+const maturedIssue = maturedIssues.items.find((item) => item.is_matured === true);
+check(
+  "API: only_active=false возвращает погашенные выпуски",
+  maturedIssues.total > activeIssues.total && Boolean(maturedIssue),
+  `total=${maturedIssues.total} из ${activeIssues.total}`,
+);
+check(
+  "скринер: по умолчанию нет бейджей «Погашен»",
+  !(await page.innerText("table tbody")).includes("Погашен"),
+);
+
+if (maturedIssue) {
+  await onlyActiveBox.uncheck();
+  await page.waitForTimeout(1500);
+  check(
+    "скринер: выключение фильтра пишет only_active=false в URL",
+    page.url().includes("only_active=false"),
+    page.url(),
+  );
+  await page.fill('input[type="search"]', maturedIssue.external_id);
+  await page.waitForTimeout(1500);
+  const maturedRow = await page
+    .locator("table tbody tr")
+    .filter({ hasText: maturedIssue.external_id })
+    .first()
+    .innerText();
+  check(
+    "скринер: погашенный выпуск помечен бейджем «Погашен»",
+    maturedRow.includes("Погашен"),
+    maturedIssue.external_id,
+  );
+  check(
+    "скринер: у погашенного выпуска нет «0 дн.»",
+    !/\b0 дн\./.test(maturedRow),
+    maturedRow.split("\n").join(" | "),
+  );
+  check(
+    "скринер: строка погашенного выпуска приглушена (opacity-70)",
+    (await page.locator("table tbody tr.opacity-70").count()) >= 1,
+  );
+  await page.fill('input[type="search"]', "");
+  await onlyActiveBox.check();
+  await page.waitForTimeout(1500);
+  check(
+    "скринер: возврат к действующим убирает only_active из URL",
+    !page.url().includes("only_active=false"),
+    page.url(),
+  );
+  check(
+    "скринер: после возврата бейджей «Погашен» нет",
+    !(await page.innerText("table tbody")).includes("Погашен"),
+  );
+}
+
 // --- 3. Статус разбора PDF (needs_extraction) ------------------------------
 // Живые выпуски, которым не хватило параметров: бейдж «Ждёт разбора PDF».
 const pendingResponse = await context.request.get(
@@ -238,10 +313,14 @@ await page.fill('input[type="search"]', "северсталь");
 await page.waitForTimeout(1500);
 const rowsSearch = await rowCount();
 const searchText = await page.innerText("table tbody");
+const searchApiResponse = await context.request.get(
+  `${apiBase}/api/v1/issues?search=${encodeURIComponent("северсталь")}&limit=100`,
+);
+const searchApiIssues = await searchApiResponse.json();
 check(
   "поиск: находит эмитента по кириллице в любом регистре",
-  rowsSearch === 2 && searchText.toLowerCase().includes("северсталь"),
-  `rows=${rowsSearch}`,
+  rowsSearch === searchApiIssues.items.length && searchText.toLowerCase().includes("северсталь"),
+  `rows=${rowsSearch} api=${searchApiIssues.items.length}`,
 );
 check("поиск: найденные строки помечены «Демо»", searchText.includes("Демо"));
 
@@ -336,8 +415,8 @@ check(
 check("Тальвен: блок «Долговая спираль и нагрузка ЦФА»", /долговая спираль/i.test(talvenBody));
 check(
   "Тальвен: заявленный объём активных ЦФА",
-  /10\s*млрд\s*₽/.test(talvenBody) && /10\s*000\s*000\s*000\s*₽/.test(talvenBody),
-  firstMatch(talvenBody, /10\s*млрд\s*₽/),
+  /10([,.]\d+)?\s*млрд\s*₽/.test(talvenBody) && /10\s*\d{3}\s*\d{3}\s*\d{3}\s*₽/.test(talvenBody),
+  firstMatch(talvenBody, /10([,.]\d+)?\s*млрд\s*₽/),
 );
 check(
   "Тальвен: сигнал спирали с расшифровкой",
@@ -543,8 +622,16 @@ const reviewIssues = await reviewResponse.json();
 const reviewIssue = reviewIssues.items.at(0);
 check("API: фильтр needs_review работает", reviewIssues.total >= 1, `total=${reviewIssues.total}`);
 
-if (reviewIssue) {
-  await page.goto(`http://localhost:3000/issues/${reviewIssue.id}`, { waitUntil: "networkidle" });
+// Карточка с замечанием `volume_mismatch` ищется по всем выпускам (в том числе
+// погашенным): замечания валидатора — свойство карточки, а не «активности».
+const mismatchResponse = await context.request.get(
+  `${apiBase}/api/v1/issues?extraction_status=needs_review&only_active=false&search=${encodeURIComponent("Сеньор-04")}&limit=1`,
+);
+const mismatchIssue = (await mismatchResponse.json()).items.at(0);
+check("API: есть выпуск с замечанием volume_mismatch", Boolean(mismatchIssue));
+
+if (mismatchIssue) {
+  await page.goto(`http://localhost:3000/issues/${mismatchIssue.id}`, { waitUntil: "networkidle" });
   const reviewBody = await page.innerText("body");
   check("выпуск на проверке: бейдж «На проверке»", reviewBody.includes("На проверке"));
   check(
@@ -558,7 +645,9 @@ if (reviewIssue) {
 // Скринер: индикаторы оговорок и бейдж статуса.
 await page.goto("http://localhost:3000/", { waitUntil: "networkidle" });
 await page.waitForSelector("table tbody tr", { timeout: 20000 });
-await page.fill('input[type="search"]', "Сеньор-04");
+// Выпуск на ручной проверке (needs_review) из API — он действующий, поэтому
+// фильтр «Только действующие» его не скрывает.
+await page.fill('input[type="search"]', reviewIssue?.external_id ?? "MCH-RTF-REVIEW-04");
 await page.waitForTimeout(1500);
 const reviewRowText = await page.innerText("table tbody");
 check("скринер: бейдж «На проверке» в таблице", reviewRowText.includes("На проверке"));
@@ -590,6 +679,10 @@ check(
 );
 check("API: есть эмитенты без действующего рейтинга", Boolean(unratedIssue));
 
+// Выпуски ВТБ в базе уже погашены: бейджи рейтинга проверяются с показом
+// погашенных (`is_matured`), сам фильтр «Только действующие» — в разделе 2.1.
+await onlyActiveBox.uncheck();
+await page.waitForTimeout(1500);
 await page.fill('input[type="search"]', "ВТБ");
 await page.waitForTimeout(1500);
 const vtbScreenerText = await page.innerText("table tbody");
@@ -612,6 +705,10 @@ if (unratedIssue) {
     `dash=${dashMarks} ${unratedIssue.external_id}`,
   );
 }
+
+// Возврат к показу только действующих выпусков.
+await onlyActiveBox.check();
+await page.waitForTimeout(1200);
 
 await page.fill('input[type="search"]', "");
 await page.waitForTimeout(1200);

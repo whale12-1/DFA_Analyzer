@@ -25,11 +25,20 @@ function ApiUnavailable({ message }: { message: string }) {
   );
 }
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  // «Только действующие» включено по умолчанию; `?only_active=false` показывает погашенные.
+  const onlyActive = (await searchParams).only_active !== "false";
   let issues: IssueListResponse;
   let filters: IssueFiltersResponse;
   try {
-    [issues, filters] = await Promise.all([fetchIssues({ limit: 100 }), fetchFilters()]);
+    [issues, filters] = await Promise.all([
+      fetchIssues({ limit: 100, onlyActive }),
+      fetchFilters(),
+    ]);
   } catch (error) {
     return <ApiUnavailable message={error instanceof Error ? error.message : "неизвестная ошибка"} />;
   }
@@ -37,7 +46,7 @@ export default async function HomePage() {
   return (
     <div className="flex flex-col gap-4">
       <MarketHeader />
-      <Screener initialData={issues} filters={filters} />
+      <Screener initialData={issues} filters={filters} initialOnlyActive={onlyActive} />
     </div>
   );
 }
