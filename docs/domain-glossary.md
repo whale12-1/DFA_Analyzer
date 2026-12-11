@@ -272,6 +272,24 @@
 - Поле: `issuers.credit_rating`
 - Маппинг: `domain/scoring.py::RATING_SCORES`, `rating_base_score`, `normalize_rating`
 
+### Действующий рейтинг агентства (`issuer_ratings`)
+Рейтинг из официального реестра агентства: АКРА пишет `AAA(RU)`, Эксперт РА —
+`ruAAA`. Одна строка на пару `(issuer_inn, agency)`; отозванный рейтинг остаётся
+в истории с `is_withdrawn=true` и **не** считается действующим.
+
+- Поля: `issuer_ratings.agency`, `.rating`, `.outlook`, `.rating_date`,
+  `.is_withdrawn`, `.source_url`, `.fetched_at`
+- Грейд и группа качества: `domain/ratings.py::rating_grade` (0 = `AAA` … 21 = `D`),
+  `rating_quality` → `RatingQuality` (`investment_prime` `AAA`..`AA-`,
+  `investment_mid` `A+`..`BBB-`, `speculative` `BB+`..`B-`, `distressed` `CCC`..`D`)
+- Лучший/консервативный: `best_active_rating` (для бейджа) и
+  `worst_active_rating` (для оценки риска, агентства могут расходиться на ступень)
+- В API: `GET /api/v1/issuers/{inn}` → `ratings[]` (+ `quality`) и `best_rating`;
+  `GET /api/v1/issues` → `issuer_rating` (актуальный рейтинг в строке скринера)
+- Калибровка скоринга: рейтинг `AA-` и выше делает `serial_borrowing` и
+  `dfa_volume_high` примечанием `info`, а сочетание сигналов — фактором
+  `debt_spiral_routine_funding` (`info`) вместо `debt_spiral_combination` (`high`)
+
 ### Уровень риска («светофор»)
 Итог объяснимого скоринга: `low` / `medium` / `high`. С шага 2Г уровень считается
 **правилами на данных ГИР БО** (`domain/scoring.py::score_issuer`), а балльная
@@ -303,6 +321,12 @@
   (`text`/`points` сохранены для текущего UI до шага 2Г-3)
 - Серьёзность: `domain/types.py::RiskSeverity` (`info` / `low` / `medium` / `high`)
 - Домен: `domain/scoring.py::RiskFactor`, `IssuerRiskScoring.reason_texts`
+- Факторы рейтинга (этап 3Б-2): `rating_investment_grade` (`info`, действующий
+  рейтинг `A-` и выше без негативного прогноза), `rating_outlook_negative`
+  (`medium`, прогноз «Негативный» / «Развивающийся» / «На пересмотре»),
+  `rating_speculative` (`medium`, `BB+`..`B-`), `rating_distressed` (`high`,
+  `CCC`..`D`), `debt_spiral_routine_funding` (`info`, серийное фондирование
+  эмитента с рейтингом `AA-` и выше)
 
 ### Финансовые коэффициенты эмитента
 Расчёт по последнему раскрытому году БФО: `debt_to_equity`, `debt_to_revenue`,

@@ -19,6 +19,7 @@ from api.schemas.issuers import (
     IssuerCardResponse,
     IssuerFinancialItem,
     IssuerFinancialRatiosSchema,
+    IssuerRatingItem,
     MoexBondItem,
     RiskAssessmentSchema,
     RiskFactor,
@@ -31,17 +32,46 @@ from api.schemas.issues import (
     IssueMetricsSchema,
     LegalClauseItem,
 )
-from db.models.issuer import IssuerFinancial
+from db.models.issuer import Issuer, IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
+from db.models.rating import IssuerRating
 from domain.debt_spiral import DebtSpiralAssessment
 from domain.money import HUNDRED
+from domain.ratings import best_active_rating, rating_quality
 from domain.ratios import FinancialRatios, single_year_ratios
 from domain.returns import classify_premium
 from domain.scoring import RiskFactor as DomainRiskFactor
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
-from services.risks import financial_year
+from services.risks import financial_year, rating_snapshot
+
+
+def issuer_rating_item(rating: IssuerRating) -> IssuerRatingItem:
+    """Строка `issuer_ratings` → схема API (группа качества считается доменом)."""
+    return IssuerRatingItem(
+        agency=rating.agency,
+        rating=rating.rating,
+        outlook=rating.outlook,
+        rating_date=rating.rating_date,
+        is_withdrawn=rating.is_withdrawn,
+        source_url=rating.source_url,
+        fetched_at=rating.fetched_at,
+        quality=None if rating.is_withdrawn else rating_quality(rating.rating),
+    )
+
+
+def issuer_rating_code(issuer: Issuer | None) -> str | None:
+    """Действующий рейтинг эмитента для бейджа скринера и карточки.
+
+    Приоритет — реестры АКРА / Эксперт РА (лучший из действующих), затем
+    legacy-колонка `issuers.credit_rating` (демо-данные seed). Отозванный
+    рейтинг не показывается как действующий.
+    """
+    if issuer is None:
+        return None
+    best = best_active_rating(tuple(rating_snapshot(item) for item in issuer.ratings))
+    return best.rating if best is not None else issuer.credit_rating
 
 
 def issue_list_item(row: IssueRow) -> IssueListItem:
@@ -60,6 +90,7 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
         issuer_inn=issue.issuer_inn,
         issuer_name=issuer_name,
         issuer_credit_rating=issuer.credit_rating if issuer is not None else None,
+        issuer_rating=issuer_rating_code(issuer),
         risk_level=issuer.risk_level if issuer is not None else None,
         coupon_type=issue.coupon_type,
         nominal=money_to_str(issue.nominal),
@@ -161,6 +192,7 @@ def issue_card_response(row: IssueRow) -> IssueCardResponse:
         issuer_inn=issue.issuer_inn,
         issuer_name=issuer_name,
         issuer_credit_rating=issuer.credit_rating if issuer is not None else None,
+        issuer_rating=issuer_rating_code(issuer),
         risk_level=issuer.risk_level if issuer is not None else None,
         coupon_type=issue.coupon_type,
         nominal=money_to_str(issue.nominal),
@@ -304,6 +336,8 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         short_name=issuer.short_name,
         ogrn=issuer.ogrn,
         credit_rating=issuer.credit_rating,
+        ratings=[issuer_rating_item(item) for item in issuer.ratings],
+        best_rating=issuer_rating_code(issuer),
         risk_level=scoring.level,
         risk_factors=[risk_factor_item(factor) for factor in scoring.factors],
         risk_reasons=reason_texts,

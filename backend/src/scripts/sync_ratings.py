@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import Settings, get_settings
 from core.logging import configure_logging
 from core.storage import FileStorage, get_file_storage
-from db.session import create_engine, create_session_factory
+from db.session import create_engine, create_session_factory, session_scope
 from domain.types import MarketSource
 from ingestion.http import MarketHttpClient
 from ingestion.ratings.base import AGENCY_ACRA, AGENCY_RAEXPERT, ratings_http_settings
@@ -41,6 +41,7 @@ from ingestion.ratings.sync import (
     sync_raexpert,
 )
 from ingestion.runs import SyncStepResult, run_sync_step
+from services.risks import RiskRecomputeReport, recompute_risks
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,7 @@ class SyncRatingsReport:
 
     steps: tuple[SyncStepResult, ...]
     ratings: tuple[RatingSyncReport, ...]
+    risks: RiskRecomputeReport | None = None
 
     @property
     def ok(self) -> bool:
@@ -74,6 +76,8 @@ class SyncRatingsReport:
             status = "ok" if step.ok else "FAILED"
             detail = f" - {step.error_message}" if step.error_message else ""
             lines.append(f"  [{status}] {step.source}: записей {step.records_processed}{detail}")
+        if self.risks is not None:
+            lines.extend(self.risks.as_lines())
         return lines
 
 
@@ -118,6 +122,7 @@ async def run_sync_ratings(
         return report.records_processed
 
     steps: list[SyncStepResult] = []
+    risks: RiskRecomputeReport | None = None
     try:
         async with client:
             for agency in parse_sources(sources):
@@ -133,16 +138,22 @@ async def run_sync_ratings(
                             factory, source=MarketSource.RATINGS_RAEXPERT, action=raexpert_step
                         )
                     )
+        # Свежие рейтинги сразу влияют на «светофор»: пересчитываем риски,
+        # чтобы `issuers.risk_level` не отставал от реестров агентств.
+        if any(step.records_processed > 0 for step in steps):
+            async with session_scope(factory) as session:
+                risks = await recompute_risks(session)
     finally:
         await engine.dispose()
 
-    report = SyncRatingsReport(steps=tuple(steps), ratings=tuple(reports))
+    report = SyncRatingsReport(steps=tuple(steps), ratings=tuple(reports), risks=risks)
     logger.info(
         "sync_ratings_finished",
         ok=report.ok,
         limit=limit,
         sources=list(sources),
         records=report.records_processed,
+        risks_recomputed=risks is not None,
     )
     return report
 

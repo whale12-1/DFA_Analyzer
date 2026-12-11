@@ -59,7 +59,16 @@ class MarketMetaResponse(ApiModel):
     last_girbo_sync: SyncRunSchema | None = Field(
         default=None, description="Последняя синхронизация официальной БФО ФНС (ГИР БО)"
     )
+    last_ratings_acra_sync: SyncRunSchema | None = Field(
+        default=None, description="Последняя синхронизация кредитных рейтингов АКРА"
+    )
+    last_ratings_raexpert_sync: SyncRunSchema | None = Field(
+        default=None, description="Последняя синхронизация кредитных рейтингов Эксперт РА"
+    )
     issuers_with_financials_count: int = Field(
         default=0, description="Сколько эмитентов имеют отчётность ГИР БО в базе"
+    )
+    issuers_with_ratings_count: int = Field(
+        default=0, description="Сколько эмитентов имеют действующий рейтинг агентств"
     )
     generated_at: datetime

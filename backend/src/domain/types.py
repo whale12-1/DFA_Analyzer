@@ -105,6 +105,21 @@ class PremiumClass(StrEnum):
     NEGATIVE = "negative_premium"  # < -50 б.п. (ЦФА дешевле облигации)
 
 
+class RatingQuality(StrEnum):
+    """Группа качества кредитного рейтинга на единой шкале.
+
+    АКРА пишет ``AAA(RU)``, Эксперт РА — ``ruAAA``; для скоринга и UI важно не
+    написание, а группа: рейтинги ``AAA``..``AA-`` — первоклассный
+    инвестиционный, ``A+``..``BBB-`` — инвестиционный среднего уровня,
+    ``BB+``..``B-`` — спекулятивный, ``CCC``..``D`` — преддефолтный.
+    """
+
+    INVESTMENT_PRIME = "investment_prime"  # AAA..AA-
+    INVESTMENT_MID = "investment_mid"  # A+..BBB-
+    SPECULATIVE = "speculative"  # BB+..B-
+    DISTRESSED = "distressed"  # CCC..D
+
+
 class SyncStatus(StrEnum):
     """Статус запуска синхронизации с источником (`sync_runs.status`)."""
 

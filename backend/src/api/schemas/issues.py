@@ -29,7 +29,16 @@ class IssueListItem(ApiModel):
         description="ИНН эмитента; null — источник не сообщил его (не подделывается)",
     )
     issuer_name: str = Field(description="Наименование эмитента для отображения")
-    issuer_credit_rating: str | None = None
+    issuer_credit_rating: str | None = Field(
+        default=None, description="Рейтинг из колонки `issuers.credit_rating` (legacy / demo)"
+    )
+    issuer_rating: str | None = Field(
+        default=None,
+        description=(
+            "Актуальный действующий рейтинг эмитента из реестров АКРА / Эксперт РА "
+            "(`AAA(RU)`, `ruA`); `null` — рейтинга нет"
+        ),
+    )
     risk_level: RiskLevel | None = Field(
         default=None, description="Уровень риска эмитента; null — эмитент ещё не связан по ИНН"
     )
@@ -184,6 +193,10 @@ class IssueCardResponse(ApiModel):
     issuer_inn: str | None
     issuer_name: str
     issuer_credit_rating: str | None
+    issuer_rating: str | None = Field(
+        default=None,
+        description="Актуальный действующий рейтинг эмитента (АКРА / Эксперт РА)",
+    )
     risk_level: RiskLevel | None
     coupon_type: CouponType | None
     nominal: str | None

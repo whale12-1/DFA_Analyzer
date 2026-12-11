@@ -95,6 +95,7 @@ async def fetch_issue_card(session: AsyncSession, issue_id: int) -> IssueRow | N
             selectinload(DfaIssue.cashflows),
             joinedload(DfaIssue.issuer).options(
                 selectinload(Issuer.moex_bonds),
+                selectinload(Issuer.ratings),
                 raiseload(Issuer.issues),
                 raiseload(Issuer.financials),
             ),
@@ -179,6 +180,7 @@ async def fetch_issues(session: AsyncSession, query: IssueQuery) -> tuple[list[I
             selectinload(DfaIssue.cashflows),
             joinedload(DfaIssue.issuer).options(
                 selectinload(Issuer.moex_bonds),
+                selectinload(Issuer.ratings),
                 raiseload(Issuer.issues),
                 raiseload(Issuer.financials),
             ),

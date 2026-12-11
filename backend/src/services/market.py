@@ -13,6 +13,7 @@ from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
 from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
+from db.models.rating import IssuerRating
 from db.models.sync import SyncRun
 from domain.types import ExtractionStatus, MarketSource
 
@@ -34,7 +35,10 @@ class MarketOverview:
     needs_review_total: int = 0
     pdf_extraction_run: SyncRun | None = None
     girbo_run: SyncRun | None = None
+    ratings_acra_run: SyncRun | None = None
+    ratings_raexpert_run: SyncRun | None = None
     issuers_with_financials_total: int = 0
+    issuers_with_ratings_total: int = 0
 
 
 async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
@@ -58,12 +62,13 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
             or 0
         )
 
+    # Последний запуск по каждому источнику: id растёт с каждым прогоном,
+    # поэтому max(id) в группе источника — это самый свежий `sync_runs`-ряд.
+    latest_ids = select(func.max(SyncRun.id)).group_by(SyncRun.source)
     latest_runs = tuple(
         (
             await session.scalars(
-                select(SyncRun)
-                .distinct(SyncRun.source)
-                .order_by(SyncRun.source, SyncRun.started_at.desc())
+                select(SyncRun).where(SyncRun.id.in_(latest_ids)).order_by(SyncRun.source)
             )
         ).all()
     )
@@ -103,8 +108,22 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         (run for run in latest_runs if run.source == MarketSource.PDF_EXTRACTION.value), None
     )
     girbo_run = next((run for run in latest_runs if run.source == MarketSource.GIRBO.value), None)
+    ratings_acra_run = next(
+        (run for run in latest_runs if run.source == MarketSource.RATINGS_ACRA.value), None
+    )
+    ratings_raexpert_run = next(
+        (run for run in latest_runs if run.source == MarketSource.RATINGS_RAEXPERT.value), None
+    )
     issuers_with_financials_total = (
         await session.scalar(select(func.count(distinct(IssuerFinancial.issuer_inn)))) or 0
+    )
+    issuers_with_ratings_total = (
+        await session.scalar(
+            select(func.count(distinct(IssuerRating.issuer_inn))).where(
+                IssuerRating.is_withdrawn.is_(False)
+            )
+        )
+        or 0
     )
 
     return MarketOverview(
@@ -121,5 +140,8 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         needs_review_total=needs_review_total,
         pdf_extraction_run=pdf_extraction_run,
         girbo_run=girbo_run,
+        ratings_acra_run=ratings_acra_run,
+        ratings_raexpert_run=ratings_raexpert_run,
         issuers_with_financials_total=issuers_with_financials_total,
+        issuers_with_ratings_total=issuers_with_ratings_total,
     )

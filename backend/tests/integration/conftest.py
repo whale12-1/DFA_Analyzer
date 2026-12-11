@@ -35,6 +35,7 @@ from db.models import (
     IssueMetrics,
     Issuer,
     IssuerFinancial,
+    IssuerRating,
     MoexBond,
     OfzYieldCurve,
 )
@@ -231,6 +232,33 @@ class DbFactory:
             )
         await session.flush()
         return issue
+
+    async def rating(
+        self,
+        session: AsyncSession,
+        issuer: Issuer,
+        *,
+        agency: str = "acra",
+        rating: str = "AAA(RU)",
+        outlook: str | None = "Стабильный",
+        rating_date: date | None = date(2026, 6, 1),
+        is_withdrawn: bool = False,
+        source_url: str | None = "https://www.acra-ratings.ru/ratings/test",
+    ) -> IssuerRating:
+        """Создать кредитный рейтинг эмитента (реестр АКРА или Эксперт РА)."""
+        row = IssuerRating(
+            issuer_inn=issuer.inn,
+            agency=agency,
+            rating=rating,
+            outlook=outlook,
+            rating_date=rating_date,
+            is_withdrawn=is_withdrawn,
+            source_url=source_url,
+            fetched_at=now_utc(),
+        )
+        session.add(row)
+        await session.flush()
+        return row
 
     async def bond(
         self,

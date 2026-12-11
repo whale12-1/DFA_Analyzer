@@ -8,7 +8,7 @@ from pydantic import Field
 
 from api.schemas.common import ApiModel
 from api.schemas.issues import IssueListItem
-from domain.types import LiquidityTier, RiskLevel, RiskSeverity
+from domain.types import LiquidityTier, RatingQuality, RiskLevel, RiskSeverity
 
 
 class RiskFactor(ApiModel):
@@ -30,6 +30,34 @@ class RiskFactor(ApiModel):
     title: str | None = Field(default=None, description="Короткий заголовок фактора")
     detail: str | None = Field(
         default=None, description="Расшифровка: какие суммы, пороги и годы сработали"
+    )
+
+
+class IssuerRatingItem(ApiModel):
+    """Кредитный рейтинг эмитента от одного агентства (`issuer_ratings`).
+
+    Код хранится в записи источника: АКРА — ``AAA(RU)``, Эксперт РА — ``ruAAA``.
+    Отозванный рейтинг остаётся в истории с ``is_withdrawn=true`` и **не**
+    считается действующим: в скоринге риска он не участвует.
+    """
+
+    agency: str = Field(description="Слаг агентства: `acra` или `raexpert`")
+    rating: str = Field(description="Код рейтинга в записи агентства: `AAA(RU)`, `ruAAA`")
+    outlook: str | None = Field(default=None, description="Прогноз: Стабильный / Негативный / ...")
+    rating_date: date | None = Field(
+        default=None, description="Дата последнего рейтингового действия (МСК)"
+    )
+    is_withdrawn: bool = Field(description="Рейтинг отозван и не является действующим")
+    source_url: str | None = Field(default=None, description="Карточка рейтинга в источнике")
+    fetched_at: datetime | None = Field(
+        default=None, description="Момент загрузки рейтинга из источника (UTC)"
+    )
+    quality: RatingQuality | None = Field(
+        default=None,
+        description=(
+            "Группа качества: `investment_prime` (AAA..AA-), `investment_mid` (A+..BBB-), "
+            "`speculative` (BB+..B-), `distressed` (CCC..D); `null` — код не распознан"
+        ),
     )
 
 
@@ -140,7 +168,21 @@ class IssuerCardResponse(ApiModel):
     name: str
     short_name: str | None
     ogrn: str | None
-    credit_rating: str | None
+    credit_rating: str | None = Field(
+        default=None,
+        description="Рейтинг из колонки `issuers.credit_rating` (legacy / демо-данные seed)",
+    )
+    ratings: list[IssuerRatingItem] = Field(
+        default_factory=list,
+        description="Рейтинги агентств АКРА / Эксперт РА (действующие и отозванные)",
+    )
+    best_rating: str | None = Field(
+        default=None,
+        description=(
+            "Актуальный рейтинг для карточки: лучший действующий из реестров агентств, "
+            "иначе значение legacy-колонки `credit_rating`; `null` — действующего рейтинга нет"
+        ),
+    )
     risk_level: RiskLevel = Field(description="Уровень риска из БД (результат пайплайна)")
     risk_factors: list[RiskFactor] = Field(
         description="Структурированные факторы риска: code, severity, title, detail"

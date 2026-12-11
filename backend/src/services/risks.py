@@ -27,7 +27,9 @@ from sqlalchemy.orm import selectinload
 from core.time import moscow_today
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
+from db.models.rating import IssuerRating
 from domain.debt_spiral import DfaIssueSnapshot
+from domain.ratings import IssuerRatingSnapshot
 from domain.ratios import FinancialYear
 from domain.scoring import IssuerProfile, IssuerRiskScoring, score_issuer
 from domain.types import RiskLevel
@@ -46,6 +48,7 @@ class RiskRecomputeReport:
     issuers_skipped: int
     with_financials: int
     with_spiral_signals: int
+    with_ratings: int = 0
     by_level: tuple[tuple[str, int], ...] = ()
 
     @property
@@ -61,7 +64,8 @@ class RiskRecomputeReport:
             f"обновлено {self.issuers_updated}, пропущено {self.issuers_skipped}",
             f"уровни риска: {levels or 'нет данных'}",
             f"с отчётностью ГИР БО: {self.with_financials}, "
-            f"с сигналами долговой спирали: {self.with_spiral_signals}",
+            f"с сигналами долговой спирали: {self.with_spiral_signals}, "
+            f"с действующим рейтингом: {self.with_ratings}",
         ]
 
 
@@ -94,6 +98,19 @@ def issue_snapshot(issue: DfaIssue) -> DfaIssueSnapshot:
     )
 
 
+def rating_snapshot(rating: IssuerRating) -> IssuerRatingSnapshot:
+    """ORM-строка `issuer_ratings` → доменный снимок рейтинга (без I/O)."""
+    return IssuerRatingSnapshot(
+        agency=rating.agency,
+        rating=rating.rating,
+        outlook=rating.outlook,
+        rating_date=rating.rating_date,
+        is_withdrawn=rating.is_withdrawn,
+        source_url=rating.source_url,
+        fetched_at=rating.fetched_at,
+    )
+
+
 def issuer_profile(issuer: Issuer, *, reference_date: date) -> IssuerProfile:
     """Собрать вход «светофора» из ORM-эмитента и его зависимостей."""
     return IssuerProfile(
@@ -105,6 +122,7 @@ def issuer_profile(issuer: Issuer, *, reference_date: date) -> IssuerProfile:
         issues=tuple(issue_snapshot(item) for item in issuer.issues),
         has_moex_bonds=bool(issuer.moex_bonds),
         reference_date=reference_date,
+        ratings=tuple(rating_snapshot(item) for item in issuer.ratings),
     )
 
 
@@ -119,11 +137,12 @@ def apply_scoring(issuer: Issuer, scoring: IssuerRiskScoring) -> bool:
 
 
 async def load_issuers_for_risk(session: AsyncSession) -> list[Issuer]:
-    """Загрузить всех эмитентов с отчётностью, выпусками и облигациями."""
+    """Загрузить всех эмитентов с отчётностью, выпусками, облигациями и рейтингами."""
     statement = select(Issuer).options(
         selectinload(Issuer.financials),
         selectinload(Issuer.issues),
         selectinload(Issuer.moex_bonds),
+        selectinload(Issuer.ratings),
     )
     return list((await session.scalars(statement)).unique().all())
 
@@ -143,13 +162,15 @@ async def recompute_risks(
     skipped = 0
     with_financials = 0
     with_spiral = 0
+    with_ratings = 0
     scored = 0
 
     for issuer in issuers:
         if issuer.is_demo and not issuer.financials:
             skipped += 1
             continue
-        scoring = score_issuer(issuer_profile(issuer, reference_date=today))
+        profile = issuer_profile(issuer, reference_date=today)
+        scoring = score_issuer(profile)
         scored += 1
         if apply_scoring(issuer, scoring):
             updated += 1
@@ -158,6 +179,8 @@ async def recompute_risks(
             with_financials += 1
         if scoring.debt_spiral.has_signals:
             with_spiral += 1
+        if profile.best_rating is not None:
+            with_ratings += 1
 
     await session.flush()
     report = RiskRecomputeReport(
@@ -168,6 +191,7 @@ async def recompute_risks(
         issuers_skipped=skipped,
         with_financials=with_financials,
         with_spiral_signals=with_spiral,
+        with_ratings=with_ratings,
         by_level=tuple((level.value, counts[level]) for level in RiskLevel),
     )
     logger.info(
@@ -179,6 +203,7 @@ async def recompute_risks(
         skipped=report.issuers_skipped,
         with_financials=report.with_financials,
         with_spiral_signals=report.with_spiral_signals,
+        with_ratings=report.with_ratings,
         by_level=report.level_counts,
     )
     return report

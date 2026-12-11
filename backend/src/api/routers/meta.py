@@ -42,7 +42,8 @@ async def get_filters(session: SessionDep) -> IssueFiltersResponse:
     description=(
         "Актуальная ключевая ставка ЦБ РФ, дата и число точек кривой ОФЗ, статусы "
         "последних синхронизаций по источникам (cbr / moex / metrics / ОИС / "
-        "pdf_extraction / girbo) и объёмы базы, включая число эмитентов с БФО."
+        "pdf_extraction / girbo / ratings_acra / ratings_raexpert) и объёмы базы, "
+        "включая число эмитентов с БФО и с действующим кредитным рейтингом."
     ),
 )
 async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
@@ -79,6 +80,17 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
             if overview.girbo_run is not None
             else None
         ),
+        last_ratings_acra_sync=(
+            SyncRunSchema.model_validate(overview.ratings_acra_run)
+            if overview.ratings_acra_run is not None
+            else None
+        ),
+        last_ratings_raexpert_sync=(
+            SyncRunSchema.model_validate(overview.ratings_raexpert_run)
+            if overview.ratings_raexpert_run is not None
+            else None
+        ),
         issuers_with_financials_count=overview.issuers_with_financials_total,
+        issuers_with_ratings_count=overview.issuers_with_ratings_total,
         generated_at=utc_now(),
     )

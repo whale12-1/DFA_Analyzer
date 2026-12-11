@@ -6,9 +6,15 @@
   рейтинг, масштаб бизнеса, условия выпуска. Оставлен для обратной совместимости
   и seed-данных;
 * **светофор эмитента на данных ГИР БО** (:func:`score_issuer`) — правила на
-  коэффициентах отчётности (:mod:`domain.ratios`) и сигналах долговой спирали
-  (:mod:`domain.debt_spiral`). Именно он материализуется в `issuers.risk_level` /
+  коэффициентах отчётности (:mod:`domain.ratios`), сигналах долговой спирали
+  (:mod:`domain.debt_spiral`) и действующих кредитных рейтингах
+  (:mod:`domain.ratings`). Именно он материализуется в `issuers.risk_level` /
   `issuers.risk_reasons` и отдаётся в карточке эмитента.
+
+Калибровка «светофора» рейтингами (этап 3Б-2): для эмитента с действующим
+рейтингом ``AA-`` и выше серийные размещения ЦФА и высокий объём ЦФА — рутинное
+фондирование (``info``), а не долговая спираль; негативный прогноз и
+спекулятивный/преддефолтный рейтинг добавляют собственные факторы.
 
 Принципы:
 
@@ -29,13 +35,25 @@ from datetime import date
 from decimal import Decimal
 
 from domain.debt_spiral import (
+    DFA_VOLUME_CODE,
+    SERIAL_CODE,
     DebtSpiralAssessment,
     DfaIssueSnapshot,
     detect_debt_spiral,
 )
 from domain.money import ZERO, ensure_decimal, format_rub, safe_divide
+from domain.ratings import (
+    GRADE_INVESTMENT_MAX,
+    GRADE_PRIME_MAX,
+    GRADE_STRONG_MAX,
+    IssuerRatingSnapshot,
+    active_ratings,
+    best_active_rating,
+    withdrawn_ratings,
+    worst_active_rating,
+)
 from domain.ratios import FinancialRatios, FinancialYear, compute_financial_ratios
-from domain.types import CouponType, RiskLevel, RiskSeverity, ValidationStatus
+from domain.types import CouponType, RatingQuality, RiskLevel, RiskSeverity, ValidationStatus
 
 SCORE_HIGH_THRESHOLD = 55
 SCORE_MEDIUM_THRESHOLD = 25
@@ -334,6 +352,10 @@ MATERIAL_LOSS_SHARE = Decimal("0.1")
 #: Сколько сигналов долговой спирали переводят эмитента в «красную» зону.
 SPIRAL_COMBO_SIGNALS = 2
 
+#: Сигналы спирали, которые для первоклассного эмитента являются рутиной
+#: (регулярное фондирование, а не признак долговой спирали).
+ROUTINE_FUNDING_CODES: tuple[str, ...] = (SERIAL_CODE, DFA_VOLUME_CODE)
+
 #: Вклад фактора в балл скоринга (для совместимости с UI «оценка N/100»).
 FACTOR_POINTS: dict[RiskSeverity, int] = {
     RiskSeverity.HIGH: 40,
@@ -398,6 +420,24 @@ class IssuerProfile:
     issues: tuple[DfaIssueSnapshot, ...] = ()
     has_moex_bonds: bool = False
     reference_date: date | None = None
+    #: Действующие и отозванные рейтинги из реестров АКРА / Эксперт РА.
+    ratings: tuple[IssuerRatingSnapshot, ...] = ()
+
+    @property
+    def best_rating(self) -> IssuerRatingSnapshot | None:
+        """Лучший действующий рейтинг (минимальный грейд) — для отображения."""
+        return best_active_rating(self.ratings)
+
+    @property
+    def conservative_rating(self) -> IssuerRatingSnapshot | None:
+        """Консервативный действующий рейтинг (максимальный грейд) — для риска."""
+        return worst_active_rating(self.ratings)
+
+    @property
+    def rating_code(self) -> str | None:
+        """Актуальный рейтинг: реестры агентств, иначе колонка `credit_rating`."""
+        best = self.best_rating
+        return best.rating if best is not None else self.credit_rating
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,9 +667,9 @@ def _missing_financials_factor(profile: IssuerProfile) -> RiskFactor:
                 "а не в ГИР БО — отсутствие данных не является риском"
             ),
         )
-    if profile.credit_rating is not None or profile.has_moex_bonds:
+    if profile.rating_code is not None or profile.has_moex_bonds:
         public_reason = (
-            "кредитный рейтинг" if profile.credit_rating is not None else "облигации на Мосбирже"
+            "кредитный рейтинг" if profile.rating_code is not None else "облигации на Мосбирже"
         )
         return RiskFactor(
             code="financials_not_disclosed_public",
@@ -653,12 +693,24 @@ def _missing_financials_factor(profile: IssuerProfile) -> RiskFactor:
 
 def _credit_rating_factor(profile: IssuerProfile) -> RiskFactor:
     """Справочный фактор о кредитном рейтинге (на уровень не влияет)."""
-    if profile.credit_rating:
+    best = profile.best_rating
+    code = profile.rating_code
+    if code is not None:
+        agency = best.agency_label if best is not None else "АКРА / Эксперт РА"
         return RiskFactor(
             code="credit_rating",
             severity=RiskSeverity.INFO,
-            title=f"Кредитный рейтинг {profile.credit_rating}",
-            detail="присвоен рейтинговым агентством (АКРА / Эксперт РА)",
+            title=f"Кредитный рейтинг {code}",
+            detail=f"присвоен рейтинговым агентством {agency}",
+        )
+    withdrawn = withdrawn_ratings(profile.ratings)
+    if withdrawn:
+        codes = ", ".join(f"{item.rating} ({item.agency_label})" for item in withdrawn)
+        return RiskFactor(
+            code="credit_rating_missing",
+            severity=RiskSeverity.INFO,
+            title="Действующий кредитный рейтинг отсутствует",
+            detail=f"последний рейтинг отозван ({codes}) — в оценке риска не участвует",
         )
     return RiskFactor(
         code="credit_rating_missing",
@@ -668,29 +720,152 @@ def _credit_rating_factor(profile: IssuerProfile) -> RiskFactor:
     )
 
 
-def _spiral_factors(spiral: DebtSpiralAssessment) -> list[RiskFactor]:
-    """Факторы по сигналам долговой спирали (2+ сигнала → «красная» зона)."""
-    factors = [
-        RiskFactor(
-            code=signal.code,
-            severity=signal.severity,
-            title=signal.title,
-            detail=signal.detail,
-        )
-        for signal in spiral.signals
-    ]
-    if spiral.signal_count >= SPIRAL_COMBO_SIGNALS:
+def _rating_factors(profile: IssuerProfile) -> list[RiskFactor]:
+    """Факторы качества действующего рейтинга и его прогноза (этап 3Б-2).
+
+    Консервативность: группа качества и первоклассность определяются по
+    **худшему** из действующих рейтингов (агентства могут расходиться на
+    ступень), а негативный прогноз берётся по любому действующему рейтингу.
+    Отозванные рейтинги не рассматриваются вовсе.
+    """
+    active = active_ratings(profile.ratings)
+    conservative = worst_active_rating(active)
+    if conservative is None or conservative.grade is None:
+        return []
+
+    grade = conservative.grade
+    agency = conservative.agency_label
+    factors: list[RiskFactor] = []
+    outlook_note = (
+        f", прогноз «{conservative.outlook}»" if conservative.outlook else ", прогноз не указан"
+    )
+    date_note = (
+        f", действие от {conservative.rating_date:%d.%m.%Y}"
+        if conservative.rating_date is not None
+        else ""
+    )
+
+    if grade > GRADE_INVESTMENT_MAX:
+        if conservative.quality is RatingQuality.DISTRESSED:
+            factors.append(
+                RiskFactor(
+                    code="rating_distressed",
+                    severity=RiskSeverity.HIGH,
+                    title=f"Преддефолтный кредитный рейтинг {conservative.rating}",
+                    detail=(
+                        f"рейтинг {conservative.rating} ({agency}) — зона CCC..D; "
+                        "высокий риск дефолта эмитента"
+                    ),
+                )
+            )
+        else:
+            factors.append(
+                RiskFactor(
+                    code="rating_speculative",
+                    severity=RiskSeverity.MEDIUM,
+                    title=f"Спекулятивный кредитный рейтинг {conservative.rating}",
+                    detail=(
+                        f"рейтинг {conservative.rating} ({agency}) — ниже BBB-, "
+                        "повышенная чувствительность к рыночной конъюнктуре"
+                    ),
+                )
+            )
+
+    negative = [item for item in active if item.has_negative_outlook]
+    if negative:
+        worst = max(negative, key=lambda item: item.grade or 0)
         factors.append(
             RiskFactor(
-                code="debt_spiral_combination",
-                severity=RiskSeverity.HIGH,
-                title="Сочетание сигналов долговой спирали",
+                code="rating_outlook_negative",
+                severity=RiskSeverity.MEDIUM,
+                title="Негативный прогноз по кредитному рейтингу",
                 detail=(
-                    f"{spiral.signal_count} независимых сигнала одновременно: "
-                    + "; ".join(signal.title.lower() for signal in spiral.signals)
+                    f"прогноз «{worst.outlook}» по рейтингу {worst.rating} "
+                    f"({worst.agency_label}) — возможен пересмотр рейтинга вниз"
                 ),
             )
         )
+    elif grade <= GRADE_STRONG_MAX:
+        factors.append(
+            RiskFactor(
+                code="rating_investment_grade",
+                severity=RiskSeverity.INFO,
+                title=f"Действующий высокий рейтинг {conservative.rating}",
+                detail=(
+                    f"рейтинг {conservative.rating} ({agency}) — уровень A- и выше"
+                    f"{outlook_note}{date_note}; негативных рейтинговых действий нет"
+                ),
+            )
+        )
+    return factors
+
+
+def _prime_rating_code(profile: IssuerProfile) -> str | None:
+    """Код рейтинга, если эмитент первоклассный (``AA-`` и выше), иначе ``None``.
+
+    Первоклассный эмитент фондируется на рынке регулярно: серийные выпуски и
+    высокий объём ЦФА для него — нормальная практика, а не долговая спираль.
+    """
+    conservative = worst_active_rating(profile.ratings)
+    if conservative is None or conservative.grade is None:
+        return None
+    return conservative.rating if conservative.grade <= GRADE_PRIME_MAX else None
+
+
+def _spiral_factors(
+    spiral: DebtSpiralAssessment, *, prime_rating: str | None = None
+) -> list[RiskFactor]:
+    """Факторы по сигналам долговой спирали (2+ сигнала → «красная» зона).
+
+    Для эмитента с рейтингом ``AA-`` и выше серийные займы и высокий объём ЦФА
+    понижаются до ``info``, а сочетание сигналов не даёт ``high``: регулярное
+    фондирование первоклассного заёмщика — не признак спирали. Прочие сигналы
+    (рефинансирование встык, рост стоимости фондирования) сохраняют вес.
+    """
+    factors: list[RiskFactor] = []
+    for signal in spiral.signals:
+        severity = signal.severity
+        detail = signal.detail
+        if prime_rating is not None and signal.code in ROUTINE_FUNDING_CODES:
+            severity = RiskSeverity.INFO
+            detail = (
+                f"{detail}; у эмитента действующий рейтинг {prime_rating} — "
+                "регулярное фондирование без признаков спирали"
+            )
+        factors.append(
+            RiskFactor(
+                code=signal.code,
+                severity=severity,
+                title=signal.title,
+                detail=detail,
+            )
+        )
+    if spiral.signal_count >= SPIRAL_COMBO_SIGNALS:
+        if prime_rating is not None:
+            factors.append(
+                RiskFactor(
+                    code="debt_spiral_routine_funding",
+                    severity=RiskSeverity.INFO,
+                    title="Регулярное фондирование эмитента с высоким рейтингом",
+                    detail=(
+                        f"{spiral.signal_count} сигнала по выпускам ЦФА не поднимают уровень: "
+                        f"у эмитента действующий рейтинг {prime_rating} (AA- и выше) — "
+                        "серийные размещения объясняются программой фондирования"
+                    ),
+                )
+            )
+        else:
+            factors.append(
+                RiskFactor(
+                    code="debt_spiral_combination",
+                    severity=RiskSeverity.HIGH,
+                    title="Сочетание сигналов долговой спирали",
+                    detail=(
+                        f"{spiral.signal_count} независимых сигнала одновременно: "
+                        + "; ".join(signal.title.lower() for signal in spiral.signals)
+                    ),
+                )
+            )
     return factors
 
 
@@ -729,7 +904,8 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
         factors.append(_missing_financials_factor(profile))
     else:
         factors.extend(_financial_factors(latest, ratios))
-    factors.extend(_spiral_factors(spiral))
+    factors.extend(_spiral_factors(spiral, prime_rating=_prime_rating_code(profile)))
+    factors.extend(_rating_factors(profile))
     factors.append(_credit_rating_factor(profile))
 
     return IssuerRiskScoring(

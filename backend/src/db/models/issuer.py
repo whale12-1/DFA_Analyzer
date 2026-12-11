@@ -20,6 +20,7 @@ from domain.types import RiskLevel
 if TYPE_CHECKING:
     from db.models.issue import DfaIssue
     from db.models.moex import MoexBond
+    from db.models.rating import IssuerRating
 
 
 class Issuer(TimestampMixin, Base):
@@ -76,6 +77,12 @@ class Issuer(TimestampMixin, Base):
         cascade="all, delete-orphan",
         order_by="MoexBond.ytm",
         lazy="selectin",
+    )
+    ratings: Mapped[list[IssuerRating]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="IssuerRating.agency",
+        lazy="selectin",
+        doc="Действующие и отозванные рейтинги АКРА / Эксперт РА (`issuer_ratings`)",
     )
 
 

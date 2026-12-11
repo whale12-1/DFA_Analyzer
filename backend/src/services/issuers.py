@@ -75,6 +75,7 @@ async def fetch_issuer_card(session: AsyncSession, inn: str) -> IssuerCardData |
         .options(
             selectinload(Issuer.financials),
             selectinload(Issuer.moex_bonds),
+            selectinload(Issuer.ratings),
             selectinload(Issuer.issues).options(selectinload(DfaIssue.cashflows)),
         )
     )
