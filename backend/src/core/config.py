@@ -86,6 +86,17 @@ class Settings(BaseSettings):
         "backend/certs/globalsign_gcc_r46_ov_tls_ca_2025.pem"
     )
 
+    # --- Локальная LLM для аналитических отчётов (Ollama, этап 3В-3) ---
+    #: Адрес локального Ollama API (`ollama serve`).
+    ollama_base_url: str = "http://localhost:11434"
+    #: Модель генерации отчётов. Пустая строка — автоопределение через
+    #: `GET /api/tags` (первая chat-модель; embedding- и coder-модели
+    #: пропускаются, если есть альтернатива).
+    ollama_model: str = "qwen2.5:3b"
+    #: Таймаут одного запроса к Ollama, секунды (локальная 3B-модель на CPU
+    #: генерирует отчёт заметно дольше облачной, поэтому запас большой).
+    ollama_timeout_sec: float = 90.0
+
     # --- Финансовые константы (используются в расчётах и подписях UI) ---
     ndfl_base_rate: Decimal = Decimal("0.13")
     ndfl_progressive_rate: Decimal = Decimal("0.15")

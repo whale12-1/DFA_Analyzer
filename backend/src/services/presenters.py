@@ -30,6 +30,8 @@ from api.schemas.issues import (
     IssueCashFlowItem,
     IssueListItem,
     IssueMetricsSchema,
+    IssueReportDetails,
+    IssueReportResponse,
     IssueSimulationResponse,
     LegalClauseItem,
     SimulationDriverItem,
@@ -47,6 +49,7 @@ from domain.ratings import best_active_rating, rating_quality
 from domain.ratios import FinancialRatios, single_year_ratios
 from domain.returns import classify_premium
 from domain.scoring import RiskFactor as DomainRiskFactor
+from services.analyst import IssueReportView
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
 from services.risks import financial_year, rating_snapshot
@@ -427,5 +430,51 @@ def issue_simulation_response(data: IssueSimulation) -> IssueSimulationResponse:
             )
             for bin_item in result.histogram
         ],
+        generated_at=utc_now(),
+    )
+
+
+#: Дисклеймер отчёта: отчёт автоматический, а не индивидуальная рекомендация.
+REPORT_DISCLAIMER = (
+    "Отчёт сформирован автоматически (локальная LLM или детерминированные правила) "
+    "на основе данных карточки выпуска и не является индивидуальной инвестиционной "
+    "рекомендацией."
+)
+
+
+def issue_report_response(data: IssueReportView) -> IssueReportResponse:
+    """Ответ сервиса отчёта → схема API (``report=None`` — отчёта в кэше нет)."""
+    report = data.report
+    details: IssueReportDetails | None = None
+    if report is not None:
+        content = report.content
+        details = IssueReportDetails(
+            verdict=content.verdict,
+            verdict_label=content.verdict_label,
+            summary=content.summary,
+            pros=list(content.pros),
+            red_flags=list(content.red_flags),
+            checklist=list(content.checklist),
+            source=report.source,
+            model_name=report.model_name,
+            prompt_version=report.prompt_version,
+            generation_ms=report.generation_ms,
+            generated_at=report.created_at,
+        )
+    return IssueReportResponse(
+        issue_id=data.issue_id,
+        ois_name=data.ois_name,
+        external_id=data.external_id,
+        title=data.title,
+        issuer_inn=data.issuer_inn,
+        issuer_name=data.issuer_name,
+        status="missing" if details is None else "ready",
+        input_hash=data.input_hash,
+        prompt_version=data.prompt_version,
+        is_stale=data.is_stale,
+        cached=False if report is None else report.cached,
+        fallback_reason=None if report is None else report.fallback_reason,
+        report=details,
+        disclaimer=REPORT_DISCLAIMER,
         generated_at=utc_now(),
     )

@@ -128,6 +128,7 @@ cd ..
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
+| Аналитические отчёты по выпускам (Ollama / fallback) | `cd backend; uv run python -m scripts.issue_reports --limit 15` (флаги `--force`, `--no-llm`, `--all-statuses`; `--limit 0` — все) |
 | Разведка площадок ОИС (1–2 запроса на площадку, без записи в БД) | `cd backend; uv run python -m scripts.recon_ois` (флаги `--only slug1,slug2`, `--remaining` — 20 неподключённых ОИС реестра ЦБ, `--skip-pdf`, `--timeout 15`) |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
 | API (без reload) | `cd backend; uv run uvicorn api.main:app --port 8000` |
@@ -200,6 +201,39 @@ cd ..
 9. **Интеграционные тесты** (`tests/integration/`) создают БД `dfa_analyzer_test`
    (переопределяется `TEST_POSTGRES_DB`) и пропускаются, если PostgreSQL недоступен:
    `uv run pytest` остаётся зелёным и без Docker.
+
+## Аналитические отчёты по выпускам (Ollama, этап 3В-3)
+
+`GET /api/v1/issues/{issue_id}/report` **только читает кэш** `issue_reports`
+(модель не вызывается): `status=missing` + `report=null`, если отчёта ещё нет;
+`status=ready`, `cached=true` и `is_stale` (сохранённый отчёт построен по другим
+фактам) — если есть последний `ollama`-отчёт; `input_hash` — актуальный хэш
+фактов. `POST /api/v1/issues/{issue_id}/report/generate` (query `force`,
+`use_llm`) запускает генерацию: актуальный отчёт отдаётся из кэша без модели,
+`force=true` перегенерирует и перезаписывает строку (upsert), `use_llm=false` —
+сразу детерминированный отчёт. Генерация — локальная LLM Ollama
+(`POST /api/chat`, `format=json`), вход — канонический JSON фактов (выпуск,
+рейтинг, БФО ГИР БО, оговорки PDF, симуляция Монте-Карло). **В `issue_reports`
+пишутся только успешные ответы Ollama**; при недоступной модели, таймауте,
+невалидном JSON или `use_llm=false` возвращается детерминированный отчёт
+(`source=fallback` + `fallback_reason`), который не кэшируется.
+
+Настройки (`.env`):
+
+```powershell
+OLLAMA_BASE_URL=http://localhost:11434
+# Пустая строка — автоопределение через GET /api/tags (embedding/coder пропускаются)
+OLLAMA_MODEL=qwen2.5:3b
+OLLAMA_TIMEOUT_SEC=90
+```
+
+Пакетная генерация (идемпотентно, повторный прогон читает кэш):
+
+```powershell
+cd backend; uv run python -m scripts.issue_reports --limit 15
+cd backend; uv run python -m scripts.issue_reports --limit 0 --no-llm   # офлайн
+cd backend; uv run python -m scripts.issue_reports --limit 15 --force   # перегенерировать
+```
 
 ## Диагностика
 

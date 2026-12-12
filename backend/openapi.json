@@ -472,6 +472,128 @@
         }
       }
     },
+    "/api/v1/issues/{issue_id}/report": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Аналитический отчёт по выпуску из кэша",
+        "description": "Возвращает **сохранённый** аналитический отчёт по выпуску (локальная LLM Ollama) из кэша `issue_reports`. Модель здесь не вызывается: карточка выпуска не ждёт генерацию. `status=missing` и `report=null` — отчёта ещё нет (запустите `POST /api/v1/issues/{issue_id}/report/generate`); `is_stale=true` — сохранённый отчёт построен по другим фактам (`input_hash` в ответе — актуальный хэш). 404 — если выпуск не найден.",
+        "operationId": "get_issue_report_api_v1_issues__issue_id__report_get",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Идентификатор выпуска в DFA Analyzer",
+              "title": "Issue Id"
+            },
+            "description": "Идентификатор выпуска в DFA Analyzer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueReportResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Выпуск не найден"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issues/{issue_id}/report/generate": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "summary": "Сгенерировать аналитический отчёт по выпуску (Ollama / fallback)",
+        "description": "Структурированный отчёт о соотношении доходности и риска выпуска: вердикт `attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM Ollama (`POST /api/chat`, `format=json`) на основе компактного JSON фактов: параметров выпуска, действующего рейтинга, коэффициентов ГИР БО, юридических оговорок PDF и базовой симуляции Монте-Карло. Числа не выдумываются: модель видит только переданные факты, а ответ строго валидируется по схеме. `force=false` возвращает актуальный отчёт из кэша без вызова модели; `force=true` перегенерирует и **перезапишет** сохранённый отчёт. В `issue_reports` попадают только успешные ответы Ollama: при недоступности модели, таймауте, невалидном JSON или `use_llm=false` отдаётся детерминированный отчёт (`source=fallback`, `fallback_reason`), который не кэшируется. 404 — если выпуск не найден.",
+        "operationId": "post_issue_report_generate_api_v1_issues__issue_id__report_generate_post",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Идентификатор выпуска в DFA Analyzer",
+              "title": "Issue Id"
+            },
+            "description": "Идентификатор выпуска в DFA Analyzer"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true — перегенерировать отчёт, игнорируя кэш (upsert)",
+              "default": false,
+              "title": "Force"
+            },
+            "description": "true — перегенерировать отчёт, игнорируя кэш (upsert)"
+          },
+          {
+            "name": "use_llm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "false — только детерминированный отчёт без запросов к Ollama (офлайн-режим и отладка)",
+              "default": true,
+              "title": "Use Llm"
+            },
+            "description": "false — только детерминированный отчёт без запросов к Ollama (офлайн-режим и отладка)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueReportResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Выпуск не найден"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/issuers/{inn}": {
       "get": {
         "tags": [
@@ -1742,6 +1864,219 @@
         "type": "object",
         "title": "IssueMetricsSchema",
         "description": "Материализованные метрики выпуска (срез на `computed_at`)."
+      },
+      "IssueReportDetails": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "attractive",
+              "neutral",
+              "cautious",
+              "high_risk"
+            ],
+            "title": "Verdict",
+            "description": "Вердикт: attractive — доходность оправдывает риск, neutral — риск соразмерен доходности, cautious — данных мало или есть ограничения, high_risk — риск дефолта/потерь высок"
+          },
+          "verdict_label": {
+            "type": "string",
+            "title": "Verdict Label",
+            "description": "Короткий русский заголовок вердикта"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "Резюме о соотношении доходности и риска"
+          },
+          "pros": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pros",
+            "description": "Сильные стороны, подтверждённые фактами"
+          },
+          "red_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Red Flags",
+            "description": "Риски и ограничения выпуска"
+          },
+          "checklist": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Checklist",
+            "description": "Что проверить инвестору перед покупкой"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ollama",
+              "fallback"
+            ],
+            "title": "Source",
+            "description": "Источник отчёта: ollama — локальная LLM, fallback — детерминированные правила"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "description": "Модель Ollama или имя детерминированного генератора"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version",
+            "description": "Версия промпта и схемы отчёта"
+          },
+          "generation_ms": {
+            "type": "integer",
+            "title": "Generation Ms",
+            "description": "Время генерации отчёта, миллисекунды"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "Момент генерации отчёта (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "verdict",
+          "verdict_label",
+          "summary",
+          "pros",
+          "red_flags",
+          "checklist",
+          "source",
+          "model_name",
+          "prompt_version",
+          "generation_ms",
+          "generated_at"
+        ],
+        "title": "IssueReportDetails",
+        "description": "Содержимое аналитического отчёта по выпуску ЦФА.\n\n``source=\"ollama\"`` — ответ локальной LLM (только такие отчёты кэшируются),\n``source=\"fallback\"`` — детерминированные правила (Ollama недоступна или\nотключена); причина видна в ``fallback_reason`` верхнего уровня."
+      },
+      "IssueReportResponse": {
+        "properties": {
+          "issue_id": {
+            "type": "integer",
+            "title": "Issue Id"
+          },
+          "ois_name": {
+            "type": "string",
+            "title": "Ois Name"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "issuer_inn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Inn"
+          },
+          "issuer_name": {
+            "type": "string",
+            "title": "Issuer Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "missing"
+            ],
+            "title": "Status",
+            "description": "ready — отчёт есть (кэш или только что сгенерирован), missing — отчёта нет"
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash",
+            "description": "SHA-256 канонического JSON фактов на момент запроса (актуальный ключ кэша)"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version",
+            "description": "Версия промпта и схемы отчёта (сейчас v1)"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale",
+            "description": "true — сохранённый отчёт построен по другим фактам (или версии промпта)"
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "description": "true — отчёт взят из кэша, false — сгенерирован в этом запросе"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason",
+            "description": "Почему отдан детерминированный отчёт (`source=fallback`): ошибка Ollama, таймаут, невалидный JSON или `use_llm=false`; null — отчёт от LLM"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueReportDetails"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Сам отчёт; null — отчёта в кэше нет (`status=missing`)"
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "description": "Напоминание, что это не инвестиционная рекомендация"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "Момент формирования ответа API (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issue_id",
+          "ois_name",
+          "external_id",
+          "title",
+          "issuer_inn",
+          "issuer_name",
+          "status",
+          "input_hash",
+          "prompt_version",
+          "is_stale",
+          "cached",
+          "disclaimer",
+          "generated_at"
+        ],
+        "title": "IssueReportResponse",
+        "description": "Состояние кэша отчёта и сам отчёт (``report=null`` — отчёта ещё нет).\n\n``GET /issues/{issue_id}/report`` читает только кэш (`issue_reports`) и\nникогда не вызывает модель: ``status=\"missing\"`` — отчёта нет,\n``is_stale=true`` — сохранённый отчёт построен по другим фактам.\n``POST /issues/{issue_id}/report/generate`` генерирует отчёт (Ollama или\nдетерминированные правила) и сохраняет только успешные ответы модели."
       },
       "IssueSimulationResponse": {
         "properties": {

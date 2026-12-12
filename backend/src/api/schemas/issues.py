@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import Field
 
@@ -317,3 +318,75 @@ class IssueSimulationResponse(ApiModel):
         default_factory=list, description="Гистограмма распределения доходности"
     )
     generated_at: datetime
+
+
+class IssueReportDetails(ApiModel):
+    """Содержимое аналитического отчёта по выпуску ЦФА.
+
+    ``source="ollama"`` — ответ локальной LLM (только такие отчёты кэшируются),
+    ``source="fallback"`` — детерминированные правила (Ollama недоступна или
+    отключена); причина видна в ``fallback_reason`` верхнего уровня.
+    """
+
+    verdict: Literal["attractive", "neutral", "cautious", "high_risk"] = Field(
+        description=(
+            "Вердикт: attractive — доходность оправдывает риск, neutral — риск "
+            "соразмерен доходности, cautious — данных мало или есть ограничения, "
+            "high_risk — риск дефолта/потерь высок"
+        )
+    )
+    verdict_label: str = Field(description="Короткий русский заголовок вердикта")
+    summary: str = Field(description="Резюме о соотношении доходности и риска")
+    pros: list[str] = Field(description="Сильные стороны, подтверждённые фактами")
+    red_flags: list[str] = Field(description="Риски и ограничения выпуска")
+    checklist: list[str] = Field(description="Что проверить инвестору перед покупкой")
+    source: Literal["ollama", "fallback"] = Field(
+        description="Источник отчёта: ollama — локальная LLM, fallback — детерминированные правила"
+    )
+    model_name: str = Field(description="Модель Ollama или имя детерминированного генератора")
+    prompt_version: str = Field(description="Версия промпта и схемы отчёта")
+    generation_ms: int = Field(description="Время генерации отчёта, миллисекунды")
+    generated_at: datetime = Field(description="Момент генерации отчёта (UTC)")
+
+
+class IssueReportResponse(ApiModel):
+    """Состояние кэша отчёта и сам отчёт (``report=null`` — отчёта ещё нет).
+
+    ``GET /issues/{issue_id}/report`` читает только кэш (`issue_reports`) и
+    никогда не вызывает модель: ``status="missing"`` — отчёта нет,
+    ``is_stale=true`` — сохранённый отчёт построен по другим фактам.
+    ``POST /issues/{issue_id}/report/generate`` генерирует отчёт (Ollama или
+    детерминированные правила) и сохраняет только успешные ответы модели.
+    """
+
+    issue_id: int
+    ois_name: str
+    external_id: str
+    title: str
+    issuer_inn: str | None
+    issuer_name: str
+    status: Literal["ready", "missing"] = Field(
+        description="ready — отчёт есть (кэш или только что сгенерирован), missing — отчёта нет"
+    )
+    input_hash: str = Field(
+        description="SHA-256 канонического JSON фактов на момент запроса (актуальный ключ кэша)"
+    )
+    prompt_version: str = Field(description="Версия промпта и схемы отчёта (сейчас v1)")
+    is_stale: bool = Field(
+        description="true — сохранённый отчёт построен по другим фактам (или версии промпта)"
+    )
+    cached: bool = Field(
+        description="true — отчёт взят из кэша, false — сгенерирован в этом запросе"
+    )
+    fallback_reason: str | None = Field(
+        default=None,
+        description=(
+            "Почему отдан детерминированный отчёт (`source=fallback`): ошибка "
+            "Ollama, таймаут, невалидный JSON или `use_llm=false`; null — отчёт от LLM"
+        ),
+    )
+    report: IssueReportDetails | None = Field(
+        default=None, description="Сам отчёт; null — отчёта в кэше нет (`status=missing`)"
+    )
+    disclaimer: str = Field(description="Напоминание, что это не инвестиционная рекомендация")
+    generated_at: datetime = Field(description="Момент формирования ответа API (UTC)")

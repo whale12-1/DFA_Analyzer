@@ -6,10 +6,16 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 
-from api.deps import SessionDep, StorageDep
+from api.deps import SessionDep, SettingsDep, StorageDep
 from api.schemas.common import utc_now
-from api.schemas.issues import IssueCardResponse, IssueListResponse, IssueSimulationResponse
+from api.schemas.issues import (
+    IssueCardResponse,
+    IssueListResponse,
+    IssueReportResponse,
+    IssueSimulationResponse,
+)
 from domain.types import CouponType, ExtractionStatus, RiskLevel
+from services.analyst import generate_issue_report, read_issue_report
 from services.documents import fetch_issue_document
 from services.issues import (
     DataScope,
@@ -19,7 +25,12 @@ from services.issues import (
     fetch_issue_card,
     fetch_issues,
 )
-from services.presenters import issue_card_response, issue_list_item, issue_simulation_response
+from services.presenters import (
+    issue_card_response,
+    issue_list_item,
+    issue_report_response,
+    issue_simulation_response,
+)
 from services.simulation import SimulationUnavailableError, simulate_issue
 
 router = APIRouter(prefix="/issues", tags=["issues"])
@@ -245,6 +256,94 @@ async def get_issue_simulation(
             detail="Выпуск не найден",
         )
     return issue_simulation_response(data)
+
+
+@router.get(
+    "/{issue_id}/report",
+    response_model=IssueReportResponse,
+    summary="Аналитический отчёт по выпуску из кэша",
+    description=(
+        "Возвращает **сохранённый** аналитический отчёт по выпуску (локальная LLM "
+        "Ollama) из кэша `issue_reports`. Модель здесь не вызывается: карточка "
+        "выпуска не ждёт генерацию. `status=missing` и `report=null` — отчёта ещё "
+        "нет (запустите `POST /api/v1/issues/{issue_id}/report/generate`); "
+        "`is_stale=true` — сохранённый отчёт построен по другим фактам "
+        "(`input_hash` в ответе — актуальный хэш). "
+        "404 — если выпуск не найден."
+    ),
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "Выпуск не найден"},
+    },
+)
+async def get_issue_report(
+    session: SessionDep,
+    issue_id: Annotated[int, Path(ge=1, description="Идентификатор выпуска в DFA Analyzer")],
+) -> IssueReportResponse:
+    """Отчёт по выпуску только из кэша (без вызова Ollama)."""
+    view = await read_issue_report(session, issue_id)
+    if view is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Выпуск не найден",
+        )
+    return issue_report_response(view)
+
+
+@router.post(
+    "/{issue_id}/report/generate",
+    response_model=IssueReportResponse,
+    summary="Сгенерировать аналитический отчёт по выпуску (Ollama / fallback)",
+    description=(
+        "Структурированный отчёт о соотношении доходности и риска выпуска: вердикт "
+        "`attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, "
+        "риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM "
+        "Ollama (`POST /api/chat`, `format=json`) на основе компактного JSON фактов: "
+        "параметров выпуска, действующего рейтинга, коэффициентов ГИР БО, юридических "
+        "оговорок PDF и базовой симуляции Монте-Карло. Числа не выдумываются: "
+        "модель видит только переданные факты, а ответ строго валидируется по схеме. "
+        "`force=false` возвращает актуальный отчёт из кэша без вызова модели; "
+        "`force=true` перегенерирует и **перезапишет** сохранённый отчёт. "
+        "В `issue_reports` попадают только успешные ответы Ollama: при недоступности "
+        "модели, таймауте, невалидном JSON или `use_llm=false` отдаётся "
+        "детерминированный отчёт (`source=fallback`, `fallback_reason`), который "
+        "не кэшируется. 404 — если выпуск не найден."
+    ),
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "Выпуск не найден"},
+    },
+)
+async def post_issue_report_generate(
+    session: SessionDep,
+    settings: SettingsDep,
+    issue_id: Annotated[int, Path(ge=1, description="Идентификатор выпуска в DFA Analyzer")],
+    force: Annotated[
+        bool,
+        Query(description="true — перегенерировать отчёт, игнорируя кэш (upsert)"),
+    ] = False,
+    use_llm: Annotated[
+        bool,
+        Query(
+            description=(
+                "false — только детерминированный отчёт без запросов к Ollama "
+                "(офлайн-режим и отладка)"
+            )
+        ),
+    ] = True,
+) -> IssueReportResponse:
+    """Сгенерировать отчёт: Ollama при успехе (upsert), иначе fallback без записи."""
+    view = await generate_issue_report(
+        session,
+        settings,
+        issue_id,
+        use_llm=use_llm,
+        force=force,
+    )
+    if view is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Выпуск не найден",
+        )
+    return issue_report_response(view)
 
 
 __all__ = ["router"]

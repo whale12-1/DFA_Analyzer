@@ -10,6 +10,7 @@ from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.rating import IssuerRating
 from db.models.raw import RawDocument
+from db.models.report import IssueReport
 from db.models.sync import SyncRun
 
 __all__ = [
@@ -17,6 +18,7 @@ __all__ = [
     "CbrKeyRate",
     "DfaIssue",
     "IssueMetrics",
+    "IssueReport",
     "Issuer",
     "IssuerFinancial",
     "IssuerRating",
