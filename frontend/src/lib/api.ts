@@ -36,6 +36,14 @@ export type ExtractionStatus = components["schemas"]["ExtractionStatus"];
 export type MarketMetaResponse = components["schemas"]["MarketMetaResponse"];
 export type KeyRateInfo = components["schemas"]["KeyRateSchema"];
 export type SyncRunInfo = components["schemas"]["SyncRunSchema"];
+/** Результат Монте-Карло симуляции выпуска (риск-скорректированная доходность). */
+export type IssueSimulation = components["schemas"]["IssueSimulationResponse"];
+/** Фактор, сдвинувший базовую вероятность дефолта в симуляции. */
+export type SimulationDriver = components["schemas"]["SimulationDriverItem"];
+/** Корзина гистограммы распределения доходности. */
+export type SimulationHistogramBin = components["schemas"]["SimulationHistogramBinItem"];
+/** Источник якоря PD: рейтинг агентства / отчётность ГИР БО / база МСБ. */
+export type PdAnchorSource = IssueSimulation["pd_anchor_source"];
 
 type IssueQueryParamsGenerated = NonNullable<
   paths["/api/v1/issues"]["get"]["parameters"]["query"]
@@ -163,6 +171,83 @@ export async function fetchIssueCard(issueId: number): Promise<IssueCardResponse
     }
     throw error;
   }
+}
+
+/**
+ * Параметры стресс-теста Монте-Карло. Оба сдвига приходят из UI и передаются
+ * как есть: финансовая модель пересчитывается на backend в Decimal, фронтенд
+ * только показывает результат и ничего не досчитывает.
+ */
+export interface IssueSimulationQuery {
+  /** Сдвиг траектории ключевой ставки ЦБ, б.п. (`-1000..1000`). */
+  keyRateShiftBps?: number;
+  /** Дополнительный шок выручки эмитента, % (`-80..50`). */
+  revenueShockPct?: number;
+}
+
+/**
+ * Честный ответ «симуляция недоступна» (HTTP 422): выпуск погашен, не разобран
+ * из PDF или у него нет даты погашения. Это не ошибка страницы — UI показывает
+ * компактную плашку с причиной из API и не рисует выдуманные цифры.
+ */
+export interface SimulationUnavailable {
+  unavailable: true;
+  /** Машинный код причины (`issue_matured`, `needs_extraction`, ...). */
+  code: string;
+  /** Человекочитаемая причина из API. */
+  message: string;
+}
+
+export type IssueSimulationResult = IssueSimulation | SimulationUnavailable;
+
+/**
+ * Монте-Карло симуляция выпуска (`GET /api/v1/issues/{id}/simulation`).
+ *
+ * `422` возвращается как `{ unavailable: true, code, message }` — страница
+ * карточки не падает на погашенных и неразобранных выпусках. Остальные
+ * не-2xx коды (404, 5xx, сеть) пробрасываются как {@link ApiError}.
+ */
+export async function fetchIssueSimulation(
+  issueId: number,
+  query: IssueSimulationQuery = {},
+): Promise<IssueSimulationResult> {
+  const search = new URLSearchParams();
+  if (query.keyRateShiftBps !== undefined) {
+    search.set("key_rate_shift_bps", String(query.keyRateShiftBps));
+  }
+  if (query.revenueShockPct !== undefined) {
+    search.set("revenue_shock_pct", String(query.revenueShockPct));
+  }
+  const queryString = search.toString();
+  const path = `/api/v1/issues/${issueId}/simulation${queryString ? `?${queryString}` : ""}`;
+
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+  });
+
+  if (response.ok) {
+    return (await response.json()) as IssueSimulation;
+  }
+
+  if (response.status === 422) {
+    // FastAPI кладёт причину в `detail`: {code, message}. Неизвестный формат
+    // не должен ломать карточку — подставляем нейтральный текст.
+    const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = payload?.detail;
+    const record =
+      typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>) : null;
+    return {
+      unavailable: true,
+      code: typeof record?.code === "string" ? record.code : "simulation_unavailable",
+      message:
+        typeof record?.message === "string"
+          ? record.message
+          : "Данных выпуска недостаточно для симуляции Монте-Карло.",
+    };
+  }
+
+  throw new ApiError(response.status, `Запрос ${path} завершился с кодом ${response.status}`);
 }
 
 /**

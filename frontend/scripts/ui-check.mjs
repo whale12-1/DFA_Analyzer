@@ -29,9 +29,17 @@ const context = await browser.newContext({ locale: "ru-RU" });
 const page = await context.newPage();
 
 page.on("console", (message) => {
-  // Ожидаемый шум: 404 от намеренных негативных проверок (несуществующий ИНН).
-  if (message.type() === "error" && !message.text().includes("404")) {
-    consoleErrors.push(message.text());
+  if (message.type() !== "error") {
+    return;
+  }
+  const text = message.text();
+  // Ожидаемый шум: 404 от намеренных негативных проверок (несуществующий ИНН) и
+  // 422 от `/simulation` на погашенных/неразобранных выпусках — страница
+  // обрабатывает его плашкой «Симуляция недоступна», а не падением.
+  const isExpected422 =
+    text.includes("422") && (message.location()?.url ?? "").includes("/simulation");
+  if (!text.includes("404") && !isExpected422) {
+    consoleErrors.push(text);
   }
 });
 page.on("pageerror", (error) => pageErrors.push(String(error)));
@@ -611,6 +619,185 @@ if (issueWithFlags) {
   check(
     "выпуск: ссылка на страницу ОИС",
     (await page.locator('a[title="Страница выпуска на сайте ОИС"]').count()) > 0,
+  );
+}
+
+// --- 13.1. Симуляция Монте-Карло (этап 3В-2) -------------------------------
+/** Decimal-строка API → «12,34%» в формате `formatPercent` карточки. */
+const percent2 = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const asPct = (value) => `${percent2.format(Number(value))}%`;
+
+// Действующий разобранный выпуск, для которого API реально отдаёт 200.
+const simulationList = await context.request.get(
+  `${apiBase}/api/v1/issues?data_scope=all&extraction_status=complete&only_active=true&limit=50`,
+);
+const simulationIssues = await simulationList.json();
+let simulatedIssue = null;
+let simulatedPayload = null;
+for (const candidate of simulationIssues.items) {
+  if (candidate.is_matured) {
+    continue;
+  }
+  const response = await context.request.get(`${apiBase}/api/v1/issues/${candidate.id}/simulation`);
+  if (response.status() === 200) {
+    simulatedIssue = candidate;
+    simulatedPayload = await response.json();
+    break;
+  }
+}
+check(
+  "API: симуляция доступна для действующего выпуска",
+  Boolean(simulatedIssue),
+  `checked=${simulationIssues.items.length}`,
+);
+
+if (simulatedIssue && simulatedPayload) {
+  await page.goto(`http://localhost:3000/issues/${simulatedIssue.id}`, { waitUntil: "networkidle" });
+  const simSection = page.locator('section[aria-label="Симуляция Монте-Карло"]');
+  await simSection.locator("svg").first().waitFor({ timeout: 20000 });
+  const simText = await simSection.innerText();
+  const expectedLabel = asPct(simulatedPayload.expected_xirr_pct);
+
+  check(
+    "симуляция: заголовок «Монте-Карло (10 000 сценариев)»",
+    /симуляция монте-карло \(10 000 сценариев\)/i.test(simText),
+  );
+  check(
+    "симуляция: ожидаемая доходность совпадает с API",
+    simText.includes(expectedLabel),
+    expectedLabel,
+  );
+  check(
+    "симуляция: обещанная доходность рядом для «цены риска»",
+    simText.includes(`обещано ${asPct(simulatedPayload.promised_xirr_pct)}`),
+  );
+  check(
+    "симуляция: вероятность дефолта за срок выпуска",
+    /вероятность дефолта/i.test(simText) &&
+      simText.includes(asPct(simulatedPayload.default_probability_pct)),
+    asPct(simulatedPayload.default_probability_pct),
+  );
+  check(
+    "симуляция: VaR 95% и перцентили P10/P90",
+    /VaR 95%/i.test(simText) && /P10/.test(simText) && /P90/.test(simText),
+  );
+  check(
+    "симуляция: якорь PD с понятной подписью",
+    ["Кредитный рейтинг", "Отчётность ГИР БО", "База МСБ"].some((label) =>
+      simText.includes(label),
+    ),
+  );
+  check(
+    "симуляция: recovery rate из API",
+    new RegExp(`recovery ${asPct(simulatedPayload.assumed_recovery_rate_pct)}`).test(simText),
+  );
+
+  const svgText = (await simSection.locator("svg").first().textContent()) ?? "";
+  const barCount = await simSection.locator("svg rect").count();
+  check("симуляция: гистограмма отрисована SVG-столбцами", barCount >= 10, `bars=${barCount}`);
+  check(
+    "симуляция: подписи корзин bin_start…bin_end",
+    (svgText.match(/…/g) ?? []).length >= 10,
+    firstMatch(svgText, /\d+([.,]\d+)?…\d+([.,]\d+)?%/),
+  );
+
+  const driverRows = await simSection.locator("ul > li").count();
+  check(
+    "симуляция: драйверы риска перечислены",
+    /драйверы риска/i.test(simText) && driverRows === (simulatedPayload.drivers ?? []).length,
+    `rows=${driverRows} api=${(simulatedPayload.drivers ?? []).length}`,
+  );
+
+  // Стресс-тест: стрелка вправо = +100 б.п. ключевой ставки, пересчёт по API.
+  const keyRateSlider = simSection.getByLabel("Сдвиг ключевой ставки ЦБ");
+  await keyRateSlider.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(1500);
+  const stressedText = await simSection.innerText();
+  check(
+    "симуляция: слайдер ставки запускает пересчёт (+100 б.п.)",
+    /стресс-тест:\s*ставка \+100 б\.п\./i.test(stressedText),
+    firstMatch(stressedText, /стресс-тест:[^\n]*/),
+  );
+  check(
+    "симуляция: кнопка «Сбросить стресс-тест» появилась",
+    (await simSection.getByRole("button", { name: "Сбросить стресс-тест" }).count()) === 1,
+  );
+
+  const stressedResponse = await context.request.get(
+    `${apiBase}/api/v1/issues/${simulatedIssue.id}/simulation?key_rate_shift_bps=100`,
+  );
+  const stressedPayload = await stressedResponse.json();
+  check(
+    "симуляция: UI показывает пересчитанную доходность под стресс",
+    stressedText.includes(asPct(stressedPayload.expected_xirr_pct)),
+    asPct(stressedPayload.expected_xirr_pct),
+  );
+
+  await simSection.getByRole("button", { name: "Сбросить стресс-тест" }).click();
+  await page.waitForTimeout(1500);
+  const resetText = await simSection.innerText();
+  check(
+    "симуляция: сброс стресс-теста вернул базовые значения",
+    resetText.includes(expectedLabel) && !/стресс-тест:/i.test(resetText),
+  );
+}
+
+// --- 13.2. Симуляция недоступна (422): погашенный или неразобранный выпуск --
+const simulationScope = await context.request.get(
+  `${apiBase}/api/v1/issues?data_scope=all&only_active=false&limit=100`,
+);
+const simulationScopeItems = (await simulationScope.json()).items;
+let unavailableIssue = null;
+let unavailableCode = "";
+for (const candidate of simulationScopeItems) {
+  const response = await context.request.get(`${apiBase}/api/v1/issues/${candidate.id}/simulation`);
+  if (response.status() === 422) {
+    const payload = await response.json();
+    unavailableIssue = candidate;
+    unavailableCode = payload.detail?.code ?? "";
+    break;
+  }
+}
+check(
+  "API: 422 на погашенном или неразобранном выпуске",
+  Boolean(unavailableIssue) && unavailableCode.length > 0,
+  unavailableCode,
+);
+
+if (unavailableIssue) {
+  const unavailableResponse = await page.goto(
+    `http://localhost:3000/issues/${unavailableIssue.id}`,
+    { waitUntil: "networkidle" },
+  );
+  const unavailableSection = page.locator('section[aria-label="Симуляция Монте-Карло"]');
+  await unavailableSection
+    .getByText("Симуляция недоступна для этого выпуска")
+    .waitFor({ timeout: 20000 });
+  const unavailableBody = await page.innerText("body");
+  check(
+    "симуляция: карточка недоступного выпуска открывается без падения",
+    unavailableResponse?.status() === 200,
+    `status=${unavailableResponse?.status()}`,
+  );
+  check(
+    "симуляция: плашка с причиной из API (422)",
+    (await unavailableSection.innerText()).includes(unavailableCode),
+    unavailableCode,
+  );
+  check(
+    "симуляция: на недоступном выпуске нет выдуманной гистограммы",
+    (await unavailableSection.locator("svg").count()) === 0,
+  );
+  check(
+    "симуляция: остальная карточка выпуска на месте",
+    /параметры выпуска/i.test(unavailableBody) &&
+      (await page.locator('a[title="Открыть PDF «Решение о выпуске»"]').count()) +
+        (await page.locator("table").count()) >
+        0,
   );
 }
 

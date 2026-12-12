@@ -104,6 +104,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/issues/{issue_id}/simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Монте-Карло симуляция риск-скорректированной доходности
+         * @description 10 000 сценариев однофакторной модели Мертона с траекторией ключевой ставки ЦБ (процесс Орнштейна—Уленбека), recovery rate из Beta-распределения (центр ~50% при обеспечении и ~20% без него) и call-опционом. Базовая годовая PD калибруется по действующему рейтингу (АКРА / Эксперт РА), по коэффициентам БФО ГИР БО или по консервативной базе МСБ — источник виден в `pd_anchor_source`, а каждая поправка — в `drivers` (почему получилась именно такая вероятность дефолта). Стресс-тест: `key_rate_shift_bps` и `revenue_shock_pct` сдвигают эффективную PD. Результат воспроизводим: `seed` фиксирован. 422 — если выпуск не разобран (`needs_extraction`), уже погашен, у него нет даты погашения или материализованной доходности; 404 — если выпуск не найден.
+         */
+        get: operations["get_issue_simulation_api_v1_issues__issue_id__simulation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/issuers/{inn}": {
         parameters: {
             query?: never;
@@ -699,6 +719,151 @@ export interface components {
             computed_at?: string | null;
         };
         /**
+         * IssueSimulationResponse
+         * @description Результат Монте-Карло симуляции выпуска (риск-скорректированная доходность).
+         */
+        IssueSimulationResponse: {
+            /** Issue Id */
+            issue_id: number;
+            /** Ois Name */
+            ois_name: string;
+            /** External Id */
+            external_id: string;
+            /** Title */
+            title: string;
+            /** Issuer Inn */
+            issuer_inn: string | null;
+            /** Issuer Name */
+            issuer_name: string;
+            /**
+             * Issuer Rating
+             * @description Действующий рейтинг, по которому калибровалась PD (АКРА / Эксперт РА)
+             */
+            issuer_rating?: string | null;
+            /**
+             * Rating Grade
+             * @description Грейд рейтинга 0..21 (0 — AAA, 21 — D); null — калибровка по БФО/базе МСБ
+             */
+            rating_grade?: number | null;
+            risk_level: components["schemas"]["RiskLevel"] | null;
+            coupon_type: components["schemas"]["CouponType"] | null;
+            /**
+             * Nominal
+             * @description Номинал, ₽
+             */
+            nominal?: string | null;
+            /** Maturity Date */
+            maturity_date: string | null;
+            /**
+             * Maturity Years
+             * @description Горизонт симуляции, лет
+             */
+            maturity_years: number;
+            /**
+             * Key Rate Pct
+             * @description Ключевая ставка ЦБ, применённая в модели, %
+             */
+            key_rate_pct: string;
+            /**
+             * Key Rate Shift Bps
+             * @description Сдвиг ставки из стресс-теста, б.п.
+             */
+            key_rate_shift_bps: number;
+            /**
+             * Revenue Shock Pct
+             * @description Шок выручки из стресс-теста, %
+             */
+            revenue_shock_pct: string;
+            /** N Simulations */
+            n_simulations: number;
+            /**
+             * Seed
+             * @description Seed генератора (фиксирован — результат воспроизводим)
+             */
+            seed: number;
+            /**
+             * Promised Xirr Pct
+             * @description Обещанная доходность выпуска (XIRR до НДФЛ), %
+             */
+            promised_xirr_pct: string;
+            /**
+             * Expected Xirr Pct
+             * @description Ожидаемая доходность (среднее по сценариям), %
+             */
+            expected_xirr_pct: string;
+            /**
+             * Median Xirr Pct
+             * @description Медиана распределения доходности, %
+             */
+            median_xirr_pct: string;
+            /**
+             * Var 95 Xirr Pct
+             * @description VaR 95%: 5-й перцентиль доходности, %
+             */
+            var_95_xirr_pct: string;
+            /**
+             * P10 Xirr Pct
+             * @description 10-й перцентиль доходности, %
+             */
+            p10_xirr_pct: string;
+            /**
+             * P90 Xirr Pct
+             * @description 90-й перцентиль доходности, %
+             */
+            p90_xirr_pct: string;
+            /**
+             * Default Probability Pct
+             * @description Вероятность дефолта на горизонте выпуска, %
+             */
+            default_probability_pct: string;
+            /**
+             * Call Probability Pct
+             * @description Вероятность досрочного выкупа (call), %
+             */
+            call_probability_pct: string;
+            /**
+             * Assumed Annual Pd Pct
+             * @description Принятая годовая PD после поправок, %
+             */
+            assumed_annual_pd_pct: string;
+            /**
+             * Assumed Recovery Rate Pct
+             * @description Ожидаемый recovery rate, % номинала
+             */
+            assumed_recovery_rate_pct: string;
+            /**
+             * Pd Anchor Source
+             * @description Источник якоря PD: credit_rating — рейтинг агентства, girbo_financials — отчётность ГИР БО, sme_baseline — база МСБ без данных
+             * @enum {string}
+             */
+            pd_anchor_source: "credit_rating" | "girbo_financials" | "sme_baseline";
+            /**
+             * Has Collateral
+             * @description Обеспечение/поручительство учтено в recovery
+             */
+            has_collateral: boolean;
+            /**
+             * Has Call Option
+             * @description Call-опцион учтён в симуляции
+             */
+            has_call_option: boolean;
+            /**
+             * Drivers
+             * @description Почему получилась именно такая PD
+             */
+            drivers?: components["schemas"]["SimulationDriverItem"][];
+            /**
+             * Histogram
+             * @description Гистограмма распределения доходности
+             */
+            histogram?: components["schemas"]["SimulationHistogramBinItem"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
+        /**
          * IssuerCardResponse
          * @description Полная карточка эмитента.
          */
@@ -1234,6 +1399,54 @@ export interface components {
          */
         RiskSeverity: "info" | "low" | "medium" | "high";
         /**
+         * SimulationDriverItem
+         * @description Фактор, сдвинувший базовую вероятность дефолта в симуляции.
+         */
+        SimulationDriverItem: {
+            /**
+             * Code
+             * @description Машинный код: rating_anchor / financials_anchor / sme_baseline / rating_outlook_negative / negative_equity / leverage_critical / stress_revenue_shock / stress_key_rate_shift / collateral / no_collateral
+             */
+            code: string;
+            /**
+             * Label
+             * @description Человекочитаемое пояснение с множителем PD
+             */
+            label: string;
+            /**
+             * Impact
+             * @description Направление влияния на риск дефолта
+             * @enum {string}
+             */
+            impact: "positive" | "negative" | "neutral";
+        };
+        /**
+         * SimulationHistogramBinItem
+         * @description Корзина гистограммы распределения доходности (для графика).
+         */
+        SimulationHistogramBinItem: {
+            /**
+             * Bin Start Pct
+             * @description Нижняя граница корзины, % годовых
+             */
+            bin_start_pct: string;
+            /**
+             * Bin End Pct
+             * @description Верхняя граница корзины, % годовых
+             */
+            bin_end_pct: string;
+            /**
+             * Count
+             * @description Число сценариев в корзине
+             */
+            count: number;
+            /**
+             * Share Pct
+             * @description Доля сценариев в корзине, %
+             */
+            share_pct: string;
+        };
+        /**
          * SyncRunSchema
          * @description Последний запуск синхронизации по источнику.
          */
@@ -1472,6 +1685,50 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_issue_simulation_api_v1_issues__issue_id__simulation_get: {
+        parameters: {
+            query?: {
+                /** @description Стресс-тест: сдвиг траектории ставки ЦБ, б.п. */
+                key_rate_shift_bps?: number;
+                /** @description Стресс-тест: дополнительный шок выручки эмитента, % */
+                revenue_shock_pct?: number;
+                /** @description Число сценариев Монте-Карло */
+                n_simulations?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Идентификатор выпуска в DFA Analyzer */
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueSimulationResponse"];
+                };
+            };
+            /** @description Выпуск не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Данных выпуска недостаточно для симуляции; `detail` содержит машинный код причины и пояснение */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

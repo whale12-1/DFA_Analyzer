@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { CouponBadge, ExtractionBadge, LegalFlags, MaturedBadge, RiskBadge } from "@/components/badges";
 import { LegalClauses } from "@/components/legal-clauses";
 import { MarketHeader } from "@/components/market-header";
+import { MonteCarloPanel } from "@/components/monte-carlo-panel";
 import { fetchIssueCard, issueDocumentUrl, type IssueCardResponse } from "@/lib/api";
 import {
   COUPON_TYPE_LABELS,
@@ -352,6 +353,8 @@ export default async function IssuePage({ params }: PageProps) {
           </div>
         )}
       </section>
+
+      <MonteCarloPanel issueId={issue.id} />
 
       {extractionNotes.length > 0 ? (
         <section className="flex flex-col gap-2">
