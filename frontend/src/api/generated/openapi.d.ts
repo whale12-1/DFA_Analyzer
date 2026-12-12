@@ -124,6 +124,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/issues/{issue_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Аналитический отчёт по выпуску из кэша
+         * @description Возвращает **сохранённый** аналитический отчёт по выпуску (локальная LLM Ollama) из кэша `issue_reports`. Модель здесь не вызывается: карточка выпуска не ждёт генерацию. `status=missing` и `report=null` — отчёта ещё нет (запустите `POST /api/v1/issues/{issue_id}/report/generate`); `is_stale=true` — сохранённый отчёт построен по другим фактам (`input_hash` в ответе — актуальный хэш). 404 — если выпуск не найден.
+         */
+        get: operations["get_issue_report_api_v1_issues__issue_id__report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issues/{issue_id}/report/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Сгенерировать аналитический отчёт по выпуску (Ollama / fallback)
+         * @description Структурированный отчёт о соотношении доходности и риска выпуска: вердикт `attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM Ollama (`POST /api/chat`, `format=json`) на основе компактного JSON фактов: параметров выпуска, действующего рейтинга, коэффициентов ГИР БО, юридических оговорок PDF и базовой симуляции Монте-Карло. Числа не выдумываются: модель видит только переданные факты, а ответ строго валидируется по схеме. `force=false` возвращает актуальный отчёт из кэша без вызова модели; `force=true` перегенерирует и **перезапишет** сохранённый отчёт. В `issue_reports` попадают только успешные ответы Ollama: при недоступности модели, таймауте, невалидном JSON или `use_llm=false` отдаётся детерминированный отчёт (`source=fallback`, `fallback_reason`), который не кэшируется. 404 — если выпуск не найден.
+         */
+        post: operations["post_issue_report_generate_api_v1_issues__issue_id__report_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/issuers/{inn}": {
         parameters: {
             query?: never;
@@ -717,6 +757,142 @@ export interface components {
              * @description Момент расчёта метрик (UTC)
              */
             computed_at?: string | null;
+        };
+        /**
+         * IssueReportDetails
+         * @description Содержимое аналитического отчёта по выпуску ЦФА.
+         *
+         *     ``source="ollama"`` — ответ локальной LLM (только такие отчёты кэшируются),
+         *     ``source="fallback"`` — детерминированные правила (Ollama недоступна или
+         *     отключена); причина видна в ``fallback_reason`` верхнего уровня.
+         */
+        IssueReportDetails: {
+            /**
+             * Verdict
+             * @description Вердикт: attractive — доходность оправдывает риск, neutral — риск соразмерен доходности, cautious — данных мало или есть ограничения, high_risk — риск дефолта/потерь высок
+             * @enum {string}
+             */
+            verdict: "attractive" | "neutral" | "cautious" | "high_risk";
+            /**
+             * Verdict Label
+             * @description Короткий русский заголовок вердикта
+             */
+            verdict_label: string;
+            /**
+             * Summary
+             * @description Резюме о соотношении доходности и риска
+             */
+            summary: string;
+            /**
+             * Pros
+             * @description Сильные стороны, подтверждённые фактами
+             */
+            pros: string[];
+            /**
+             * Red Flags
+             * @description Риски и ограничения выпуска
+             */
+            red_flags: string[];
+            /**
+             * Checklist
+             * @description Что проверить инвестору перед покупкой
+             */
+            checklist: string[];
+            /**
+             * Source
+             * @description Источник отчёта: ollama — локальная LLM, fallback — детерминированные правила
+             * @enum {string}
+             */
+            source: "ollama" | "fallback";
+            /**
+             * Model Name
+             * @description Модель Ollama или имя детерминированного генератора
+             */
+            model_name: string;
+            /**
+             * Prompt Version
+             * @description Версия промпта и схемы отчёта
+             */
+            prompt_version: string;
+            /**
+             * Generation Ms
+             * @description Время генерации отчёта, миллисекунды
+             */
+            generation_ms: number;
+            /**
+             * Generated At
+             * Format: date-time
+             * @description Момент генерации отчёта (UTC)
+             */
+            generated_at: string;
+        };
+        /**
+         * IssueReportResponse
+         * @description Состояние кэша отчёта и сам отчёт (``report=null`` — отчёта ещё нет).
+         *
+         *     ``GET /issues/{issue_id}/report`` читает только кэш (`issue_reports`) и
+         *     никогда не вызывает модель: ``status="missing"`` — отчёта нет,
+         *     ``is_stale=true`` — сохранённый отчёт построен по другим фактам.
+         *     ``POST /issues/{issue_id}/report/generate`` генерирует отчёт (Ollama или
+         *     детерминированные правила) и сохраняет только успешные ответы модели.
+         */
+        IssueReportResponse: {
+            /** Issue Id */
+            issue_id: number;
+            /** Ois Name */
+            ois_name: string;
+            /** External Id */
+            external_id: string;
+            /** Title */
+            title: string;
+            /** Issuer Inn */
+            issuer_inn: string | null;
+            /** Issuer Name */
+            issuer_name: string;
+            /**
+             * Status
+             * @description ready — отчёт есть (кэш или только что сгенерирован), missing — отчёта нет
+             * @enum {string}
+             */
+            status: "ready" | "missing";
+            /**
+             * Input Hash
+             * @description SHA-256 канонического JSON фактов на момент запроса (актуальный ключ кэша)
+             */
+            input_hash: string;
+            /**
+             * Prompt Version
+             * @description Версия промпта и схемы отчёта (сейчас v1)
+             */
+            prompt_version: string;
+            /**
+             * Is Stale
+             * @description true — сохранённый отчёт построен по другим фактам (или версии промпта)
+             */
+            is_stale: boolean;
+            /**
+             * Cached
+             * @description true — отчёт взят из кэша, false — сгенерирован в этом запросе
+             */
+            cached: boolean;
+            /**
+             * Fallback Reason
+             * @description Почему отдан детерминированный отчёт (`source=fallback`): ошибка Ollama, таймаут, невалидный JSON или `use_llm=false`; null — отчёт от LLM
+             */
+            fallback_reason?: string | null;
+            /** @description Сам отчёт; null — отчёта в кэше нет (`status=missing`) */
+            report?: components["schemas"]["IssueReportDetails"] | null;
+            /**
+             * Disclaimer
+             * @description Напоминание, что это не инвестиционная рекомендация
+             */
+            disclaimer: string;
+            /**
+             * Generated At
+             * Format: date-time
+             * @description Момент формирования ответа API (UTC)
+             */
+            generated_at: string;
         };
         /**
          * IssueSimulationResponse
@@ -1729,6 +1905,89 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_issue_report_api_v1_issues__issue_id__report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор выпуска в DFA Analyzer */
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueReportResponse"];
+                };
+            };
+            /** @description Выпуск не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_issue_report_generate_api_v1_issues__issue_id__report_generate_post: {
+        parameters: {
+            query?: {
+                /** @description true — перегенерировать отчёт, игнорируя кэш (upsert) */
+                force?: boolean;
+                /** @description false — только детерминированный отчёт без запросов к Ollama (офлайн-режим и отладка) */
+                use_llm?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Идентификатор выпуска в DFA Analyzer */
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueReportResponse"];
+                };
+            };
+            /** @description Выпуск не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

@@ -9,7 +9,8 @@
  * данных ГИР БО (светофор, структурированные факторы, долговая спираль,
  * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), блок «Кредитные
  * рейтинги» АКРА и Эксперт РА (прогноз, дата, отзыв, ссылка на первоисточник),
- * карточка выпуска и отсутствие ошибок в консоли браузера.
+ * карточка выпуска, симуляция Монте-Карло, аналитический отчёт (ИИ) на выпуске
+ * без кэша и на кэшированном выпуске, отсутствие ошибок в консоли браузера.
  *
  * Запуск: npm run ui:check (нужны запущенные backend :8000 и frontend :3000).
  */
@@ -801,7 +802,214 @@ if (unavailableIssue) {
   );
 }
 
+// --- 13.3. Аналитический отчёт (ИИ) (этап 3В-4) ----------------------------
+// GET /report только читает кэш `issue_reports`. Ищем в БД выпуск без отчёта
+// (status=missing) и выпуск с сохранённым Ollama-отчётом (status=ready, cached).
+const reportSectionSelector = 'section[aria-label="Аналитический отчёт (ИИ)"]';
+let reportMissingIssue = null;
+let reportCachedIssue = null;
+let reportCachedPayload = null;
+// Выпуск #12 из dev-БД — известный кэшированный Ollama-отчёт (шаг 3В-3).
+// Он может не попасть в первые 100 строк скринера, поэтому проверяем явно.
+const primaryCached = await context.request.get(`${apiBase}/api/v1/issues/12/report`);
+if (primaryCached.ok()) {
+  const payload = await primaryCached.json();
+  if (payload.status === "ready" && payload.cached === true && payload.report) {
+    reportCachedIssue = { id: payload.issue_id, external_id: payload.external_id };
+    reportCachedPayload = payload;
+  }
+}
+for (const candidate of simulationScopeItems) {
+  const response = await context.request.get(`${apiBase}/api/v1/issues/${candidate.id}/report`);
+  if (!response.ok()) {
+    continue;
+  }
+  const payload = await response.json();
+  if (!reportMissingIssue && payload.status === "missing" && payload.report === null) {
+    reportMissingIssue = candidate;
+  }
+  if (!reportCachedIssue && payload.status === "ready" && payload.cached === true && payload.report) {
+    reportCachedIssue = candidate;
+    reportCachedPayload = payload;
+  }
+  if (reportMissingIssue && reportCachedIssue) {
+    break;
+  }
+}
+check(
+  "API: есть выпуск без сохранённого отчёта (status=missing)",
+  Boolean(reportMissingIssue),
+  reportMissingIssue?.external_id ?? "",
+);
+
+if (reportMissingIssue) {
+  await page.goto(`http://localhost:3000/issues/${reportMissingIssue.id}`, {
+    waitUntil: "networkidle",
+  });
+  const reportSection = page.locator(reportSectionSelector);
+  await reportSection.waitFor({ timeout: 20000 });
+  const missingText = await reportSection.innerText();
+
+  check(
+    "отчёт: блок «Аналитический отчёт (ИИ)» на карточке выпуска",
+    /аналитический отчёт \(ии\)/i.test(missingText),
+  );
+  check(
+    "отчёт (missing): пояснение про кэш в БД",
+    /кэшируется в БД/i.test(missingText),
+    firstMatch(missingText, /кэшируется в БД[^\n]*/),
+  );
+  check(
+    "отчёт (missing): кнопка «Сгенерировать ИИ-отчёт»",
+    (await reportSection.getByRole("button", { name: "Сгенерировать ИИ-отчёт" }).count()) === 1,
+  );
+  check(
+    "отчёт (missing): кнопка «Быстрый разбор без LLM»",
+    (await reportSection.getByRole("button", { name: "Быстрый разбор без LLM" }).count()) === 1,
+  );
+  check(
+    "отчёт (missing): LLM не запускается автоматически",
+    !/Анализирую выпуск в локальной LLM/i.test(missingText),
+  );
+
+  // Ожидаемый детерминированный отчёт получаем напрямую из API: fallback
+  // не кэшируется, поэтому повторный вызов даёт те же формулировки.
+  const fallbackResponse = await context.request.post(
+    `${apiBase}/api/v1/issues/${reportMissingIssue.id}/report/generate?use_llm=false`,
+  );
+  const fallbackPayload = await fallbackResponse.json();
+  const fallbackReport = fallbackPayload.report;
+  check(
+    "API: быстрый разбор без LLM отдаёт fallback и не кэширует его",
+    fallbackResponse.status() === 200 &&
+      fallbackReport?.source === "fallback" &&
+      fallbackPayload.cached === false &&
+      typeof fallbackPayload.fallback_reason === "string",
+    `source=${fallbackReport?.source} cached=${fallbackPayload.cached}`,
+  );
+
+  await reportSection.getByRole("button", { name: "Быстрый разбор без LLM" }).click();
+  await reportSection
+    .getByText(fallbackReport.verdict_label, { exact: false })
+    .first()
+    .waitFor({ timeout: 30000 });
+  const reportText = await reportSection.innerText();
+
+  check(
+    "отчёт: вердикт с подписью из API",
+    reportText.includes(fallbackReport.verdict_label),
+    fallbackReport.verdict_label,
+  );
+  check(
+    "отчёт: резюме (summary) из API",
+    reportText.includes(fallbackReport.summary),
+    firstMatch(fallbackReport.summary, /^.{0,70}/),
+  );
+  check(
+    "отчёт: три структурированных списка",
+    // Заголовки списков отрисованы с CSS `uppercase`: innerText возвращает уже
+    // преобразованный текст, поэтому сравниваем без учёта регистра.
+    ["сильные стороны", "риски и ограничения", "что проверить перед покупкой"].every((label) =>
+      reportText.toLowerCase().includes(label),
+    ),
+  );
+
+  const prosRows = await reportSection.locator('ul[aria-label="Сильные стороны"] li').count();
+  check(
+    "отчёт: сильные стороны (pros) совпадают с API",
+    prosRows === fallbackReport.pros.length,
+    `rows=${prosRows} api=${fallbackReport.pros.length}`,
+  );
+
+  const redFlagRows = await reportSection.locator('ul[aria-label="Риски и ограничения"] li').count();
+  check(
+    "отчёт: риски (red_flags) или аккуратная заглушка",
+    fallbackReport.red_flags.length === 0
+      ? reportText.includes("Явных красных флагов не выявлено")
+      : redFlagRows === fallbackReport.red_flags.length,
+    `rows=${redFlagRows} api=${fallbackReport.red_flags.length}`,
+  );
+
+  const checklistRows = await reportSection
+    .locator('ul[aria-label="Что проверить перед покупкой"] li')
+    .count();
+  check(
+    "отчёт: чек-лист совпадает с API",
+    checklistRows === fallbackReport.checklist.length,
+    `rows=${checklistRows} api=${fallbackReport.checklist.length}`,
+  );
+
+  check(
+    "отчёт: плашка fallback с причиной из API",
+    /алгоритмический разбор без llm/i.test(reportText) &&
+      reportText.includes(fallbackPayload.fallback_reason),
+    firstMatch(reportText, /Причина:[^\n]*/),
+  );
+  check(
+    "отчёт: кнопка «Сгенерировать через LLM» на fallback-плашке",
+    (await reportSection.getByRole("button", { name: "Сгенерировать через LLM" }).count()) === 1,
+  );
+  check(
+    "отчёт: disclaimer из API",
+    reportText.includes(fallbackPayload.disclaimer),
+    firstMatch(fallbackPayload.disclaimer, /^.{0,60}/),
+  );
+  check(
+    "отчёт: источник и метка «Сгенерировано сейчас»",
+    reportText.includes("Алгоритмический разбор") && reportText.includes("Сгенерировано сейчас"),
+  );
+  if (fallbackReport.generation_ms > 0) {
+    check(
+      "отчёт: время генерации в секундах",
+      /генерация \d+,\d с/.test(reportText),
+      firstMatch(reportText, /генерация[^\n]*/),
+    );
+  }
+  check(
+    "отчёт: дата формирования в формате ru-RU",
+    /\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}/.test(reportText),
+    firstMatch(reportText, /сформирован[^\n]*/),
+  );
+  check(
+    "отчёт: кнопка «Перегенерировать»",
+    (await reportSection.getByRole("button", { name: "Перегенерировать" }).count()) === 1,
+  );
+}
+
+// Кэшированный Ollama-отчёт (если в dev-БД он есть, например выпуск #12):
+// карточка должна отрисовать вердикт сразу из кэша, без запуска модели.
+if (reportCachedIssue && reportCachedPayload?.report) {
+  await page.goto(`http://localhost:3000/issues/${reportCachedIssue.id}`, {
+    waitUntil: "networkidle",
+  });
+  const cachedSection = page.locator(reportSectionSelector);
+  await cachedSection.waitFor({ timeout: 20000 });
+  await cachedSection
+    .getByText(reportCachedPayload.report.verdict_label, { exact: false })
+    .first()
+    .waitFor({ timeout: 20000 });
+  const cachedText = await cachedSection.innerText();
+
+  check(
+    "отчёт (кэш): вердикт и резюме из API",
+    cachedText.includes(reportCachedPayload.report.verdict_label) &&
+      cachedText.includes(reportCachedPayload.report.summary),
+    reportCachedIssue.external_id,
+  );
+  check("отчёт (кэш): метка «Из кэша»", cachedText.includes("Из кэша"));
+  check(
+    "отчёт (кэш): источник Ollama с именем модели",
+    cachedText.includes("Ollama") && cachedText.includes(reportCachedPayload.report.model_name),
+    reportCachedPayload.report.model_name,
+  );
+  check(
+    "отчёт (кэш): кнопка «Перегенерировать»",
+    (await cachedSection.getByRole("button", { name: "Перегенерировать" }).count()) === 1,
+  );
+}
+
 // Демонстрационный выпуск со статусом needs_review: бейдж и замечания валидатора.
+
 const reviewResponse = await context.request.get(
   `${apiBase}/api/v1/issues?extraction_status=needs_review&limit=10`,
 );

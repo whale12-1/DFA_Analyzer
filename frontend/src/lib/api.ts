@@ -45,6 +45,14 @@ export type SimulationHistogramBin = components["schemas"]["SimulationHistogramB
 /** Источник якоря PD: рейтинг агентства / отчётность ГИР БО / база МСБ. */
 export type PdAnchorSource = IssueSimulation["pd_anchor_source"];
 
+/** Состояние кэша аналитического отчёта (`issue_reports`) и сам отчёт. */
+export type IssueReportResponse = components["schemas"]["IssueReportResponse"];
+/** Содержимое отчёта: вердикт, резюме, сильные стороны, риски, чек-лист. */
+export type IssueReportDetails = components["schemas"]["IssueReportDetails"];
+export type IssueReportVerdict = IssueReportDetails["verdict"];
+/** Источник отчёта: `ollama` — локальная LLM, `fallback` — детерминированные правила. */
+export type IssueReportSource = IssueReportDetails["source"];
+
 type IssueQueryParamsGenerated = NonNullable<
   paths["/api/v1/issues"]["get"]["parameters"]["query"]
 >;
@@ -248,6 +256,48 @@ export async function fetchIssueSimulation(
   }
 
   throw new ApiError(response.status, `Запрос ${path} завершился с кодом ${response.status}`);
+}
+
+/**
+ * Сохранённый аналитический отчёт по выпуску (`GET /api/v1/issues/{id}/report`).
+ *
+ * Эндпоинт **только читает кэш** `issue_reports`: локальная LLM при этом
+ * запросе не вызывается, поэтому карточка выпуска открывается мгновенно.
+ * `status="missing"` и `report=null` — отчёта ещё нет; `is_stale=true` —
+ * сохранённый отчёт построен по другим фактам выпуска.
+ */
+export async function fetchIssueReport(issueId: number): Promise<IssueReportResponse> {
+  return requestJson<IssueReportResponse>(`/api/v1/issues/${issueId}/report`);
+}
+
+/** Параметры генерации аналитического отчёта (`POST /report/generate`). */
+export interface GenerateIssueReportOptions {
+  /** `true` — перегенерировать отчёт и перезаписать кэш (upsert). */
+  force?: boolean;
+  /** `false` — только детерминированный отчёт без запросов к Ollama. */
+  useLlm?: boolean;
+}
+
+/**
+ * Сгенерировать аналитический отчёт выпуска (`POST /api/v1/issues/{id}/report/generate`).
+ *
+ * Таймаут на клиенте намеренно не ставится: локальная Ollama может отвечать
+ * 20–90 секунд, и обрыв запроса по таймеру превратил бы нормальную генерацию
+ * в ошибку. Успешный ответ Ollama кэшируется на backend, детерминированный
+ * fallback — нет.
+ */
+export async function generateIssueReport(
+  issueId: number,
+  { force = false, useLlm = true }: GenerateIssueReportOptions = {},
+): Promise<IssueReportResponse> {
+  const search = new URLSearchParams({
+    force: String(force),
+    use_llm: String(useLlm),
+  });
+  return requestJson<IssueReportResponse>(
+    `/api/v1/issues/${issueId}/report/generate?${search.toString()}`,
+    { method: "POST" },
+  );
 }
 
 /**

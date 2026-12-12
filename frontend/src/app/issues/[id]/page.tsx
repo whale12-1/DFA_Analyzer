@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AnalystReportPanel } from "@/components/analyst-report-panel";
 import { CouponBadge, ExtractionBadge, LegalFlags, MaturedBadge, RiskBadge } from "@/components/badges";
 import { LegalClauses } from "@/components/legal-clauses";
 import { MarketHeader } from "@/components/market-header";
@@ -355,6 +356,8 @@ export default async function IssuePage({ params }: PageProps) {
       </section>
 
       <MonteCarloPanel issueId={issue.id} />
+
+      <AnalystReportPanel issueId={issue.id} />
 
       {extractionNotes.length > 0 ? (
         <section className="flex flex-col gap-2">
