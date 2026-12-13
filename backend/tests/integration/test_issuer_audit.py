@@ -518,3 +518,94 @@ async def test_api_generate_serves_cache_and_force_regenerates(
     assert forced.json()["cached"] is False
     assert _FakeAuditClient.calls == 2
     assert len(await _audit_rows(db_session)) == 1
+
+async def test_api_generate_autobuilds_girbo_excerpt_without_llm(
+    db_session: AsyncSession, factory: DbFactory, tmp_path: Path
+) -> None:
+    """API сам строит `girbo_excerpt` из `issuer_financials` (без CLI), fallback не кэшируется."""
+    storage = LocalFileStorage(tmp_path)
+    issuer = await _seed_issuer(db_session, factory)
+
+    async with _api_client(db_session, storage) as client:
+        response = await client.post(
+            f"/api/v1/issuers/{issuer.id}/audit/generate", params={"use_llm": False}
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ready"
+    assert payload["cached"] is False
+    assert payload["report"]["source"] == "fallback"
+    assert payload["report"]["fragments"]
+    kinds = {source["kind"] for source in payload["sources"]}
+    assert "girbo_excerpt" in kinds
+
+    # Выписка сохранена в контуре Raw и закоммичена, хотя fallback не кэшируется.
+    rows = list(
+        (
+            await db_session.scalars(
+                select(RawDocument)
+                .where(RawDocument.source == "issuer_report")
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
+    assert len(rows) == 1
+    assert rows[0].raw_payload["report_kind"] == "girbo_excerpt"
+    assert await _audit_rows(db_session) == []
+
+
+async def test_api_generate_autobuilds_girbo_excerpt_with_llm(
+    db_session: AsyncSession,
+    factory: DbFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Без CLI: POST/generate строит выписку ГИР БО и кэширует Ollama-аудит."""
+    storage = LocalFileStorage(tmp_path)
+    issuer = await _seed_issuer(db_session, factory)
+    _FakeAuditClient.calls = 0
+    _FakeAuditClient.payload = AUDIT_PAYLOAD
+    monkeypatch.setattr("services.audit.OllamaClient", _FakeAuditClient)
+
+    async with _api_client(db_session, storage) as client:
+        response = await client.post(f"/api/v1/issuers/{issuer.id}/audit/generate")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ready"
+    assert payload["cached"] is False
+    assert payload["report"]["source"] == "ollama"
+    assert payload["report"]["model_name"] == "fake-audit:1b"
+    assert "girbo_excerpt" in {source["kind"] for source in payload["sources"]}
+    assert _FakeAuditClient.calls == 1
+    rows = await _audit_rows(db_session)
+    assert len(rows) == 1
+    assert rows[0].source_kind == "girbo_excerpt"
+
+    # Повторный POST читает кэш и не вызывает модель.
+    async with _api_client(db_session, storage) as client:
+        cached = await client.post(f"/api/v1/issuers/{issuer.id}/audit/generate")
+
+    assert cached.status_code == 200
+    assert cached.json()["cached"] is True
+    assert _FakeAuditClient.calls == 1
+
+
+async def test_api_generate_without_data_returns_friendly_422(
+    db_session: AsyncSession, factory: DbFactory, tmp_path: Path
+) -> None:
+    """Нет ни отчёта, ни строк ГИР БО → 422 с понятным текстом без CLI-команд."""
+    storage = LocalFileStorage(tmp_path)
+    issuer = await factory.issuer(db_session, inn="7702000003", name="ООО «Банк без БФО»")
+
+    async with _api_client(db_session, storage) as client:
+        response = await client.post(f"/api/v1/issuers/{issuer.id}/audit/generate")
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "report_not_found"
+    assert "ГИР БО" in detail["message"]
+    assert "scripts.audit_issuers" not in detail["message"]
+    assert "--from-girbo-excerpt" not in detail["message"]
+

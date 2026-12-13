@@ -136,18 +136,47 @@ describe("IssuerAuditPanel: ИИ-аудит отчётности эмитент�
     ).toBeInTheDocument();
   });
 
-  it("обрабатывает 422 (нет данных для аудита) без падения", async () => {
+  it("обрабатывает 422 (нет данных для аудита) понятным сообщением без кодов и CLI", async () => {
     vi.mocked(fetchIssuerAudit).mockResolvedValue(
       auditResponse({ status: "missing", report: null, cached: false }),
     );
     vi.mocked(generateIssuerAudit).mockRejectedValue(
-      new IssuerAuditUnavailableError("no_report", "Нет загруженного отчёта эмитента"),
+      new IssuerAuditUnavailableError(
+        "report_not_found",
+        "Нет загруженного отчёта и данных ГИР БО — отчётность нужно загрузить отдельно.",
+      ),
     );
     renderPanel();
 
     fireEvent.click(await screen.findByRole("button", { name: "Запустить аудит" }));
 
-    expect(await screen.findByText(/Нет загруженного отчёта эмитента/)).toBeInTheDocument();
-    expect(screen.getByText(/no_report/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Нет загруженного отчёта и данных ГИР БО/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/report_not_found/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no_report/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/scripts\.audit_issuers/)).not.toBeInTheDocument();
+  });
+
+  it("после успешной повторной генерации скрывает старую ошибку", async () => {
+    vi.mocked(fetchIssuerAudit).mockResolvedValue(
+      auditResponse({ status: "missing", report: null, cached: false }),
+    );
+    vi.mocked(generateIssuerAudit)
+      .mockRejectedValueOnce(
+        new IssuerAuditUnavailableError("report_not_found", "Нет данных для аудита."),
+      )
+      .mockResolvedValueOnce(auditResponse());
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Запустить аудит" }));
+    expect(await screen.findByText(/Нет данных для аудита/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+
+    expect(
+      await screen.findByText(/Аудит показал умеренный риск по кредитному портфелю/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Нет данных для аудита/)).not.toBeInTheDocument();
   });
 });

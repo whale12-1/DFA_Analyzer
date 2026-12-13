@@ -71,6 +71,7 @@ logger = structlog.get_logger(__name__)
 
 __all__ = [
     "FALLBACK_AUDIT_MODEL_NAME",
+    "GIRBO_EXCERPT_KIND",
     "ISSUER_REPORT_SOURCE",
     "IssuerAuditError",
     "IssuerAuditResult",
@@ -82,6 +83,7 @@ __all__ = [
     "extract_report_fragments",
     "generate_issuer_audit",
     "ingest_issuer_report",
+    "issuer_audit_is_current",
     "list_issuer_report_documents",
     "load_latest_report_document",
     "read_issuer_audit",
@@ -89,6 +91,8 @@ __all__ = [
 
 #: Источник снимка отчёта эмитента в `raw_documents.source`.
 ISSUER_REPORT_SOURCE: Final = "issuer_report"
+#: Тип источника «выписка из БФО ГИР БО» в `raw_documents.raw_payload.report_kind`.
+GIRBO_EXCERPT_KIND: Final = "girbo_excerpt"
 #: Источник проверки e-disclosure (совпадает с `ingestion.disclosure.SOURCE_EDISCLOSURE_SEARCH`).
 EDISCLOSURE_SOURCE: Final = "edisclosure_search"
 #: Имя детерминированного генератора аудита.
@@ -365,6 +369,47 @@ def build_girbo_excerpt(issuer: Issuer) -> tuple[bytes, str] | None:
         "в выписке отсутствует."
     )
     return "\n".join(lines).encode("utf-8"), str(latest.year)
+
+
+def _girbo_excerpt_hash(issuer: Issuer) -> str | None:
+    """SHA-256 выписки ГИР БО — тот же ключ кэша, что даст `ingest_issuer_report`."""
+    excerpt = build_girbo_excerpt(issuer)
+    if excerpt is None:
+        return None
+    data, _ = excerpt
+    return hashlib.sha256(data).hexdigest()
+
+
+async def _ensure_girbo_excerpt_document(
+    session: AsyncSession, storage: FileStorage, issuer: Issuer
+) -> IssuerReportDocument | None:
+    """Построить и сохранить выписку ГИР БО на лету, если есть строки БФО.
+
+    Выписка идемпотентна (SHA-256): повторный вызов переиспользует уже сохранённый
+    `raw_documents`. Используется API и CLI, чтобы аудит запускался без ручного
+    прогона `scripts.audit_issuers --from-girbo-excerpt`.
+    """
+    excerpt = build_girbo_excerpt(issuer)
+    if excerpt is None:
+        return None
+    data, excerpt_period = excerpt
+    document = await ingest_issuer_report(
+        session,
+        storage,
+        issuer,
+        content=data,
+        file_name=f"girbo-excerpt-{excerpt_period}.txt",
+        kind=GIRBO_EXCERPT_KIND,
+        period_key=excerpt_period,
+        media_type="text/plain",
+    )
+    logger.info(
+        "issuer_audit_excerpt_autobuilt",
+        issuer_id=issuer.id,
+        period=excerpt_period,
+        bytes=len(data),
+    )
+    return document
 
 
 def extract_report_fragments(
@@ -667,6 +712,22 @@ async def read_issuer_audit(session: AsyncSession, issuer_id: int) -> IssuerAudi
     return await _view_for_issuer(session, issuer)
 
 
+async def issuer_audit_is_current(session: AsyncSession, issuer: Issuer) -> bool | None:
+    """Есть ли актуальный Ollama-аудит текущего источника (``None`` — источника нет).
+
+    Нужен пакетному CLI для ``--skip-cached``: проверяет кэш по ключу
+    ``(issuer_id, source_doc_hash, prompt_version)`` без вызова модели и без записи
+    в БД. Источник — последний сохранённый отчёт или (если отчёта нет) вычисляемая
+    на лету выписка ГИР БО. Эмитент должен быть загружен вместе с `financials`.
+    """
+    document = await load_latest_report_document(session, issuer)
+    doc_hash = document.doc_hash if document is not None else _girbo_excerpt_hash(issuer)
+    if doc_hash is None:
+        return None
+    row = await _load_cached(session, issuer.id, doc_hash)
+    return row is not None
+
+
 async def generate_issuer_audit(
     session: AsyncSession,
     settings: Settings,
@@ -676,9 +737,17 @@ async def generate_issuer_audit(
     raw_document_id: int | None = None,
     use_llm: bool = True,
     force: bool = False,
+    allow_girbo_excerpt: bool = True,
     client: OllamaClient | None = None,
 ) -> IssuerAuditView | None:
     """Сгенерировать ИИ-аудит отчёта эмитента (``None`` — эмитент не найден).
+
+    Порядок выбора источника (работает и в API, и в CLI):
+
+    1. указанный ``raw_document_id`` или последний загруженный отчёт эмитента;
+    2. если отчёта нет, но в `issuer_financials` есть БФО ГИР БО и
+       ``allow_girbo_excerpt=True`` — выписка строится и сохраняется **на лету**;
+    3. если нет ни отчёта, ни строк ГИР БО — 422 с понятным сообщением.
 
     ``force=False`` возвращает актуальный Ollama-аудит по тому же документу из
     кэша без вызова модели, ``force=True`` перегенерирует и перезапишет строку.
@@ -689,13 +758,19 @@ async def generate_issuer_audit(
     if issuer is None:
         return None
     document = await load_latest_report_document(session, issuer, raw_document_id=raw_document_id)
+    if document is None and raw_document_id is None and allow_girbo_excerpt:
+        # Отчёта нет, но есть загруженная БФО ГИР БО: строим выписку на лету и
+        # сохраняем её источником (идемпотентно), чтобы аудит запускался из API
+        # без предварительного прогона CLI.
+        document = await _ensure_girbo_excerpt_document(session, storage, issuer)
+        if document is not None:
+            await session.commit()
     if document is None:
         raise IssuerAuditUnavailableError(
             "report_not_found",
             (
-                "Свежий отчёт эмитента не загружен: используйте "
-                "`python -m scripts.audit_issuers --issuer-inn <ИНН> --pdf <файл>` "
-                "или выписку ГИР БО (`--from-girbo-excerpt`)"
+                "Нет загруженного отчёта и данных ГИР БО — для банков и части "
+                "эмитентов отчётность нужно загрузить отдельно."
             ),
         )
     try:

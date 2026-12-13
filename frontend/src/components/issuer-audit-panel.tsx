@@ -91,7 +91,8 @@ export function QuoteVerificationBadge({ verified }: { verified: boolean }) {
 
 function errorMessage(error: unknown): string {
   if (error instanceof IssuerAuditUnavailableError) {
-    return `${error.message} (${error.code})`;
+    // Понятное пользователю сообщение приходит с бэкенда (без CLI-команд и кодов).
+    return error.message;
   }
   if (error instanceof ApiError) {
     if (error.status >= 500) {
@@ -410,11 +411,7 @@ export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
           className="flex flex-col gap-2 rounded-md border border-risk-high/40 bg-risk-high-bg px-3 py-2 text-sm text-risk-high"
         >
           <span>Аудит не построен: {errorMessage(mutation.error)}</span>
-          <span className="text-xs opacity-80">
-            {mutation.error instanceof IssuerAuditUnavailableError
-              ? "Загрузите отчёт эмитента (PDF/выписку ГИР БО) и повторите."
-              : "Остальная карточка эмитента работает."}
-          </span>
+          <span className="text-xs opacity-80">Остальная карточка эмитента работает.</span>
           <button
             type="button"
             disabled={busy}
