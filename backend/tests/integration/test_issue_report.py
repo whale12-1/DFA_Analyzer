@@ -27,7 +27,7 @@ from core.time import moscow_today
 from db.models.issue import DfaIssue
 from db.models.metrics import IssueMetrics
 from db.models.report import IssueReport
-from domain.analyst import VERDICTS, compute_facts_hash
+from domain.analyst import PROMPT_VERSION, VERDICTS, compute_facts_hash
 from domain.types import ExtractionStatus, RiskLevel
 from services.analyst import (
     FALLBACK_MODEL_NAME,
@@ -143,7 +143,7 @@ async def test_read_report_is_missing_before_generation(
     assert view is not None
     assert view.report is None
     assert view.is_stale is False
-    assert view.prompt_version == "v2"
+    assert view.prompt_version == PROMPT_VERSION
     facts = await build_issue_facts(db_session, issue.id)
     assert facts is not None
     assert view.input_hash == compute_facts_hash(facts)
@@ -383,7 +383,7 @@ async def test_fallback_rows_are_not_served_from_cache(
         IssueReport(
             issue_id=issue.id,
             input_hash=input_hash,
-            prompt_version="v2",
+            prompt_version=PROMPT_VERSION,
             source="fallback",
             model_name=FALLBACK_MODEL_NAME,
             report_json={

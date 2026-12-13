@@ -33,6 +33,7 @@ from domain.analyst import (
     canonical_facts_json,
     compute_facts_hash,
     parse_llm_report,
+    verdict_label_for,
 )
 from domain.types import CouponType, ExtractionStatus, RiskLevel
 
@@ -223,6 +224,37 @@ def test_build_ollama_messages_contains_schema_and_facts() -> None:
     user = messages[1]["content"]
     assert "ATZ-TEST-01" in user
     assert PROMPT_VERSION
+
+
+def test_verdict_label_is_forced_by_verdict() -> None:
+    """Заголовок отчёта детерминирован: LLM не может подписать verdict чужим лейблом."""
+    raw = (
+        '{"verdict": "attractive", "verdict_label": "Высокий риск потерь", '
+        '"summary": "Доходность выше рынка, риск умеренный.", '
+        '"pros": ["Рейтинг A(RU)"], "red_flags": [], '
+        '"checklist": ["Сверить график выплат.", "Оценить ликвидность."]}'
+    )
+    content = parse_llm_report(raw)
+
+    assert content.verdict == "attractive"
+    assert content.verdict_label == verdict_label_for("attractive")
+    assert content.verdict_label == "Доходность оправдывает риск"
+    assert content.verdict_label != "Высокий риск потерь"
+    assert verdict_label_for("high_risk") == "Высокий риск потерь"
+
+
+def test_prompt_v3_separates_receivables_from_debt() -> None:
+    """Промпт v3: дебиторка — не долг, а числа берутся только из фактов."""
+    assert PROMPT_VERSION == "v3"
+    system = build_ollama_messages(_full_facts())[0]["content"]
+    lowered = system.casefold()
+
+    assert "receivables_to_revenue" in system
+    assert "дебиторская задолженность" in lowered
+    assert "не долговая нагрузка" in lowered
+    assert "debt_to_revenue" in system
+    assert "точным значением" in lowered
+    assert "не подставляй значение по памяти" in lowered
 
 
 def test_market_gspread_is_part_of_facts_and_fallback_report() -> None:

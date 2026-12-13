@@ -736,6 +736,140 @@
         }
       }
     },
+    "/api/v1/issuers/{issuer_id}/audit": {
+      "get": {
+        "tags": [
+          "issuers"
+        ],
+        "summary": "ИИ-аудит свежего отчёта эмитента из кэша",
+        "description": "Возвращает **сохранённый** ИИ-аудит финансового отчёта эмитента (`issuer_audits`) из кэша: модель здесь не вызывается. Аудит строится по вырезке целевых разделов (аудиторское заключение, непрерывность деятельности, кредиты и ковенанты, связанные стороны, поручительства, события после отчётной даты); каждый красный флаг содержит цитату, проверенную по тексту (`quote_verified`). `status=missing` и `report=null` — аудита ещё нет (запустите `POST /api/v1/issuers/{issuer_id}/audit/generate`); `is_stale=true` — сохранённый аудит построен по другому документу. `sources[]` — загруженные отчёты, `disclosure` — последняя проверка доступности e-disclosure. 404 — если эмитент не найден.",
+        "operationId": "get_issuer_audit_api_v1_issuers__issuer_id__audit_get",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Идентификатор эмитента в DFA Analyzer",
+              "title": "Issuer Id"
+            },
+            "description": "Идентификатор эмитента в DFA Analyzer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerAuditResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Эмитент не найден"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issuers/{issuer_id}/audit/generate": {
+      "post": {
+        "tags": [
+          "issuers"
+        ],
+        "summary": "Сгенерировать ИИ-аудит отчёта эмитента (Ollama / fallback)",
+        "description": "Запускает ИИ-аудит последнего загруженного отчёта эмитента: вырезает релевантные кредитному риску разделы, отправляет их локальной LLM Ollama и валидирует строгий JSON (`risk_level`, `summary`, `red_flags` с цитатами, заметки по связанным сторонам, условным обязательствам и аудиторскому заключению). `force=false` отдаёт актуальный аудит из кэша (ключ — `(issuer_id, source_doc_hash, prompt_version)`) без вызова модели; `force=true` перегенерирует и перезапишет строку. Детерминированный fallback (`source=fallback`) отдаётся с причиной и **не кэшируется**. 422 — если у эмитента нет загруженного отчёта, файл отсутствует, PDF без текстового слоя или в документе нет релевантных разделов; 404 — эмитент не найден.",
+        "operationId": "post_issuer_audit_generate_api_v1_issuers__issuer_id__audit_generate_post",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Идентификатор эмитента в DFA Analyzer",
+              "title": "Issuer Id"
+            },
+            "description": "Идентификатор эмитента в DFA Analyzer"
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true — перегенерировать аудит, игнорируя кэш (upsert)",
+              "default": false,
+              "title": "Force"
+            },
+            "description": "true — перегенерировать аудит, игнорируя кэш (upsert)"
+          },
+          {
+            "name": "use_llm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "false — только детерминированный аудит без запросов к Ollama (офлайн-режим и отладка)",
+              "default": true,
+              "title": "Use Llm"
+            },
+            "description": "false — только детерминированный аудит без запросов к Ollama (офлайн-режим и отладка)"
+          },
+          {
+            "name": "raw_document_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Конкретный сохранённый отчёт; null — последний загруженный",
+              "title": "Raw Document Id"
+            },
+            "description": "Конкретный сохранённый отчёт; null — последний загруженный"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerAuditResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Эмитент не найден"
+          },
+          "422": {
+            "description": "Данных для аудита недостаточно; `detail` содержит код и пояснение"
+          }
+        }
+      }
+    },
     "/api/v1/meta/filters": {
       "get": {
         "tags": [
@@ -2437,6 +2571,388 @@
         "title": "IssueSimulationResponse",
         "description": "Результат Монте-Карло симуляции выпуска (риск-скорректированная доходность)."
       },
+      "IssuerAuditDetails": {
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level",
+            "description": "Уровень риска по аудиту: low / medium / high / unknown"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "Резюме аудита: что показал отчёт"
+          },
+          "red_flags": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerAuditFlagItem"
+            },
+            "type": "array",
+            "title": "Red Flags",
+            "description": "Красные флаги с цитатами"
+          },
+          "related_party_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Related Party Notes",
+            "description": "Наблюдения по связанным сторонам"
+          },
+          "contingent_liabilities_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Contingent Liabilities Notes",
+            "description": "Наблюдения по поручительствам и условным обязательствам"
+          },
+          "audit_opinion_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Audit Opinion Notes",
+            "description": "Наблюдения по аудиторскому заключению"
+          },
+          "fragments": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerAuditFragmentItem"
+            },
+            "type": "array",
+            "title": "Fragments",
+            "description": "Какие разделы отчёта вырезаны для LLM"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ollama",
+              "fallback"
+            ],
+            "title": "Source",
+            "description": "Источник аудита: ollama — локальная LLM, fallback — детерминированные правила"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "description": "Модель Ollama или имя детерминированного генератора"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version",
+            "description": "Версия промпта и схемы аудита"
+          },
+          "generation_ms": {
+            "type": "integer",
+            "title": "Generation Ms",
+            "description": "Время генерации аудита, миллисекунды"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "Момент генерации аудита (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "risk_level",
+          "summary",
+          "source",
+          "model_name",
+          "prompt_version",
+          "generation_ms",
+          "generated_at"
+        ],
+        "title": "IssuerAuditDetails",
+        "description": "Содержимое ИИ-аудита отчёта эмитента."
+      },
+      "IssuerAuditFlagItem": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Короткая формулировка риска"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote",
+            "description": "Цитата из отчёта (если приведена)"
+          },
+          "source_section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Section",
+            "description": "Раздел источника: `audit_opinion` / `going_concern` / `debt` / `related_parties` / `contingent_liabilities` / `subsequent_events`"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "Страница отчёта (с 1)"
+          },
+          "quote_verified": {
+            "type": "boolean",
+            "title": "Quote Verified",
+            "description": "Цитата найдена в переданных фрагментах отчёта (сверка на backend)"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "Пояснение, если цитата не приведена или не найдена в тексте"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "quote_verified"
+        ],
+        "title": "IssuerAuditFlagItem",
+        "description": "Красный флаг аудита с цитатой и отметкой её проверки."
+      },
+      "IssuerAuditFragmentItem": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "description": "Код раздела (`debt`, `audit_opinion`, ...)"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "Человекочитаемое название раздела"
+          },
+          "pages": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Pages",
+            "description": "Страницы фрагментов этого раздела"
+          },
+          "chars": {
+            "type": "integer",
+            "title": "Chars",
+            "description": "Суммарная длина фрагментов раздела, символов"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "section",
+          "title",
+          "pages",
+          "chars"
+        ],
+        "title": "IssuerAuditFragmentItem",
+        "description": "Раздел отчёта, который попал в контекст LLM (сгруппировано по разделу)."
+      },
+      "IssuerAuditResponse": {
+        "properties": {
+          "issuer_id": {
+            "type": "integer",
+            "title": "Issuer Id"
+          },
+          "issuer_inn": {
+            "type": "string",
+            "title": "Issuer Inn"
+          },
+          "issuer_name": {
+            "type": "string",
+            "title": "Issuer Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "missing"
+            ],
+            "title": "Status",
+            "description": "ready — аудит есть (кэш или только что сгенерирован), missing — аудита нет"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version",
+            "description": "Версия промпта и схемы аудита (сейчас v1)"
+          },
+          "source_doc_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Doc Hash",
+            "description": "SHA-256 последнего загруженного отчёта эмитента (актуальный ключ кэша)"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale",
+            "description": "true — сохранённый аудит построен по другому документу/версии промпта"
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "description": "true — аудит взят из кэша, false — сгенерирован в этом запросе"
+          },
+          "fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Reason",
+            "description": "Почему отдан детерминированный аудит (`source=fallback`): ошибка Ollama, таймаут, невалидный JSON или `use_llm=false`; null — аудит от LLM"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuerAuditDetails"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Сам аудит; null — аудита в кэше нет (`status=missing`)"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerAuditSourceItem"
+            },
+            "type": "array",
+            "title": "Sources",
+            "description": "Сохранённые исходные отчёты эмитента"
+          },
+          "disclosure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuerDisclosureStatusItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Последняя проверка доступности e-disclosure (null — не проверяли)"
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "description": "Напоминание, что это не инвестиционная рекомендация"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At",
+            "description": "Момент формирования ответа API (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issuer_id",
+          "issuer_inn",
+          "issuer_name",
+          "status",
+          "prompt_version",
+          "is_stale",
+          "cached",
+          "disclaimer",
+          "generated_at"
+        ],
+        "title": "IssuerAuditResponse",
+        "description": "Состояние кэша ИИ-аудита и сам аудит (``report=null`` — аудита ещё нет)."
+      },
+      "IssuerAuditSourceItem": {
+        "properties": {
+          "raw_document_id": {
+            "type": "integer",
+            "title": "Raw Document Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "Тип источника: local_pdf / local_text / girbo_excerpt / disclosure_pdf"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Имя файла или адрес исходного отчёта"
+          },
+          "period_key": {
+            "type": "string",
+            "title": "Period Key",
+            "description": "Период отчётности, например 2025"
+          },
+          "doc_hash": {
+            "type": "string",
+            "title": "Doc Hash",
+            "description": "SHA-256 документа (часть ключа кэша аудита)"
+          },
+          "media_type": {
+            "type": "string",
+            "title": "Media Type",
+            "description": "Content-Type сохранённого документа"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At",
+            "description": "Момент сохранения документа (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "raw_document_id",
+          "kind",
+          "name",
+          "period_key",
+          "doc_hash",
+          "media_type",
+          "fetched_at"
+        ],
+        "title": "IssuerAuditSourceItem",
+        "description": "Сохранённый исходный отчёт эмитента (контур Raw)."
+      },
       "IssuerCardResponse": {
         "properties": {
           "inn": {
@@ -2623,6 +3139,77 @@
         ],
         "title": "IssuerCardResponse",
         "description": "Полная карточка эмитента."
+      },
+      "IssuerDisclosureStatusItem": {
+        "properties": {
+          "checked": {
+            "type": "boolean",
+            "title": "Checked",
+            "description": "Проверка выполнялась"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available",
+            "description": "true — сайт отдал HTML с компаниями; false — JS-челлендж/капча/отказ; null — снимок без статуса"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Причина недоступности: `javascript_challenge`, `captcha_or_js_challenge`, ..."
+          },
+          "companies_found": {
+            "type": "integer",
+            "title": "Companies Found",
+            "description": "Сколько компаний нашлось в HTML-выдаче"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At",
+            "description": "Момент проверки (UTC)"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "Адрес проверенного поиска"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "checked",
+          "companies_found"
+        ],
+        "title": "IssuerDisclosureStatusItem",
+        "description": "Результат проверки доступности e-disclosure (без обхода защиты)."
       },
       "IssuerFinancialItem": {
         "properties": {

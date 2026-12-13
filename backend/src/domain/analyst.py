@@ -44,6 +44,7 @@ __all__ = [
     "MIN_CHECKLIST",
     "PROMPT_VERSION",
     "VERDICTS",
+    "VERDICT_LABELS",
     "AnalystFacts",
     "AnalystFinancials",
     "AnalystLegalTerms",
@@ -58,10 +59,13 @@ __all__ = [
     "compute_facts_hash",
     "parse_llm_report",
     "report_content_from_payload",
+    "verdict_label_for",
 ]
 
 #: Версия промпта и схемы отчёта — часть ключа кэша (`issue_reports`).
-PROMPT_VERSION: Final = "v2"
+#: v3: жёсткое разделение дебиторской задолженности и долговой нагрузки,
+#: запрет на любые числа, которых нет в `AnalystFacts`.
+PROMPT_VERSION: Final = "v3"
 
 Verdict = Literal["attractive", "neutral", "cautious", "high_risk"]
 #: Допустимые значения `verdict` (порядок — от лучшего к худшему).
@@ -294,7 +298,13 @@ def _clean_items(
 
 
 def report_content_from_payload(payload: Mapping[str, object]) -> AnalystReportContent:
-    """Строгая валидация отчёта из уже разобранного JSON (LLM или кэш)."""
+    """Строгая валидация отчёта из уже разобранного JSON (LLM или кэш).
+
+    ``verdict_label`` **не берётся из ответа LLM**: заголовок формируется
+    детерминированно из ``verdict`` (:func:`verdict_label_for`), поэтому
+    модель не может подписать «attractive» заголовком «высокий риск».
+    Контракт ответа не меняется: поле ``verdict_label`` остаётся строкой.
+    """
     raw_verdict = payload.get("verdict")
     if not isinstance(raw_verdict, str):
         raise AnalystReportError("Поле «verdict» отсутствует или не является строкой")
@@ -302,11 +312,10 @@ def report_content_from_payload(payload: Mapping[str, object]) -> AnalystReportC
     if verdict not in VERDICTS:
         allowed = ", ".join(VERDICTS)
         raise AnalystReportError(f"Недопустимый verdict «{raw_verdict}»; ожидается: {allowed}")
+    typed_verdict = cast(Verdict, verdict)
     return AnalystReportContent(
-        verdict=cast(Verdict, verdict),
-        verdict_label=_clean_text(
-            payload.get("verdict_label"), name="verdict_label", max_chars=MAX_VERDICT_LABEL
-        ),
+        verdict=typed_verdict,
+        verdict_label=verdict_label_for(typed_verdict),
         summary=_clean_text(payload.get("summary"), name="summary", max_chars=MAX_SUMMARY_CHARS),
         pros=_clean_items(payload, name="pros", min_items=1, max_items=MAX_PRO_LIST),
         red_flags=_clean_items(payload, name="red_flags", min_items=0, max_items=MAX_RED_FLAGS),
@@ -329,14 +338,21 @@ _SYSTEM_PROMPT: Final = """\
 1. Единственный источник фактов — JSON в сообщении пользователя. Запрещено \
 выдумывать числа, проценты, ставки, рейтинги, названия агентств, даты, \
 события, оговорки и прогнозы, которых там нет.
-2. Если поле JSON равно null или отсутствует, пиши об этом прямо («данных \
-нет») и не подставляй значение по памяти.
-3. Обязательно отметь в red_flags отсутствие кредитного рейтинга \
+2. Любую числовую величину приводи только точным значением из JSON (без \
+«примерно», «около», «порядка»). Если поля в JSON нет или оно null — пиши \
+«данных нет», не подставляй значение по памяти и не пересчитывай его.
+3. Разделяй понятия: `receivables_to_revenue` и `receivables_yoy_percent` — \
+это дебиторская задолженность (оборачиваемость и расчёты с покупателями), а \
+НЕ долговая нагрузка и НЕ кредитный долг. Долговую нагрузку описывают только \
+`debt_to_revenue`, `debt_to_equity`, `interest_coverage`, \
+`short_term_debt_share` и `cash_to_short_term_debt`. Не называй рост \
+дебиторки «ростом долга».
+4. Обязательно отметь в red_flags отсутствие кредитного рейтинга \
 (rating = null), отчётности ГИР БО (financials = null) и симуляции \
 Монте-Карло (simulation = null; причина — в simulation_unavailable_reason).
-4. Пиши строго на русском языке, кратко и по делу: без воды, без \
+5. Пиши строго на русском языке, кратко и по делу: без воды, без \
 инвестиционных обещаний и без советов «покупать» или «продавать».
-5. Не пересчитывай доходность и вероятности: используй готовые числа из JSON.
+6. Не пересчитывай доходность и вероятности: используй готовые числа из JSON.
 
 Верни ТОЛЬКО валидный JSON без markdown-обёртки, строго по схеме:
 {
@@ -367,13 +383,24 @@ def build_ollama_messages(facts: AnalystFacts) -> list[dict[str, str]]:
     ]
 
 
-#: Заголовки вердиктов для детерминированного отчёта.
-_VERDICT_LABELS: Final[dict[str, str]] = {
+#: Заголовки вердиктов — единственный источник `verdict_label` в отчёте.
+VERDICT_LABELS: Final[dict[str, str]] = {
     "attractive": "Доходность оправдывает риск",
     "neutral": "Риск соразмерен доходности",
     "cautious": "Требуется дополнительная проверка",
     "high_risk": "Высокий риск потерь",
 }
+
+
+def verdict_label_for(verdict: Verdict) -> str:
+    """Детерминированный заголовок вердикта (не доверяем строке от LLM).
+
+    LLM может вернуть любой ``verdict_label`` (например, «Высокий риск» при
+    ``verdict="attractive"``); такие противоречия не попадают в отчёт, кэш и
+    API. Поле остаётся в контракте для обратной совместимости.
+    """
+    return VERDICT_LABELS[verdict]
+
 
 _VERDICT_CLOSING: Final[dict[str, str]] = {
     "attractive": "Соотношение доходности и риска выглядит сбалансированным.",
@@ -604,7 +631,7 @@ def build_fallback_report(facts: AnalystFacts) -> AnalystReportContent:
     verdict = _choose_verdict(facts)
     return AnalystReportContent(
         verdict=verdict,
-        verdict_label=_VERDICT_LABELS[verdict],
+        verdict_label=verdict_label_for(verdict),
         summary=_build_summary(facts, verdict),
         pros=_build_pros(facts),
         red_flags=_build_red_flags(facts),

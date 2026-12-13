@@ -12,6 +12,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from api.schemas.audit import (
+    IssuerAuditDetails,
+    IssuerAuditFlagItem,
+    IssuerAuditFragmentItem,
+    IssuerAuditResponse,
+    IssuerAuditSourceItem,
+    IssuerDisclosureStatusItem,
+)
 from api.schemas.common import bps_to_str, decimal_to_str, money_to_str, percent_to_str, utc_now
 from api.schemas.issuers import (
     DebtSpiralSchema,
@@ -42,6 +50,7 @@ from db.models.issuer import Issuer, IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
 from db.models.rating import IssuerRating
+from domain.audit import SECTION_TITLES, AuditFragmentSummary
 from domain.calendar import is_matured
 from domain.debt_spiral import DebtSpiralAssessment
 from domain.money import HUNDRED
@@ -50,6 +59,7 @@ from domain.ratios import FinancialRatios, single_year_ratios
 from domain.returns import classify_premium
 from domain.scoring import RiskFactor as DomainRiskFactor
 from services.analyst import IssueReportView
+from services.audit import IssuerAuditView
 from services.issuers import IssuerCardData
 from services.issues import IssueRow
 from services.risks import financial_year, rating_snapshot
@@ -485,5 +495,100 @@ def issue_report_response(data: IssueReportView) -> IssueReportResponse:
         fallback_reason=None if report is None else report.fallback_reason,
         report=details,
         disclaimer=REPORT_DISCLAIMER,
+        generated_at=utc_now(),
+    )
+
+
+#: Дисклеймер ИИ-аудита эмитента.
+AUDIT_DISCLAIMER = (
+    "ИИ-аудит сформирован автоматически по вырезке разделов загруженного отчёта "
+    "(локальная LLM или детерминированные правила) и не является индивидуальной "
+    "инвестиционной рекомендацией."
+)
+
+
+def _audit_fragments(
+    fragments: tuple[AuditFragmentSummary, ...],
+) -> list[IssuerAuditFragmentItem]:
+    """Сгруппировать фрагменты по разделу (страницы и суммарная длина)."""
+    grouped: dict[str, list[AuditFragmentSummary]] = {}
+    for item in fragments:
+        grouped.setdefault(item.kind, []).append(item)
+    return [
+        IssuerAuditFragmentItem(
+            section=kind,
+            title=SECTION_TITLES.get(kind, kind),
+            pages=sorted({item.page for item in group}),
+            chars=sum(item.chars for item in group),
+        )
+        for kind, group in grouped.items()
+    ]
+
+
+def issuer_audit_response(data: IssuerAuditView) -> IssuerAuditResponse:
+    """Ответ сервиса ИИ-аудита → схема API (``report=None`` — аудита нет)."""
+    report = data.report
+    details: IssuerAuditDetails | None = None
+    if report is not None:
+        content = report.content
+        details = IssuerAuditDetails(
+            risk_level=content.risk_level,
+            summary=content.summary,
+            red_flags=[
+                IssuerAuditFlagItem(
+                    text=flag.text,
+                    quote=flag.quote,
+                    source_section=flag.source_section,
+                    page=flag.page,
+                    quote_verified=flag.quote_verified,
+                    note=flag.note,
+                )
+                for flag in content.red_flags
+            ],
+            related_party_notes=list(content.related_party_notes),
+            contingent_liabilities_notes=list(content.contingent_liabilities_notes),
+            audit_opinion_notes=list(content.audit_opinion_notes),
+            fragments=_audit_fragments(report.fragments),
+            source="ollama" if report.source == "ollama" else "fallback",
+            model_name=report.model_name,
+            prompt_version=report.prompt_version,
+            generation_ms=report.generation_ms,
+            generated_at=report.created_at,
+        )
+    disclosure = data.disclosure
+    return IssuerAuditResponse(
+        issuer_id=data.issuer_id,
+        issuer_inn=data.issuer_inn,
+        issuer_name=data.issuer_name,
+        status="missing" if details is None else "ready",
+        prompt_version=data.prompt_version,
+        source_doc_hash=data.source_doc_hash,
+        is_stale=data.is_stale,
+        cached=False if report is None else report.cached,
+        fallback_reason=None if report is None else report.fallback_reason,
+        report=details,
+        sources=[
+            IssuerAuditSourceItem(
+                raw_document_id=source.raw_document_id,
+                kind=source.kind,
+                name=source.name,
+                period_key=source.period_key,
+                doc_hash=source.doc_hash,
+                media_type=source.media_type,
+                fetched_at=source.fetched_at,
+            )
+            for source in data.sources
+        ],
+        disclosure=None
+        if disclosure is None
+        else IssuerDisclosureStatusItem(
+            checked=disclosure.checked,
+            available=disclosure.available,
+            reason=disclosure.reason,
+            companies_found=disclosure.companies_found,
+            checked_at=disclosure.checked_at,
+            source_url=disclosure.source_url,
+        ),
+        disclaimer=AUDIT_DISCLAIMER,
         generated_at=utc_now(),
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from db.models.audit import IssuerAudit
 from db.models.cashflow import CashFlowRecord
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
@@ -20,6 +21,7 @@ __all__ = [
     "IssueMetrics",
     "IssueReport",
     "Issuer",
+    "IssuerAudit",
     "IssuerFinancial",
     "IssuerRating",
     "MoexBond",

@@ -86,6 +86,10 @@ class Settings(BaseSettings):
         "backend/certs/globalsign_gcc_r46_ov_tls_ca_2025.pem"
     )
 
+    #: Вежливая пауза между запросами к `e-disclosure.ru`
+    #: (`scripts.audit_issuers --disclosure`), секунды.
+    edisclosure_request_pause_seconds: float = 1.0
+
     # --- Локальная LLM для аналитических отчётов (Ollama, этап 3В-3) ---
     #: Адрес локального Ollama API (`ollama serve`).
     ollama_base_url: str = "http://localhost:11434"
