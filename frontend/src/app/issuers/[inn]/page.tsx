@@ -4,13 +4,14 @@ import { notFound } from "next/navigation";
 import { RatingBadge, RiskBadge } from "@/components/badges";
 import { IssuesTable } from "@/components/issues-table";
 import { IssuerAuditPanel } from "@/components/issuer-audit-panel";
+import { CompanyProfilePanel } from "@/components/issuer-company-profile";
 import { DebtSpiralPanel } from "@/components/issuer-debt-spiral";
 import { FinancialRatiosGrid, FinancialsTable } from "@/components/issuer-financials";
 import { MoexGspreadPanel } from "@/components/issuer-market-gspread";
 import { IssuerRatingsPanel } from "@/components/issuer-ratings";
 import { RiskAnalysis } from "@/components/issuer-risk";
 import { MarketHeader } from "@/components/market-header";
-import { fetchIssuer, type IssuerCardResponse } from "@/lib/api";
+import { fetchIssuer, fetchIssuerDossier, type DossierFactItem, type IssuerCardResponse } from "@/lib/api";
 import {
   LIQUIDITY_LABELS,
   RISK_LEVEL_LABELS,
@@ -74,9 +75,28 @@ function formatRating(rating: string | null | undefined): string {
   return rating ?? "рейтинг не присвоен";
 }
 
+/** SECID бумаг из наблюдаемых фактов досье (выбросы спреда, низкая ликвидность). */
+function factSecids(facts: DossierFactItem[] | undefined, code: string): Set<string> {
+  const result = new Set<string>();
+  for (const fact of facts ?? []) {
+    if (fact.code !== code) {
+      continue;
+    }
+    const secid = fact.params?.["secid"];
+    if (typeof secid === "string" && secid) {
+      result.add(secid);
+    }
+  }
+  return result;
+}
+
 export default async function IssuerPage({ params }: PageProps) {
   const { inn } = await params;
-  const issuer = await fetchIssuer(inn);
+  const [issuer, dossier] = await Promise.all([
+    fetchIssuer(inn),
+    // Досье — вторичный блок: сбой источника не должен ронять карточку.
+    fetchIssuerDossier(inn).catch(() => null),
+  ]);
   if (issuer === null) {
     notFound();
   }
@@ -85,6 +105,8 @@ export default async function IssuerPage({ params }: PageProps) {
   const riskFactors = issuer.risk_factors ?? [];
   const riskReasons = issuer.risk_reasons ?? issuer.risk_assessment.reasons;
   const ratings = issuer.ratings ?? [];
+  const outlierSecids = factSecids(dossier?.facts, "moex_bond_spread_outlier");
+  const illiquidSecids = factSecids(dossier?.facts, "moex_bond_low_liquidity");
   // Группа качества для бейджа в шапке: берётся из уже готового `ratings[]`,
   // сравнение кодов — не расчёт, а поиск значения, пришедшего из API.
   const bestRatingItem = issuer.best_rating
@@ -142,6 +164,8 @@ export default async function IssuerPage({ params }: PageProps) {
         )}
       </header>
 
+      <CompanyProfilePanel profile={dossier?.company_profile} notes={dossier?.notes} />
+
       <IssuerRatingsPanel ratings={issuer.ratings} />
 
       <RiskAnalysis
@@ -155,6 +179,7 @@ export default async function IssuerPage({ params }: PageProps) {
         gspreadBps={issuer.moex_bond_gspread_bps}
         bondCount={issuer.moex_bond_count}
         updatedAt={issuer.moex_bond_updated_at}
+        facts={dossier?.facts}
       />
 
       <DebtSpiralPanel debtSpiral={issuer.debt_spiral} />
@@ -197,10 +222,18 @@ export default async function IssuerPage({ params }: PageProps) {
                 {issuer.moex_bonds.map((bond) => {
                   const benchmarkFor = bond.benchmark_for ?? [];
                   const isBenchmark = benchmarkFor.length > 0;
+                  const isOutlier = outlierSecids.has(bond.secid);
+                  const isIlliquid = illiquidSecids.has(bond.secid);
                   return (
                     <tr
                       key={bond.secid}
-                      className={`border-t border-line ${isBenchmark ? "bg-risk-low-bg/40" : ""}`}
+                      className={`border-t border-line ${
+                        isBenchmark
+                          ? "bg-risk-low-bg/40"
+                          : isOutlier
+                            ? "bg-risk-medium-bg/25"
+                            : ""
+                      }`}
                     >
                       <td className="px-3 py-2 align-top">
                         <div className="flex flex-col gap-1">
@@ -211,6 +244,22 @@ export default async function IssuerPage({ params }: PageProps) {
                               title={`Бенчмарк для выпусков: ${benchmarkFor.join(", ")}`}
                             >
                               бенчмарк ЦФА
+                            </span>
+                          ) : null}
+                          {isOutlier ? (
+                            <span
+                              className="w-fit rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] font-medium text-risk-medium ring-1 ring-inset ring-risk-medium/30"
+                              title="G-spread бумаги заметно выше медианы — медиана считается с учётом этой бумаги"
+                            >
+                              выброс спреда
+                            </span>
+                          ) : null}
+                          {isIlliquid ? (
+                            <span
+                              className="w-fit rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line"
+                              title="Мало сделок: доходность такой бумаги — ориентир, а не устойчивая рыночная оценка"
+                            >
+                              малоликвидна
                             </span>
                           ) : null}
                           {bond.is_traded ? null : (

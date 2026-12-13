@@ -23,19 +23,23 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from hashlib import sha256
-from typing import Any, Final, Literal, cast, get_args
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_args
 
 from domain.ratings import GRADE_INVESTMENT_MAX
 from domain.types import CouponType, ExtractionStatus, RiskLevel
 
+if TYPE_CHECKING:  # pragma: no cover - только аннотации, без циклического импорта
+    from domain.dossier import DossierIssue
+
 __all__ = [
     "MAX_CHECKLIST",
+    "MAX_ISSUES_OVERVIEW",
     "MAX_ITEM_CHARS",
     "MAX_PRO_LIST",
     "MAX_RED_FLAGS",
@@ -52,6 +56,8 @@ __all__ = [
     "AnalystFinancialYear",
     "AnalystFinancials",
     "AnalystIssueBrief",
+    "AnalystIssueShare",
+    "AnalystIssuesAggregate",
     "AnalystLegalTerms",
     "AnalystMoexBond",
     "AnalystRating",
@@ -65,6 +71,7 @@ __all__ = [
     "compute_facts_hash",
     "parse_llm_report",
     "report_content_from_payload",
+    "select_issue_briefs",
     "verdict_label_for",
 ]
 
@@ -85,6 +92,10 @@ MAX_PRO_LIST: Final = 5
 MAX_RED_FLAGS: Final = 5
 MIN_CHECKLIST: Final = 2
 MAX_CHECKLIST: Final = 4
+#: Сколько выпусков эмитента попадает в промпт **детально**. Остальные видны
+#: только через компактную сводку :class:`AnalystIssuesAggregate`: у крупных
+#: эмитентов (Т-Банк, Сбер) десятки выпусков раздувают промпт и время генерации.
+MAX_ISSUES_OVERVIEW: Final = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +200,36 @@ class AnalystIssueBrief:
 
 
 @dataclass(frozen=True, slots=True)
+class AnalystIssueShare:
+    """Одна группа сводки: сколько выпусков (тип купона или площадка ОИС)."""
+
+    label: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class AnalystIssuesAggregate:
+    """Компактная сводка по всей программе выпусков эмитента.
+
+    Заменяет передачу десятков отдельных карточек в LLM: модель видит масштаб
+    программы (выпуски, объёмы, диапазон ставок, распределение по типам купона
+    и площадкам), а детали получает только по :data:`MAX_ISSUES_OVERVIEW` самым
+    свежим/крупным выпускам в ``issues_overview``.
+    """
+
+    total: int = 0
+    active: int = 0
+    upcoming: int = 0
+    matured: int = 0
+    qualified_only: int = 0
+    total_volume: Decimal | None = None
+    min_coupon_rate: Decimal | None = None
+    max_coupon_rate: Decimal | None = None
+    by_coupon_type: tuple[AnalystIssueShare, ...] = ()
+    by_ois: tuple[AnalystIssueShare, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class AnalystMoexBond:
     """Облигация эмитента на Мосбирже с ликвидностью и спредом к ОФЗ."""
 
@@ -259,7 +300,10 @@ class AnalystFacts:
     ratings_all: tuple[AnalystRating, ...] = ()
     #: Финансовая отчётность по годам (новые первыми, не более 5 лет).
     financial_years: tuple[AnalystFinancialYear, ...] = ()
-    #: Другие выпуски эмитента (кратко, не более 12) — контекст программы займов.
+    #: Компактная сводка по всей программе выпусков (все выпуски эмитента).
+    issues_aggregate: AnalystIssuesAggregate = field(default_factory=AnalystIssuesAggregate)
+    #: Детали только по самым свежим/крупным выпускам (не более 12); целевой
+    #: выпуск при анализе конкретной бумаги включается гарантированно.
     issues_overview: tuple[AnalystIssueBrief, ...] = ()
     #: Список облигаций эмитента на Мосбирже с ликвидностью и спредом к ОФЗ.
     moex_bonds: tuple[AnalystMoexBond, ...] = ()
@@ -269,6 +313,68 @@ class AnalystFacts:
     audit: AnalystAuditSummary | None = None
     #: Чего в досье нет (честная фиксация отсутствия данных).
     dossier_notes: tuple[str, ...] = ()
+
+
+def _issue_brief(issue: DossierIssue) -> AnalystIssueBrief:
+    """Карточка выпуска досье → компактный контекст для промпта."""
+    return AnalystIssueBrief(
+        external_id=issue.external_id,
+        ois_name=issue.ois_name,
+        coupon_type=issue.coupon_type,
+        coupon_rate=issue.coupon_rate,
+        placement_date=issue.placement_date,
+        maturity_date=issue.maturity_date,
+        issue_volume=issue.issue_volume,
+        has_collateral=issue.has_collateral,
+        has_call_option=issue.has_call_option,
+        promised_xirr_pct=issue.promised_xirr_pct,
+    )
+
+
+def select_issue_briefs(
+    issues: Sequence[DossierIssue],
+    *,
+    current_issue_id: int,
+    limit: int = MAX_ISSUES_OVERVIEW,
+    current_brief: AnalystIssueBrief | None = None,
+) -> tuple[AnalystIssueBrief, ...]:
+    """Выбрать до ``limit`` выпусков для детализированного контекста LLM.
+
+    Приоритет — **самые свежие и крупные** выпуски (дата размещения, затем дата
+    погашения, затем объём). Целевой выпуск анализа включается всегда: если он
+    есть в досье — первым, если досье обрезано лимитом — через ``current_brief``,
+    собранный сервисом из ORM напрямую.
+
+    Функция чистая: только переданные выпуски, без БД, сети и системных часов.
+    """
+    if limit <= 0:
+        return ()
+    selected: list[AnalystIssueBrief] = []
+    seen: set[str] = set()
+
+    def _add(brief: AnalystIssueBrief) -> None:
+        if len(selected) >= limit or brief.external_id in seen:
+            return
+        seen.add(brief.external_id)
+        selected.append(brief)
+
+    current = next((issue for issue in issues if issue.issue_id == current_issue_id), None)
+    if current is not None:
+        _add(_issue_brief(current))
+    elif current_brief is not None:
+        _add(current_brief)
+
+    ordered = sorted(
+        issues,
+        key=lambda issue: (
+            issue.placement_date or issue.maturity_date or date.min,
+            issue.issue_volume or Decimal(0),
+        ),
+        reverse=True,
+    )
+    for issue in ordered:
+        _add(_issue_brief(issue))
+    return tuple(selected)
 
 
 @dataclass(frozen=True, slots=True)

@@ -60,6 +60,8 @@ from domain.analyst import (
     AnalystFinancials,
     AnalystFinancialYear,
     AnalystIssueBrief,
+    AnalystIssuesAggregate,
+    AnalystIssueShare,
     AnalystLegalTerms,
     AnalystMoexBond,
     AnalystRating,
@@ -71,6 +73,7 @@ from domain.analyst import (
     compute_facts_hash,
     parse_llm_report,
     report_content_from_payload,
+    select_issue_briefs,
 )
 from domain.dossier import IssuerDossier
 from domain.ratings import active_ratings, worst_active_rating
@@ -390,31 +393,41 @@ def _financial_years(issuer: Issuer | None) -> tuple[AnalystFinancialYear, ...]:
     )
 
 
-def _issue_briefs(
-    dossier: IssuerDossier, *, current_issue_id: int
-) -> tuple[AnalystIssueBrief, ...]:
-    """Другие выпуски эмитента (до 12) — контекст программы заимствований."""
-    briefs: list[AnalystIssueBrief] = []
-    for issue in dossier.issues:
-        if issue.issue_id == current_issue_id:
-            continue
-        briefs.append(
-            AnalystIssueBrief(
-                external_id=issue.external_id,
-                ois_name=issue.ois_name,
-                coupon_type=issue.coupon_type,
-                coupon_rate=issue.coupon_rate,
-                placement_date=issue.placement_date,
-                maturity_date=issue.maturity_date,
-                issue_volume=issue.issue_volume,
-                has_collateral=issue.has_collateral,
-                has_call_option=issue.has_call_option,
-                promised_xirr_pct=issue.promised_xirr_pct,
-            )
-        )
-        if len(briefs) >= 12:
-            break
-    return tuple(briefs)
+def _current_issue_brief(issue: DfaIssue, metrics: IssueMetrics | None) -> AnalystIssueBrief:
+    """Карточка целевого выпуска из ORM — гарантирует его наличие в промпте."""
+    return AnalystIssueBrief(
+        external_id=issue.external_id,
+        ois_name=issue.ois_name,
+        coupon_type=issue.coupon_type,
+        coupon_rate=issue.coupon_rate,
+        placement_date=issue.placement_date,
+        maturity_date=issue.maturity_date,
+        issue_volume=issue.issue_volume,
+        has_collateral=issue.has_collateral,
+        has_call_option=issue.has_call_option,
+        promised_xirr_pct=None if metrics is None else metrics.gross_xirr,
+    )
+
+
+def _issues_aggregate(dossier: IssuerDossier) -> AnalystIssuesAggregate:
+    """Сводка по всей программе выпусков эмитента (компактный контекст LLM)."""
+    summary = dossier.issues_summary
+    return AnalystIssuesAggregate(
+        total=summary.total,
+        active=summary.active,
+        upcoming=summary.upcoming,
+        matured=summary.matured,
+        qualified_only=summary.qualified_only,
+        total_volume=summary.total_volume,
+        min_coupon_rate=summary.min_coupon_rate,
+        max_coupon_rate=summary.max_coupon_rate,
+        by_coupon_type=tuple(
+            AnalystIssueShare(label=item.label, count=item.count) for item in summary.by_coupon_type
+        ),
+        by_ois=tuple(
+            AnalystIssueShare(label=item.label, count=item.count) for item in summary.by_ois
+        ),
+    )
 
 
 def _moex_bond_facts(dossier: IssuerDossier) -> tuple[AnalystMoexBond, ...]:
@@ -611,8 +624,17 @@ async def build_issue_facts(
         ),
         ratings_all=() if dossier is None else _ratings_all(dossier),
         financial_years=_financial_years(issuer),
+        issues_aggregate=(
+            AnalystIssuesAggregate() if dossier is None else _issues_aggregate(dossier)
+        ),
         issues_overview=(
-            () if dossier is None else _issue_briefs(dossier, current_issue_id=issue.id)
+            ()
+            if dossier is None
+            else select_issue_briefs(
+                dossier.issues,
+                current_issue_id=issue.id,
+                current_brief=_current_issue_brief(issue, metrics),
+            )
         ),
         moex_bonds=() if dossier is None else _moex_bond_facts(dossier),
         dossier_facts=() if dossier is None else _dossier_fact_items(dossier),

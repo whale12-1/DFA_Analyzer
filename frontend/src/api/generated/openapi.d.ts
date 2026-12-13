@@ -155,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * Сгенерировать аналитический отчёт по выпуску (Ollama / fallback)
-         * @description Структурированный отчёт о соотношении доходности и риска выпуска: вердикт `attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM Ollama (`POST /api/chat`, `format=json`) на основе компактного JSON фактов: параметров выпуска, действующего рейтинга, коэффициентов ГИР БО, юридических оговорок PDF и базовой симуляции Монте-Карло. Числа не выдумываются: модель видит только переданные факты, а ответ строго валидируется по схеме. `force=false` возвращает актуальный отчёт из кэша без вызова модели; `force=true` перегенерирует и **перезапишет** сохранённый отчёт. В `issue_reports` попадают только успешные ответы Ollama: при недоступности модели, таймауте, невалидном JSON или `use_llm=false` отдаётся детерминированный отчёт (`source=fallback`, `fallback_reason`), который не кэшируется. 404 — если выпуск не найден.
+         * @description Структурированный отчёт о соотношении доходности и риска выпуска: вердикт `attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM Ollama (`POST /api/chat`, `format=json`) на основе полного JSON досье: справки/истории компании, выпусков ЦФА с условиями PDF, финансовых годов и коэффициентов ГИР БО, ИИ-аудита отчётности, кредитных рейтингов, облигаций Мосбиржи со спредом к ОФЗ, наблюдаемых фактов и базовой симуляции Монте-Карло. Числа не выдумываются: модель видит только переданные факты, а ответ строго валидируется по схеме. `force=false` возвращает актуальный отчёт из кэша без вызова модели; `force=true` перегенерирует и **перезапишет** сохранённый отчёт. В `issue_reports` попадают только успешные ответы Ollama: при недоступности модели, таймауте, невалидном JSON или `use_llm=false` отдаётся детерминированный отчёт (`source=fallback`, `fallback_reason`), который не кэшируется. 404 — если выпуск не найден.
          */
         post: operations["post_issue_report_generate_api_v1_issues__issue_id__report_generate_post"];
         delete?: never;
@@ -176,6 +176,26 @@ export interface paths {
          * @description Возвращает эмитента: ИНН/ОГРН, кредитные рейтинги агентств АКРА и Эксперт РА (`ratings[]` с прогнозом, датой действия, признаком отзыва и группой качества, плюс `best_rating` — актуальный рейтинг для бейджа), уровень риска и причины, финансовые показатели по годам (ГИР БО), все выпуски ЦФА с доходностью и облигации Мосбиржи для сравнения спреда.
          */
         get: operations["get_issuer_api_v1_issuers__inn__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issuers/{inn}/dossier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Полное досье эмитента
+         * @description Собирает всё, что известно об эмитенте: краткую справку/историю компании (из загруженных отчётов, а при их отсутствии — из публичного источника с кэшированием в `issuer_profiles`), выпуски ЦФА с условиями из PDF, финансовую отчётность и коэффициенты, ИИ-аудит отчётности, кредитные рейтинги, облигации Мосбиржи со спредом к ОФЗ и наблюдаемые факты детектора с параметрами. `refresh_profile=true` обновляет публичную справку, `allow_public_fetch=false` запрещает сеть. 404 — эмитент не найден, 422 — некорректный ИНН.
+         */
+        get: operations["get_issuer_dossier_api_v1_issuers__inn__dossier_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -338,6 +358,303 @@ export interface components {
              * @description Расшифровка: выпуски, даты, суммы, пороги
              */
             detail: string;
+        };
+        /**
+         * DossierAuditItem
+         * @description Сохранённый ИИ-аудит отчётности эмитента.
+         */
+        DossierAuditItem: {
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "low" | "medium" | "high" | "unknown";
+            /** Summary */
+            summary: string;
+            /** Red Flags */
+            red_flags?: string[];
+            /** Source */
+            source: string;
+            /** Model Name */
+            model_name: string;
+            /** Generated At */
+            generated_at?: string | null;
+        };
+        /**
+         * DossierCompanyProfileItem
+         * @description Краткая справка/история компании и честный статус источника.
+         */
+        DossierCompanyProfileItem: {
+            /**
+             * Status
+             * @description ok / missing / unavailable
+             */
+            status: string;
+            /**
+             * Summary
+             * @description Краткая сводка о компании
+             */
+            summary?: string | null;
+            /**
+             * History
+             * @description Тезисы истории компании
+             */
+            history?: string[];
+            /**
+             * Source
+             * @description Источник: wikipedia / issuer_report / none
+             */
+            source: string;
+            /**
+             * Source Url
+             * @description Ссылка на источник
+             */
+            source_url?: string | null;
+            /**
+             * Reason
+             * @description Причина статуса missing/unavailable
+             */
+            reason?: string | null;
+            /**
+             * Fetched At
+             * @description Момент получения (UTC)
+             */
+            fetched_at?: string | null;
+        };
+        /**
+         * DossierFactItem
+         * @description Наблюдаемый факт досье с параметрами.
+         */
+        DossierFactItem: {
+            /** Code */
+            code: string;
+            /**
+             * Severity
+             * @description info / low / medium / high
+             */
+            severity: string;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Source
+             * @description detector / moex / audit
+             */
+            source: string;
+            /**
+             * Params
+             * @description Параметры факта
+             */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DossierFinancialYearItem
+         * @description Одна строка финансовой отчётности эмитента за год.
+         */
+        DossierFinancialYearItem: {
+            /** Year */
+            year: number;
+            /**
+             * Revenue
+             * @description Выручка, ₽
+             */
+            revenue?: string | null;
+            /**
+             * Net Profit
+             * @description Чистая прибыль, ₽
+             */
+            net_profit?: string | null;
+            /**
+             * Total Debt
+             * @description Совокупный долг, ₽
+             */
+            total_debt?: string | null;
+            /**
+             * Equity
+             * @description Собственный капитал, ₽
+             */
+            equity?: string | null;
+            /**
+             * Cash
+             * @description Денежные средства, ₽
+             */
+            cash?: string | null;
+            /**
+             * Interest Expense
+             * @description Проценты к уплате, ₽
+             */
+            interest_expense?: string | null;
+        };
+        /**
+         * DossierIssueItem
+         * @description Выпуск ЦФА эмитента с извлечёнными условиями.
+         */
+        DossierIssueItem: {
+            /** Issue Id */
+            issue_id: number;
+            /** Ois Name */
+            ois_name: string;
+            /** External Id */
+            external_id: string;
+            /** Title */
+            title: string;
+            coupon_type?: components["schemas"]["CouponType"] | null;
+            /**
+             * Coupon Rate
+             * @description Ставка купона, %
+             */
+            coupon_rate?: string | null;
+            /**
+             * Floater Spread
+             * @description Спред флоатера, п.п.
+             */
+            floater_spread?: string | null;
+            /** Placement Date */
+            placement_date?: string | null;
+            /** Maturity Date */
+            maturity_date?: string | null;
+            /**
+             * Issue Volume
+             * @description Объём выпуска, ₽
+             */
+            issue_volume?: string | null;
+            /**
+             * Is Qualified Only
+             * @default false
+             */
+            is_qualified_only: boolean;
+            /** Has Collateral */
+            has_collateral?: boolean | null;
+            /** Has Call Option */
+            has_call_option?: boolean | null;
+            /** Has Put Option */
+            has_put_option?: boolean | null;
+            /** @default complete */
+            extraction_status: components["schemas"]["ExtractionStatus"];
+            /**
+             * Promised Xirr Pct
+             * @description Доходность XIRR, %
+             */
+            promised_xirr_pct?: string | null;
+            /** Legal Terms */
+            legal_terms?: components["schemas"]["DossierLegalTermItem"][];
+        };
+        /**
+         * DossierLegalTermItem
+         * @description Юридическая оговорка выпуска из PDF «Решение о выпуске».
+         */
+        DossierLegalTermItem: {
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /**
+             * Detected
+             * @description true/false/null — оговорка
+             */
+            detected?: boolean | null;
+            /**
+             * Quote
+             * @description Точная цитата из PDF
+             */
+            quote?: string | null;
+            /**
+             * Page
+             * @description Страница PDF
+             */
+            page?: number | null;
+        };
+        /**
+         * DossierMoexBondItem
+         * @description Облигация эмитента на Мосбирже со спредом к ОФЗ.
+         */
+        DossierMoexBondItem: {
+            /** Secid */
+            secid: string;
+            /** Short Name */
+            short_name: string;
+            /**
+             * Ytm Percent
+             * @description Доходность к погашению, %
+             */
+            ytm_percent: string;
+            /**
+             * Maturity Date
+             * Format: date
+             */
+            maturity_date: string;
+            liquidity_tier: components["schemas"]["LiquidityTier"];
+            /**
+             * Is Traded
+             * @default true
+             */
+            is_traded: boolean;
+            /**
+             * Turnover Rub
+             * @description Дневной оборот, ₽
+             */
+            turnover_rub?: string | null;
+            /**
+             * Num Trades
+             * @description Количество сделок
+             */
+            num_trades?: number | null;
+            /**
+             * Spread To Ofz Bps
+             * @description G-spread к ОФЗ, б.п.
+             */
+            spread_to_ofz_bps?: string | null;
+            /**
+             * Updated At
+             * @description Момент обновления данных
+             */
+            updated_at?: string | null;
+        };
+        /**
+         * DossierRatingItem
+         * @description Кредитный рейтинг эмитента из реестра агентства.
+         */
+        DossierRatingItem: {
+            /**
+             * Agency
+             * @description Слаг агентства: acra / raexpert
+             */
+            agency: string;
+            /**
+             * Rating
+             * @description Код рейтинга в записи агентства
+             */
+            rating: string;
+            /**
+             * Outlook
+             * @description Прогноз
+             */
+            outlook?: string | null;
+            /**
+             * Grade
+             * @description Грейд 0..21 (0 — AAA)
+             */
+            grade?: number | null;
+            /** @description Группа качества */
+            quality?: components["schemas"]["RatingQuality"] | null;
+            /**
+             * Rating Date
+             * @description Дата рейтингового действия
+             */
+            rating_date?: string | null;
+            /**
+             * Is Withdrawn
+             * @description Рейтинг отозван
+             */
+            is_withdrawn: boolean;
+            /**
+             * Source Url
+             * @description Карточка рейтинга в источнике
+             */
+            source_url?: string | null;
         };
         /**
          * ExtractionNoteItem
@@ -902,7 +1219,7 @@ export interface components {
             input_hash: string;
             /**
              * Prompt Version
-             * @description Версия промпта и схемы отчёта (сейчас v1)
+             * @description Версия промпта и схемы отчёта (сейчас v4)
              */
             prompt_version: string;
             /**
@@ -1430,6 +1747,60 @@ export interface components {
             source_url?: string | null;
         };
         /**
+         * IssuerDossierResponse
+         * @description Полное досье эмитента: компания, финансы, выпуски, MOEX, рейтинги и факты.
+         */
+        IssuerDossierResponse: {
+            /** Issuer Id */
+            issuer_id: number;
+            /** Inn */
+            inn: string;
+            /** Name */
+            name: string;
+            /** Short Name */
+            short_name: string | null;
+            /** Ogrn */
+            ogrn: string | null;
+            company_profile: components["schemas"]["DossierCompanyProfileItem"];
+            /** Ratings */
+            ratings?: components["schemas"]["DossierRatingItem"][];
+            /** Financials */
+            financials?: components["schemas"]["DossierFinancialYearItem"][];
+            financial_ratios?: components["schemas"]["IssuerFinancialRatiosSchema"] | null;
+            /** Issues */
+            issues?: components["schemas"]["DossierIssueItem"][];
+            /** Moex Bonds */
+            moex_bonds?: components["schemas"]["DossierMoexBondItem"][];
+            /**
+             * Moex Gspread Bps
+             * @description Медианный G-spread к ОФЗ
+             */
+            moex_gspread_bps?: string | null;
+            /**
+             * Moex Bond Count
+             * @description Сколько бумаг в медиане
+             */
+            moex_bond_count?: number | null;
+            /** Facts */
+            facts?: components["schemas"]["DossierFactItem"][];
+            risk_level: components["schemas"]["RiskLevel"];
+            /** Risk Score */
+            risk_score: number;
+            /** Risk Factors */
+            risk_factors?: components["schemas"]["RiskFactor"][];
+            audit?: components["schemas"]["DossierAuditItem"] | null;
+            /**
+             * Notes
+             * @description Чего в досье нет
+             */
+            notes?: string[];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
+        /**
          * IssuerFinancialItem
          * @description Финансовые показатели эмитента за отчётный год (ГИР БО).
          *
@@ -1916,6 +2287,13 @@ export interface components {
              * @description Расшифровка: какие суммы, пороги и годы сработали
              */
             detail?: string | null;
+            /**
+             * Params
+             * @description Наблюдаемые параметры факта (выпуски, даты, разрыв, ставки, суммы); не влияют на уровень риска
+             */
+            params?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * RiskLevel
@@ -2323,6 +2701,8 @@ export interface operations {
                 force?: boolean;
                 /** @description false — только детерминированный отчёт без запросов к Ollama (офлайн-режим и отладка) */
                 use_llm?: boolean;
+                /** @description true — обновить краткую справку о компании из публичного источника (иначе используется кэш `issuer_profiles`) */
+                refresh_profile?: boolean;
             };
             header?: never;
             path: {
@@ -2379,6 +2759,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuerCardResponse"];
+                };
+            };
+            /** @description Эмитент не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Некорректный ИНН */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_issuer_dossier_api_v1_issuers__inn__dossier_get: {
+        parameters: {
+            query?: {
+                /** @description true — обновить публичную справку о компании из источника */
+                refresh_profile?: boolean;
+                /** @description false — не обращаться в сеть вообще (только кэш и БД) */
+                allow_public_fetch?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description ИНН эмитента (10 или 12 цифр) */
+                inn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerDossierResponse"];
                 };
             };
             /** @description Эмитент не найден */

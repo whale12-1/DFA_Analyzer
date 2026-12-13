@@ -58,9 +58,10 @@ from domain.dossier import (
     IssuerDossier,
     extract_company_summary,
     merge_facts,
+    summarize_issues,
 )
 from domain.market_risk import compute_issuer_gspread
-from domain.money import HUNDRED, ZERO, ensure_decimal, quantize_bps
+from domain.money import HUNDRED, ZERO, ensure_decimal, format_rub, quantize_bps
 from domain.ofz import YieldCurvePoint, interpolate_ofz_yield, years_to_maturity
 from domain.ratings import rating_grade, rating_quality
 from domain.scoring import score_issuer
@@ -315,7 +316,8 @@ def _market_facts(
                         title="Низкая ликвидность облигации",
                         detail=(
                             f"{bond.secid}: низкая ликвидность, "
-                            f"сделок {bond.num_trades or 0}, оборот {bond.turnover_rub or ZERO}"
+                            f"сделок {bond.num_trades or 0}, "
+                            f"оборот {format_rub(bond.turnover_rub or ZERO)}"
                         ),
                         source="moex",
                         params={
@@ -698,9 +700,13 @@ async def build_issuer_dossier(
         issuer.issues, key=lambda item: (item.maturity_date is None, item.maturity_date or date.min)
     )
     metrics = await _load_metrics(session, [issue.id for issue in issues_sorted])
-    dossier_issues = tuple(
-        _dossier_issue(issue, metrics.get(issue.id)) for issue in issues_sorted[:MAX_DOSSIER_ISSUES]
+    all_dossier_issues = tuple(
+        _dossier_issue(issue, metrics.get(issue.id)) for issue in issues_sorted
     )
+    # Сводка считается по **всем** выпускам (до лимита детального списка):
+    # LLM должна видеть масштаб программы, а не только первые 60 карточек.
+    issues_summary = summarize_issues(all_dossier_issues, as_of=today)
+    dossier_issues = all_dossier_issues[:MAX_DOSSIER_ISSUES]
     context = await load_market_context(session, as_of=today)
     dossier_bonds = _dossier_bonds(issuer.moex_bonds, context.ofz_curve, as_of=today)
     gspread = compute_issuer_gspread(
@@ -771,6 +777,7 @@ async def build_issuer_dossier(
         financials=tuple(financial_year(item) for item in issuer.financials),
         ratios=scoring.ratios,
         issues=dossier_issues,
+        issues_summary=issues_summary,
         moex_bonds=dossier_bonds,
         moex_gspread_bps=moex_gspread_bps,
         moex_bond_count=moex_bond_count,

@@ -8,6 +8,7 @@
  * `≥ 1000` — стресс. Отсутствие данных (`null`) — аккуратный прочерк, не ноль.
  */
 
+import type { DossierFactItem } from "@/lib/api";
 import { formatBpsValue, formatDateTime, toNumber } from "@/lib/format";
 
 type Tone = "neutral" | "warning" | "stress" | "empty";
@@ -45,13 +46,18 @@ export function MoexGspreadPanel({
   gspreadBps,
   bondCount,
   updatedAt,
+  facts,
 }: {
   gspreadBps: string | null | undefined;
   bondCount: number | null | undefined;
   updatedAt: string | null | undefined;
+  /** Наблюдаемые факты досье: выбросы спреда и низколиквидные бумаги. */
+  facts?: DossierFactItem[];
 }) {
   const tone = gspreadTone(gspreadBps);
   const hasValue = toNumber(gspreadBps) !== null;
+  const outliers = (facts ?? []).filter((fact) => fact.code === "moex_bond_spread_outlier");
+  const illiquid = (facts ?? []).filter((fact) => fact.code === "moex_bond_low_liquidity");
 
   return (
     <section
@@ -82,10 +88,42 @@ export function MoexGspreadPanel({
         </div>
       </div>
 
+      {facts !== undefined && (outliers.length > 0 || illiquid.length > 0) ? (
+        <div className="flex flex-col gap-1 rounded-md border border-dashed border-line bg-surface-muted/30 p-2.5 text-[11px]">
+          <span className="font-semibold tracking-wide text-muted uppercase">
+            Из чего сложилась медиана
+          </span>
+          {outliers.length > 0 ? (
+            <ul className="flex flex-col gap-0.5">
+              {outliers.map((fact) => (
+                <li key={`${fact.code}-${fact.detail}`} className="flex gap-1.5 text-risk-medium">
+                  <span aria-hidden="true">▲</span>
+                  <span>
+                    <span className="font-medium">выброс спреда:</span> {fact.detail}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {illiquid.length > 0 ? (
+            <ul className="flex flex-col gap-0.5">
+              {illiquid.map((fact) => (
+                <li key={`${fact.code}-${fact.detail}`} className="flex gap-1.5 text-muted">
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    <span className="font-medium">малоликвидная бумага:</span> {fact.detail}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       <p className="text-xs text-muted">
         Медианный спред биржевых облигаций эмитента к ОФЗ. {"<"} 600 б.п. — нейтрально,
-        600–999 б.п. — предупреждение, ≥ 1000 б.п. — стресс. Значение считается на
-        backend; UI только подсвечивает порог.
+        600–999 б.п. — предупреждение, ≥ 1000 б.п. — стресс. Значение и состав медианы
+        считаются на backend; UI только подсвечивает порог и объясняет выбросы.
       </p>
     </section>
   );

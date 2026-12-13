@@ -3,10 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AnalystReportPanel } from "@/components/analyst-report-panel";
 import { CouponBadge, ExtractionBadge, LegalFlags, MaturedBadge, RiskBadge } from "@/components/badges";
+import { CompanyProfilePanel } from "@/components/issuer-company-profile";
 import { LegalClauses } from "@/components/legal-clauses";
 import { MarketHeader } from "@/components/market-header";
 import { MonteCarloPanel } from "@/components/monte-carlo-panel";
-import { fetchIssueCard, issueDocumentUrl, type IssueCardResponse } from "@/lib/api";
+import { fetchIssueCard, fetchIssuerDossier, issueDocumentUrl, type IssueCardResponse } from "@/lib/api";
 import {
   COUPON_TYPE_LABELS,
   EXTRACTION_STATUS_LABELS,
@@ -119,6 +120,10 @@ export default async function IssuePage({ params }: PageProps) {
   if (issue === null) {
     notFound();
   }
+  // Компактная справка о компании — из кэша/БД, без сетевого запроса к источнику.
+  const dossier = issue.issuer_inn
+    ? await fetchIssuerDossier(issue.issuer_inn, { allowPublicFetch: false }).catch(() => null)
+    : null;
 
   const metrics = issue.metrics;
   const documentUrl = issue.has_document ? issueDocumentUrl(issue.id) : null;
@@ -213,6 +218,14 @@ export default async function IssuePage({ params }: PageProps) {
           </div>
         ) : null}
       </header>
+
+      {issue.issuer_inn ? (
+        <CompanyProfilePanel
+          profile={dossier?.company_profile}
+          notes={dossier?.notes}
+          compact
+        />
+      ) : null}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">

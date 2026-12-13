@@ -50,11 +50,14 @@ __all__ = [
     "DossierLegalTerm",
     "DossierMoexBond",
     "DossierRating",
+    "IssueGroupShare",
     "IssuerDossier",
+    "IssuesSummary",
     "dossier_fact_summary",
     "extract_company_summary",
     "fact_from_signal",
     "merge_facts",
+    "summarize_issues",
 ]
 
 CompanyProfileStatus = Literal["ok", "missing", "unavailable"]
@@ -186,6 +189,45 @@ class DossierIssue:
 
 
 @dataclass(frozen=True, slots=True)
+class IssueGroupShare:
+    """Сколько выпусков приходится на одну группу (тип купона или площадка ОИС)."""
+
+    label: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class IssuesSummary:
+    """Компактная сводка по **всей** программе выпусков эмитента.
+
+    Нужна, чтобы LLM видела масштаб программы (сколько выпусков, на какую сумму,
+    в каком диапазоне ставок и на каких площадках), не получая десятки отдельных
+    карточек. Детализированный список ограничен :data:`domain.analyst.MAX_ISSUES_OVERVIEW`.
+
+    Классификация жизненного цикла считается на переданную дату ``as_of``:
+
+    * ``upcoming`` — размещение ещё не состоялось (``placement_date > as_of``);
+    * ``matured`` — погашение уже прошло (``maturity_date < as_of``);
+    * ``active`` — остальные выпуски (включая выпуски без даты погашения).
+
+    ``total_volume`` — сумма известных объёмов; ``None``, если объём не указан ни
+    у одного выпуска. ``min_coupon_rate`` / ``max_coupon_rate`` — диапазон
+    фиксированных ставок купона (флоатеры со спредом сюда не смешиваются).
+    """
+
+    total: int = 0
+    active: int = 0
+    upcoming: int = 0
+    matured: int = 0
+    qualified_only: int = 0
+    total_volume: Decimal | None = None
+    min_coupon_rate: Decimal | None = None
+    max_coupon_rate: Decimal | None = None
+    by_coupon_type: tuple[IssueGroupShare, ...] = ()
+    by_ois: tuple[IssueGroupShare, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class DossierRating:
     """Кредитный рейтинг эмитента из реестра агентства."""
 
@@ -272,6 +314,8 @@ class IssuerDossier:
     financials: tuple[FinancialYear, ...] = ()
     ratios: FinancialRatios = field(default_factory=FinancialRatios)
     issues: tuple[DossierIssue, ...] = ()
+    #: Сводка по всей программе выпусков (а не только по первым ``issues``).
+    issues_summary: IssuesSummary = field(default_factory=IssuesSummary)
     moex_bonds: tuple[DossierMoexBond, ...] = ()
     moex_gspread_bps: Decimal | None = None
     moex_bond_count: int | None = None
@@ -317,6 +361,61 @@ class IssuerDossier:
 def dossier_fact_summary(fact: DossierFact) -> str:
     """Короткая строка факта для deterministic-отчёта и логов."""
     return fact.detail or fact.title
+
+
+def summarize_issues(issues: Sequence[DossierIssue], *, as_of: date) -> IssuesSummary:
+    """Собрать компактную сводку по программе выпусков на дату ``as_of``.
+
+    Функция чистая и детерминированная: только переданные выпуски и дата, без
+    обращений к БД, сети и системным часам. Пустой список даёт нулевую сводку
+    (``total=0``), а не исключение — честное «выпусков нет».
+    """
+    total = len(issues)
+    if total == 0:
+        return IssuesSummary()
+    active = upcoming = matured = qualified = 0
+    total_volume: Decimal | None = None
+    min_rate: Decimal | None = None
+    max_rate: Decimal | None = None
+    coupon_counts: dict[str, int] = {}
+    ois_counts: dict[str, int] = {}
+    for issue in issues:
+        if issue.placement_date is not None and issue.placement_date > as_of:
+            upcoming += 1
+        elif issue.maturity_date is not None and issue.maturity_date < as_of:
+            matured += 1
+        else:
+            active += 1
+        if issue.is_qualified_only:
+            qualified += 1
+        if issue.issue_volume is not None:
+            total_volume = (
+                issue.issue_volume if total_volume is None else total_volume + issue.issue_volume
+            )
+        if issue.coupon_rate is not None:
+            min_rate = issue.coupon_rate if min_rate is None else min(min_rate, issue.coupon_rate)
+            max_rate = issue.coupon_rate if max_rate is None else max(max_rate, issue.coupon_rate)
+        coupon_label = issue.coupon_type.value if issue.coupon_type is not None else "unknown"
+        coupon_counts[coupon_label] = coupon_counts.get(coupon_label, 0) + 1
+        ois_counts[issue.ois_name] = ois_counts.get(issue.ois_name, 0) + 1
+    return IssuesSummary(
+        total=total,
+        active=active,
+        upcoming=upcoming,
+        matured=matured,
+        qualified_only=qualified,
+        total_volume=total_volume,
+        min_coupon_rate=min_rate,
+        max_coupon_rate=max_rate,
+        by_coupon_type=_group_shares(coupon_counts),
+        by_ois=_group_shares(ois_counts),
+    )
+
+
+def _group_shares(counts: Mapping[str, int]) -> tuple[IssueGroupShare, ...]:
+    """Распределение по группам: сначала крупные, при равенстве — по алфавиту."""
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return tuple(IssueGroupShare(label=label, count=count) for label, count in ordered)
 
 
 def merge_facts(*groups: Sequence[DossierFact]) -> tuple[DossierFact, ...]:

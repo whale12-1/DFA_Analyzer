@@ -16,6 +16,13 @@ export type ExtractionNoteItem = components["schemas"]["ExtractionNoteItem"];
 export type IssueFiltersResponse = components["schemas"]["IssueFiltersResponse"];
 export type IssuerCardResponse = components["schemas"]["IssuerCardResponse"];
 export type IssuerOption = components["schemas"]["IssuerOption"];
+/** Полное досье эмитента (`GET /api/v1/issuers/{inn}/dossier`). */
+export type IssuerDossierResponse = components["schemas"]["IssuerDossierResponse"];
+export type DossierCompanyProfileItem = components["schemas"]["DossierCompanyProfileItem"];
+export type DossierFactItem = components["schemas"]["DossierFactItem"];
+export type DossierIssueItem = components["schemas"]["DossierIssueItem"];
+export type DossierMoexBondItem = components["schemas"]["DossierMoexBondItem"];
+export type DossierRatingItem = components["schemas"]["DossierRatingItem"];
 export type IssuerFinancialItem = components["schemas"]["IssuerFinancialItem"];
 /** Кредитный рейтинг одного агентства (`issuer_ratings`): код, прогноз, отзыв. */
 export type IssuerRatingItem = components["schemas"]["IssuerRatingItem"];
@@ -321,8 +328,9 @@ export interface GenerateIssueReportOptions {
 /**
  * Сгенерировать аналитический отчёт выпуска (`POST /api/v1/issues/{id}/report/generate`).
  *
- * Таймаут на клиенте намеренно не ставится: локальная Ollama может отвечать
- * 20–90 секунд, и обрыв запроса по таймеру превратил бы нормальную генерацию
+ * Таймаут на клиенте намеренно не ставится: локальная Ollama с полным досье
+ * может отвечать 20–240 секунд (запас backend — `OLLAMA_TIMEOUT_SEC=420 с`),
+ * и обрыв запроса по таймеру превратил бы нормальную генерацию
  * в ошибку. Успешный ответ Ollama кэшируется на backend, детерминированный
  * fallback — нет.
  */
@@ -354,6 +362,43 @@ export async function fetchIssuer(inn: string): Promise<IssuerCardResponse | nul
     }
     throw error;
   }
+}
+
+/**
+ * Полное досье эмитента (`GET /api/v1/issuers/{inn}/dossier`).
+ *
+ * `null` — эмитент не найден или ИНН некорректен (404/422). `allowPublicFetch=false`
+ * запрещает backend-у ходить в сеть за публичной справкой (только БД и кэш) —
+ * так карточка выпуска получает компактную справку без лишних задержек.
+ */
+export async function fetchIssuerDossier(
+  inn: string,
+  { allowPublicFetch = true, refreshProfile = false }: IssuerDossierQuery = {},
+): Promise<IssuerDossierResponse | null> {
+  const search = new URLSearchParams();
+  if (!allowPublicFetch) {
+    search.set("allow_public_fetch", "false");
+  }
+  if (refreshProfile) {
+    search.set("refresh_profile", "true");
+  }
+  const queryString = search.toString();
+  const path = `/api/v1/issuers/${encodeURIComponent(inn)}/dossier${queryString ? `?${queryString}` : ""}`;
+  try {
+    return await requestJson<IssuerDossierResponse>(path);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 422)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export interface IssuerDossierQuery {
+  /** `false` — не обращаться в сеть за публичной справкой (только кэш и БД). */
+  allowPublicFetch?: boolean;
+  /** `true` — обновить публичную справку о компании из источника. */
+  refreshProfile?: boolean;
 }
 
 /**
@@ -392,8 +437,9 @@ export interface GenerateIssuerAuditOptions {
 /**
  * Сгенерировать ИИ-аудит отчёта эмитента (`POST /api/v1/issuers/{id}/audit/generate`).
  *
- * Локальная модель `qwen2.5:14b` работает 60–150 секунд, поэтому клиентский
- * таймаут намеренно не ставится: `fetch` ждёт столько, сколько нужно backend-у.
+ * Локальная модель `qwen2.5:14b` работает 1–4 минуты (запас backend —
+ * `OLLAMA_TIMEOUT_SEC=420 с`), поэтому клиентский таймаут намеренно не ставится:
+ * `fetch` ждёт столько, сколько нужно backend-у.
  * Успешный ответ Ollama кэшируется, детерминированный fallback — нет.
  * `422` приходит как {@link IssuerAuditUnavailableError} с машинным кодом.
  */

@@ -205,7 +205,10 @@ async def test_facts_include_full_dossier_context(
     assert facts.company_profile.summary == PROFILE_SUMMARY
     assert facts.ratings_all and facts.ratings_all[0].code == "AAA(RU)"
     assert facts.financial_years and facts.financial_years[0].year == 2025
+    assert facts.issues_aggregate.total >= 2
     assert facts.issues_overview
+    # Целевой выпуск всегда входит в детализированный контекст (первым).
+    assert facts.issues_overview[0].external_id == issue.external_id
     assert facts.moex_bonds and facts.moex_bonds[0].secid == "DOSSEAIR01"
     assert facts.dossier_facts
     assert facts.audit is not None and facts.audit.red_flags
@@ -217,6 +220,7 @@ async def test_facts_include_full_dossier_context(
         "company_profile",
         "ratings_all",
         "financial_years",
+        "issues_aggregate",
         "issues_overview",
         "moex_bonds",
         "dossier_facts",
