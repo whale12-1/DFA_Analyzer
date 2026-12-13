@@ -149,6 +149,8 @@ class MarketSource(StrEnum):
     #: Точечные площадки реестра ЦБ РФ: таблица раскрытия + архив/прямой PDF (этап 3Г-4).
     OIS_MRZ = "ois_mrz"
     OIS_MADRIGAL = "ois_madrigal"
+    #: Витрина ЦФА «Сбер (Цифровые активы)» — публичный API dfa.sber.ru (этап 4А).
+    OIS_SBER = "ois_sber"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

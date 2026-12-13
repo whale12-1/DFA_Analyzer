@@ -1,4 +1,4 @@
-"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4, 3Г-2 и 3Г-4).
+"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4, 3Г-2, 3Г-4 и 4А).
 
 Реестр площадок: «Токеон» (публичный JSON + PDF решений), «ЦФА Хаб» (каталог
 эмиссий + подписанные PDF), «СПБ Биржа» и «ВТБ» (статические страницы раскрытия,
@@ -6,8 +6,9 @@
 эмиссий, подписанные ссылки на zip с PDF решения), «Банк Уралсиб» (список
 прямых PDF решений), «ВТБ Капитал Трейдинг» (PDF + `.zip`, `.rar` пропускается),
 «Лайтхаус» (PDF + `.zip` в блоках раскрытия), «МРЦ» (таблица раскрытия +
-решения в `.zip`) и «Мадригал ОИС» (таблица раскрытия + прямые PDF решений).
-Все источники не требуют авторизации.
+решения в `.zip`), «Мадригал ОИС» (таблица раскрытия + прямые PDF решений) и
+«Сбер (Цифровые активы)» (внутренний JSON-каталог витрины + PDF решения в
+`multipart/form-data`). Все источники не требуют авторизации.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from ingestion.ois.lighthouse import LighthouseConnector
 from ingestion.ois.madrigal import MadrigalConnector
 from ingestion.ois.mrz import MrzConnector
 from ingestion.ois.normalizer import NormalizedIssue, NormalizeReport, normalize_raw_issue
+from ingestion.ois.sber import SberConnector
 from ingestion.ois.spbexchange import SpbExchangeConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
 from ingestion.ois.tokeon import TokeonConnector
@@ -41,6 +43,7 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     LighthouseConnector,
     MrzConnector,
     MadrigalConnector,
+    SberConnector,
 )
 
 
@@ -77,6 +80,7 @@ __all__ = [
     "OisParseError",
     "OisSyncResult",
     "RawOisIssue",
+    "SberConnector",
     "SpbExchangeConnector",
     "TokeonConnector",
     "UralsibConnector",

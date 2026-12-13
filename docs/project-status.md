@@ -8,7 +8,7 @@
 эмитента и рыночной шапке. Идёт этап 3: разведка **всех 25 ОИС** реестра ЦБ РФ
 (шаг 3Г-1) — карта рынка готова; шаг 3Г-2 подключил три площадки Tier 1
 (Уралсиб, ВТБ Капитал Трейдинг, Лайтхаус) — **8 живых ОИС из 25**.
-**Последнее обновление:** 2026-12-12
+**Последнее обновление:** 2026-12-13
 
 ---
 
@@ -493,6 +493,53 @@ CSRF-токеном из `<meta name="api-token">`, ответ `data.items[].inf
   по умолчанию, `only_active=false`), `tests/unit/test_issue_maturity.py`
   (`domain.calendar.is_matured`). Миграция БД не понадобилась.
 
+## 4.8 Этап 4А: прямой коннектор «Сбер (Цифровые активы)» (backend)
+
+- ✅ `ingestion/ois/sber.py` — публичный JSON-API витрины `dfa.sber.ru` через
+  `MarketHttpClient`: каталог `…/smart-contract/list` **только с валидными**
+  query-параметрами (`page/size/status/templateIds/sortBy=SUBSCRIPTION_START_DATE/order=DESC`,
+  иначе HTTP 500), шаблон `AddressedICO` (legacy `CouponFixedRate` не тянем),
+  статусы по умолчанию `OPEN, CREATED, RELEASED` (`BURNED` — явным аргументом
+  `statuses=`, `FAILED` не собирается), таймаут 25 с, пауза 0.3 с и не более
+  3 одновременных запросов; карточка `…/smart-contract?smartContractId=`
+  запрашивается только когда в элементе каталога нет реквизитов эмитента.
+- ✅ PDF «Решения о выпуске» из `multipart/form-data`
+  (`smartContractDecisionpdf`/`smartContractDecisionsig`/`response`):
+  boundary берётся из `Content-Type`, PDF проверяется по `%PDF-` и сохраняется
+  в `FileStorage`/`raw_documents` (идемпотентно по `(source, external_id)`),
+  наличие подписи и метаданные `response` фиксируются в `raw_payload`;
+  400 `SCIDS_BCH_0002`/`SCIDS_VALIDATION_0006`, 403, битый multipart и
+  недоступный файл логируются как пропуск и не роняют прогон.
+- ✅ Разбор каталога: эмитент/ИНН из `extra.endorsement.organization`, номинал —
+  `attributes.investmentCoefficient` (у корпоративных выпусков не 1 000 ₽),
+  объём — `hardcapSum`, дата старта размещения — `subscriptionStartDate`
+  (UTC → дата по Москве), дата погашения — `repaymentConditions` (base64 JSON),
+  `extra.status` → `SBER_STATUS_MAP`, `extra.type` → тип купона,
+  `extra.qualifiedFlag` → `is_qualified_only`; отсутствующие поля не выдумываются.
+- ✅ Профиль PDF `extraction/templates/sber.py` (`sber_decision`) и маркер
+  детектора «Информационной системе Сбера»/`dfa.sber.ru` (заголовок совпадает
+  с Атомайзом): раздел 1 без реквизитов оператора ПАО Сбербанк, «Цена
+  приобретения ЦФА Инвесторами…», оба варианта подписи «Срок/Дата выплаты
+  Суммы основного долга», ставка «…является фиксированной и составляет N %»,
+  таблица Приложения 1 на нескольких страницах с обрывом на Приложении 2/3,
+  флоатер «Ключевая ставка Банка России ± N%»; `qualified=None` — круг
+  инвесторов приходит из каталога (`qualifiedFlag`), boilerplate про
+  «квалифицированных инвесторов» ложного флага не включает.
+- ✅ Живой прогон: `sync-ois --source sber --limit 27` — **27 выпусков / 27 PDF**
+  (5 OPEN + 7 CREATED + 15 свежих RELEASED, 5 эмитентов, 1 снимок каталога в Raw),
+  `extract-pdfs --source sber` — **27/27 `complete`**, 82 `cashflows`, 0 ошибок;
+  повторный `sync-ois` — 0 скачиваний, 27 переиспользований, дублей 0
+  (после повторного синка нужен штатный повтор `extract-pdfs`, как для всех ОИС).
+  Примеры: ООО «СЕРВИС-ИНТЕГРАТОР» (ИНН 7729395092, fixed 18.00%, погашение
+  27.12.2027, gross XIRR 19.55%, спред к ОФЗ 496 б.п.), АО «РОСХИМ»
+  (ИНН 7716953328, fixed 17.00%, 14.06.2027, XIRR 18.39%, спред 396 б.п.),
+  АО «СБЕРБАНК КИБ» (ИНН 7710048970, fixed 14.40%, 12.01.2027, XIRR 15.39%,
+  спред 78 б.п.). `GET /api/v1/issues/{id}/simulation` — 10 000 сценариев
+  (promised 15.35%, expected 15.14%, PD 0.18%), метрики и риск-скоринг заполнены.
+- ✅ Миграция не понадобилась; фикстуры `sber_contract_list.json`,
+  `sber_contract_card.json`, `sber_decision_kib.txt`, `sber_decision_split.txt`
+  и 25 unit + 1 integration тестов; `ruff`/`mypy`/`pytest` — зелёные.
+
 ## 5. Живые данные (срез 2026-12-11)
 
 | Показатель | Значение | Источник |
@@ -860,6 +907,8 @@ Backend-строки — по прогону шага 3Б-2, frontend-строк
 | 2026-12-12 | **Шаг 3В-2 (frontend)**: перегенерированы TS-типы из готового `backend/openapi.json` (сам `openapi.json` не менялся), в `lib/api.ts` — `fetchIssueSimulation(issueId, {keyRateShiftBps, revenueShockPct})` с мягкой обработкой `422` (`{unavailable, code, message}` вместо исключения, страница не падает); на `/issues/[id]` после параметров и графика выплат — клиентский блок «Симуляция Монте-Карло (10 000 сценариев)»: 4 карточки (ожидаемая доходность рядом с обещанной и медианой, вероятность дефолта за срок выпуска, VaR 95% с красным/янтарным акцентом при уходе в минус, источник якоря PD `credit_rating`/`girbo_financials`/`sme_baseline` и recovery rate), слайдеры стресс-теста ставки (−500…+500 б.п., шаг 100) и выручки (−50…+20%, шаг 5%) с debounce 300 мс и кнопкой «Сбросить стресс-тест», SVG-гистограмма 14 корзин с подписями `bin_start…bin_end`, долями сценариев и цветовым разделением отрицательных/положительных доходностей, список драйверов риска с меткой по `impact`, компактная плашка недоступности с причиной из API без выдуманных цифр и графиков; `ui:check` 150/150 (24 новые проверки симуляции, стресс-теста и `422`-плашки), `tsc`/`eslint`/`next build` — зелёные; backend не менялся |
 | 2026-12-12 | **Шаг 3В-3 (backend)**: аналитические отчёты по выпускам на локальной LLM — `domain/analyst.py` (чистый домен: `AnalystFacts` — компактный снимок выпуска, эмитента, действующего рейтинга, мультипликаторов ГИР БО, оговорок PDF и симуляции; канонический JSON + SHA-256 `compute_facts_hash`; строгая схема `AnalystReportContent` — `verdict` attractive/neutral/cautious/high_risk, `verdict_label`, `summary`, 1–5 `pros`, 0–5 `red_flags`, 2–4 `checklist`; `parse_llm_report` вырезает ```json-обёртки, нормализует и валидирует поля; детерминированный `build_fallback_report` прямо называет отсутствие рейтинга, БФО и симуляции), `services/analyst.py` (сборка фактов из БД + `simulate_issue`; клиент Ollama `GET /api/tags` с автоопределением модели при пустом `OLLAMA_MODEL` — пропуск embed/nomic-embed/bge и coder-моделей при наличии альтернативы; `POST /api/chat` с `format=json`, `stream=false`, temperature 0.2, num_ctx 4096; любая ошибка сети/JSON → fallback), миграция `0007` и таблица `issue_reports` (`issue_id` FK CASCADE, `input_hash`, `prompt_version=v1`, `source` ollama/fallback, `model_name`, `report_json` JSONB, `generation_ms`, `created_at`; UNIQUE `(issue_id, input_hash, prompt_version)` + индексы `(issue_id)` и `(issue_id, created_at)`), настройки `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_TIMEOUT_SEC`, эндпоинты `GET /api/v1/issues/{issue_id}/report` — **только чтение кэша** без вызова модели (`status=missing|ready`, `report=null` при отсутствии, актуальный `input_hash`, `is_stale` при расхождении фактов, `cached`, `fallback_reason`) и `POST /api/v1/issues/{issue_id}/report/generate` (query `force`, `use_llm` — актуальный отчёт из кэша, upsert-перезапись `report_json`/`model_name`/`generation_ms`/`created_at` при `force=true`, детерминированный fallback с причиной и **без записи в БД** при сбое Ollama); в `issue_reports` кэшируются только успешные ответы Ollama (старые `fallback`-записи удалены из dev-БД), CLI `scripts.issue_reports` (`--limit`, `--force`, `--no-llm`, `--all-statuses`); `openapi.json` перегенерирован; миграция применена, `alembic check` — без дрейфа; живой прогон на dev-БД (issue #12, Токеон «ГТЛК-5»): `GET /report` → `status=missing` → `POST /report/generate` → `source=ollama`, модель `qwen2.5:3b`, `generation_ms=18619` → повторный `GET /report` → `status=ready`, `cached=true`, `is_stale=false` без вызова модели, `#999999` → 404 на обоих эндпоинтах; 13 интеграционных тестов отчётов (542 всего), ruff/format/mypy зелёные |
 | 2026-12-12 | **Шаг 3В-4 (frontend)**: перегенерированы TS-типы из готового `backend/openapi.json` (`openapi.json` не менялся), в `lib/api.ts` — `fetchIssueReport(issueId)` (только чтение кэша) и `generateIssueReport(issueId, {force, useLlm})` без клиентского таймаута (локальная Ollama отвечает 20–90 с); на `/issues/[id]` после симуляции Монте-Карло — клиентский блок «Аналитический отчёт (ИИ)» (`analyst-report-panel.tsx`): при открытии только `GET /report` (LLM не запускается автоматически), состояние `missing` с пояснением про однократную генерацию и кэш в БД и кнопками «Сгенерировать ИИ-отчёт» / «Быстрый разбор без LLM», pending-индикатор с блокировкой кнопок, готовый отчёт с цветным бейджем вердикта (`attractive`/`neutral`/`cautious`/`high_risk`), янтарной плашкой `is_stale` («Обновить отчёт»), информационной плашкой fallback с `fallback_reason` и кнопкой «Сгенерировать через LLM», резюме, списками pros / red_flags (заглушка «Явных красных флагов не выявлено») / checklist, футером (`Ollama · model` или «Алгоритмический разбор», «Из кэша» / «Сгенерировано сейчас», время генерации, дата ru-RU, «Перегенерировать») и `disclaimer`, аккуратным сообщением об ошибке сети/5xx с кнопкой повтора; `ui:check` 173/173 (23 новые проверки: missing → клик «Быстрый разбор без LLM» и сверка вердикта/резюме/списков/причины/disclaimer с API, а также кэшированный выпуск #12 `GTLK5` с меткой «Из кэша»), `tsc`/`eslint`/`next build` — зелёные; backend не менялся |
+| 2026-12-13 | **Этап 4А (backend)**: прямой коннектор **«Сбер (Цифровые активы)»** (`ingestion/ois/sber.py`, слаг `sber`, `MarketSource.OIS_SBER`) — внутренний JSON-API `dfa.sber.ru` (list только с валидными параметрами, шаблон `AddressedICO`, статусы `OPEN, CREATED, RELEASED`, `BURNED` опционально; карточка только при отсутствии реквизитов; PDF решения из `multipart/form-data` с проверкой `%PDF-`, фиксацией `.sig` в метаданных и идемпотентным сохранением в FileStorage; 400 `SCIDS_BCH_0002`/`SCIDS_VALIDATION_0006`/403 — пропуск без ретраев), профиль PDF `extraction/templates/sber.py` (`sber_decision`: реквизиты эмитента без оператора ПАО Сбербанк, обе подписи «Срок/Дата выплаты Суммы основного долга», ставка «…фиксированной и составляет N %», таблица Приложения 1 через страницы с обрывом на Приложении 2/3, флоатер «Ключевая ставка Банка России ± N%», `qualified=None`), маркер детектора Сбера (отличает от Атомайза с тем же заголовком), слаг в `sync-ois`/`extract-pdfs --source`; живой прогон — 27 выпусков / 27 PDF (5 эмитентов), `extract-pdfs` 27/27 `complete`, 82 `cashflows`, повторный `sync-ois` — 0 скачиваний и 0 дублей, примеры XIRR 15.39–19.55% (спред к ОФЗ 78–511 б.п.), симуляция 10 000 сценариев и риск-скоринг заполнены; миграция не понадобилась, 4 фикстуры + 26 тестов |
+
 
 
 

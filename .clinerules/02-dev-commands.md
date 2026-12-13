@@ -50,8 +50,8 @@ cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15
 повторный запуск не создаёт дублей и не перекачивает уже сохранённые PDF.
 
 `sync-ois` принимает и `-Source` — слаги площадок через запятую
-(`tokeon`, `cfahub`, `spbexchange`, `vtb`, `atomyze`; по умолчанию все
-подключённые):
+(`tokeon`, `cfahub`, `spbexchange`, `vtb`, `atomyze`, `uralsib`, `vtbcapital`,
+`lighthouse`, `mrz`, `madrigal`, `sber`; по умолчанию все подключённые):
 
 ```powershell
 ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
@@ -75,8 +75,8 @@ cd backend; uv run python -m scripts.extract_pdfs --limit 0 --force
 ```
 
 `--source` (слаги через запятую: `tokeon`, `cfahub`, `spbexchange`, `vtb`,
-`atomyze`, `uralsib`, `vtbcapital`, `lighthouse`) ограничивает прогон одной-двумя
-площадками — удобно при правке профиля
+`atomyze`, `uralsib`, `vtbcapital`, `lighthouse`, `mrz`, `madrigal`, `sber`)
+ограничивает прогон одной-двумя площадками — удобно при правке профиля
 `extraction/templates/<площадка>.py`:
 
 ```powershell

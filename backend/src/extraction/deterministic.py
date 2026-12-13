@@ -15,7 +15,9 @@
 * **Токеон** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ПРАВ» и «СПЕЦИАЛЬНЫЕ УСЛОВИЯ»;
 * **СПБ Биржа** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ № N»;
 * **ВТБ** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ <ID>»;
-* **Атомайз** — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ № N».
+* **Атомайз** — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ № N»;
+* **Сбер (Цифровые активы)** — тот же заголовок, что у Атомайза, но текст
+  говорит про «Информационную систему Сбера» и веб-портал ``dfa.sber.ru``.
 
 Экстрактор возвращает только найденные значения: если формулировка не
 распознана, поле остаётся ``None``, а валидатор домена переводит выпуск в
@@ -32,6 +34,7 @@ from extraction.templates.atomyze import TEMPLATE as TEMPLATE_ATOMYZE
 from extraction.templates.cfahub import TEMPLATE as TEMPLATE_CFAHUB
 from extraction.templates.common import BaseTermsProfile
 from extraction.templates.lighthouse import TEMPLATE as TEMPLATE_LIGHTHOUSE
+from extraction.templates.sber import TEMPLATE as TEMPLATE_SBER
 from extraction.templates.spbexchange import TEMPLATE as TEMPLATE_SPBEXCHANGE
 from extraction.templates.tokeon import TEMPLATE_DECISION as TEMPLATE_TOKEON
 from extraction.templates.tokeon import TEMPLATE_SPECIAL as TEMPLATE_TOKEON_SPECIAL
@@ -55,6 +58,9 @@ _VTB_MARKERS = ("втб капитал трейдинг", "банк втб", "vt
 #: ФИНАНСОВЫХ АКТИВОВ № N» (тот же заголовок у «Специальных условий» Токеона —
 #: они отсекаются раньше по маркеру «специальные условия»).
 _ATOMYZE_MARKERS = ("решение о выпуске долговых цифровых финансовых активов",)
+#: Сбер: заголовок совпадает с Атомайзом, площадка определяется по упоминанию
+#: «Информационной системы Сбера» и веб-портала ``dfa.sber.ru``.
+_SBER_MARKERS = ("информационной системе сбера", "dfa.sber.ru")
 
 
 def detect_template(document: PdfDocument) -> str:
@@ -84,6 +90,9 @@ def detect_template(document: PdfDocument) -> str:
         return TEMPLATE_LIGHTHOUSE
     if any(marker in head for marker in _VTB_MARKERS):
         return TEMPLATE_VTB
+    if any(marker in head for marker in _SBER_MARKERS):
+        # Тот же заголовок, что у Атомайза, но текст говорит про систему Сбера.
+        return TEMPLATE_SBER
     if any(marker in head for marker in _ATOMYZE_MARKERS):
         # Заголовок площадки — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ
         # АКТИВОВ», раздел 2 — «Сведения об Эмитенте», раздел 3 — «Сведения об
@@ -138,6 +147,7 @@ __all__ = [
     "TEMPLATE_ATOMYZE",
     "TEMPLATE_CFAHUB",
     "TEMPLATE_LIGHTHOUSE",
+    "TEMPLATE_SBER",
     "TEMPLATE_SPBEXCHANGE",
     "TEMPLATE_TOKEON",
     "TEMPLATE_TOKEON_SPECIAL",

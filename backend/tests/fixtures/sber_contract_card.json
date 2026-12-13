@@ -1,0 +1,35 @@
+{
+ "smartContract": {
+  "id": "2BEDAoibpbvChqXyZ",
+  "templateId": "AddressedICO",
+  "attributes": [
+   {"name": "hardcapSum", "typeId": "numeric", "value": "10000000"},
+   {"name": "softcapSum", "typeId": "numeric", "value": "100000"},
+   {"name": "investmentCoefficient", "typeId": "numeric", "value": "100000"},
+   {"name": "subscriptionStartDate", "typeId": "date", "value": "2026-12-11T03:00:00.000Z"}
+  ],
+  "extra": {
+   "status": "RELEASED",
+   "type": "CouponEarlyRepaymentFloatingRate",
+   "qualifiedFlag": "QUALIFIED",
+   "endorsement": {
+    "organization": {
+     "name": "ООО «ТЕСТ-ЭМИТЕНТ»",
+     "fullName": "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ «ТЕСТ-ЭМИТЕНТ»",
+     "inn": "7701234560",
+     "kpp": "770301001",
+     "ogrn": "1027700000008"
+    }
+   }
+  }
+ },
+ "tokenType": {
+  "meta": {
+   "description": [
+    {"name": "id", "typeId": "text", "value": "2BD2D64B"},
+    {"name": "shortDescription", "typeId": "text", "value": "Долговой ЦФА с плавающей ставкой"},
+    {"name": "repaymentConditions", "typeId": "text", "value": "[\"2027-06-11T08:00:00Z\",\"100000\"]"}
+   ]
+  }
+ }
+}

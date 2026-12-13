@@ -36,6 +36,10 @@ URALSIB_INTLIZ_D27 = "uralsib_decision_intliz_d27.txt"
 VTBCAPITAL_VTB11 = "vtbcapital_decision_vtb11.txt"
 LIGHTHOUSE_GRADIENT = "lighthouse_decision_gradient.txt"
 LIGHTHOUSE_VTBF = "lighthouse_decision_vtbf.txt"
+#: Обезличенные фрагменты PDF «Решения о выпуске» витрины Сбера (этап 4А):
+#: однопериодный график и таблица купонных периодов, разорванная страницей.
+SBER_DECISION_KIB = "sber_decision_kib.txt"
+SBER_DECISION_SPLIT = "sber_decision_split.txt"
 
 
 def load_pages(name: str) -> list[str]:
@@ -83,6 +87,8 @@ __all__ = [
     "LIGHTHOUSE_GRADIENT",
     "LIGHTHOUSE_VTBF",
     "PAGE_SEPARATOR",
+    "SBER_DECISION_KIB",
+    "SBER_DECISION_SPLIT",
     "SPBEXCHANGE_AKBF",
     "SPBEXCHANGE_URUS",
     "TOKEON_FLOATER",

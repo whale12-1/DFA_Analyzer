@@ -1,0 +1,72 @@
+{
+ "data": [
+  {
+   "smartContract": {
+    "id": "2Xxh1a1C5mY31NKhV3ggkCrCSkv6piY4qaQmTsMmmkGPgS3Ais",
+    "templateId": "AddressedICO",
+    "attributes": [
+     {"name": "hardcapSum", "typeId": "numeric", "value": "300000000"},
+     {"name": "softcapSum", "typeId": "numeric", "value": "1000"},
+     {"name": "investmentCoefficient", "typeId": "numeric", "value": "1000"},
+     {"name": "subscriptionStartDate", "typeId": "date", "value": "2026-12-11T12:30:00Z"},
+     {"name": "subscriptionEndDate", "typeId": "date", "value": "2026-12-18T12:00:00Z"}
+    ],
+    "extra": {
+     "status": "OPEN",
+     "type": "CouponEarlyRepaymentFixedRate",
+     "qualifiedFlag": "UNQUALIFIED_UNLIMIT",
+     "endorsement": {
+      "organization": {
+       "name": "АО «ТЕСТ-КИБ»",
+       "fullName": "АКЦИОНЕРНОЕ ОБЩЕСТВО «ТЕСТ-КИБ»",
+       "inn": "7701234560",
+       "kpp": "773601001",
+       "ogrn": "1157746000004"
+      }
+     }
+    }
+   },
+   "tokenType": {
+    "meta": {
+     "description": [
+      {"name": "id", "typeId": "text", "value": "036FBB6D"},
+      {"name": "shortDescription", "typeId": "text", "value": "Долговой ЦФА"},
+      {"name": "repaymentConditions", "typeId": "text", "value": "WyIyMDI3LTA2LTE4VDA4OjAwOjAwWiIsIjEwMDAiXQ=="}
+     ]
+    }
+   }
+  },
+  {
+   "smartContract": {
+    "id": "2BEDAoibpbvChqXyZ",
+    "templateId": "AddressedICO",
+    "attributes": [
+     {"name": "hardcapSum", "typeId": "numeric", "value": "10000000"},
+     {"name": "investmentCoefficient", "typeId": "numeric", "value": "100000"},
+     {"name": "subscriptionStartDate", "typeId": "date", "value": "2026-12-11T03:00:00Z"}
+    ],
+    "extra": {
+     "status": "RELEASED",
+     "type": "CouponEarlyRepaymentFloatingRate",
+     "qualifiedFlag": "QUALIFIED"
+    }
+   },
+   "tokenType": {
+    "meta": {
+     "description": [
+      {"name": "id", "typeId": "text", "value": "2BD2D64B"},
+      {"name": "repaymentConditions", "typeId": "text", "value": "[\"2027-06-11T08:00:00Z\",\"100000\"]"}
+     ]
+    }
+   }
+  }
+ ],
+ "metadata": {
+  "totalElements": 2,
+  "totalPages": 1,
+  "page": 0,
+  "size": 100,
+  "order": "DESC",
+  "sortBy": "SUBSCRIPTION_START_DATE"
+ }
+}
