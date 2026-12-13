@@ -153,6 +153,14 @@ class DfaIssue(TimestampMixin, Base):
         server_default=ExtractionStatus.COMPLETE.value,
         doc="Полнота данных: complete / needs_extraction / needs_review / failed",
     )
+    status: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        doc=(
+            "Нормализованный статус выпуска из каталога ОИС (open/created/released/"
+            "finished/burned/stopped/failed); NULL — источник не сообщил"
+        ),
+    )
     is_demo: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

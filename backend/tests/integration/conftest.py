@@ -198,6 +198,7 @@ class DbFactory:
         cashflows: tuple[tuple[date, Decimal, FlowType], ...] = (),
         issuer_name: str | None = None,
         is_demo: bool = True,
+        status: str | None = None,
     ) -> DfaIssue:
         """Создать выпуск ЦФА (при необходимости — с графиком выплат)."""
         issue = DfaIssue(
@@ -217,6 +218,7 @@ class DbFactory:
             is_qualified_only=False,
             has_call_option=False,
             validation_status=ValidationStatus.VALIDATED,
+            status=status,
             is_demo=is_demo,
         )
         session.add(issue)

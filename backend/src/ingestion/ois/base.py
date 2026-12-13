@@ -156,17 +156,22 @@ class BaseOisConnector(abc.ABC):
     slug: ClassVar[str]
     #: Вежливая пауза между запросами к публичному API ОИС, секунды.
     request_pause_seconds: ClassVar[float] = 0.2
+    #: Коннектор понимает отсечку по дате `--since` (иначе параметр не передаётся).
+    supports_since: ClassVar[bool] = False
 
     def __init__(
         self,
         *,
         client: MarketHttpClient,
         request_pause_seconds: float | None = None,
+        since: date | None = None,
     ) -> None:
         self._client = client
         self._pause_seconds = (
             self.request_pause_seconds if request_pause_seconds is None else request_pause_seconds
         )
+        #: Нижняя граница отсечки ``--since`` (``None`` — без ограничения).
+        self._since = since
 
     @abc.abstractmethod
     async def fetch_catalog(self, *, limit: int) -> OisCatalog:

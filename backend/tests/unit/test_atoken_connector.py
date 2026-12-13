@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import zipfile
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
@@ -300,6 +301,7 @@ async def test_fetch_document_unpacks_pdf_and_records_signatures(tmp_path: Path)
     assert payload["archive_size_bytes"] > 0
     assert payload["file_name"].endswith(".pdf")
     stored = await storage.read(document.storage_path)
+
     assert stored == PDF_BYTES
 
 
@@ -367,4 +369,114 @@ async def test_fetch_document_skips_issue_without_url(tmp_path: Path) -> None:
     )
 
     assert result is None
+    assert client.byte_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Отсечка `--since` (этап 4В)
+# ---------------------------------------------------------------------------
+def _dated_issue(post_date: str) -> RawOisIssue:
+    """Документ в ленте с известной датой поста (для проверки отсечки)."""
+    return RawOisIssue(
+        ois_name="А-Токен (Альфа-Банк)",
+        external_id="ALFF-1-DTPB-122026-00014",
+        title="Старый выпуск",
+        pdf_url=ALFF_URL,
+        payload={"telegram_post_date": post_date},
+    )
+
+
+class _ExistingSession:
+    """Сессия без БД: у выпуска уже есть сохранённый PDF."""
+
+    def __init__(self, document: Any) -> None:
+        self._document = document
+
+    async def scalar(self, *args: object, **kwargs: object) -> Any:
+        return self._document
+
+
+class _ExistingStorage:
+    """Хранилище без файлов: «файл уже сохранён»."""
+
+    async def exists(self, path: str) -> bool:
+        return True
+
+
+class _StoredDoc:
+    """Минимальный RawDocument для проверки переиспользования."""
+
+    def __init__(self) -> None:
+        self.id = 7
+        self.sha256 = "abcdef1234567890"
+        self.storage_path = "raw/ois_atoken/ab/abcdef1234567890.pdf"
+
+
+async def test_fetch_catalog_since_pages_deeper_and_stops_by_date() -> None:
+    older = f"""
+    <div class="tgme_widget_message" data-post="CFA_RF/2067">
+      <div class="tgme_widget_message_text">
+        <b>А-Токен</b> — 1 выпуск<br/><blockquote>
+        АО "Группа компаний «ЕКС"<br/>Размещение: 03.11.2026–09.11.2026<br/>
+        Hardcap: 500 000 000 ₽<br/>Ставка 15%, погашение 09.06.2027<br/>
+        <a href="{EKS_URL}">Решение о выпуске</a>
+        </blockquote>
+      </div>
+      <time datetime="2026-11-08T18:56:24+00:00"></time>
+    </div>
+    """
+    client = StubClient(pages={None: _page(), 2095: older})
+    # max_pages=1 без отсечки остановил бы обход на первой странице; `since`
+    # разрешает листать глубже, а дата поста 2026-11-08 (< 2026-11-15) — стоп.
+    connector = _connector(client, max_pages=1, since=date(2026, 11, 15))
+
+    catalog = await connector.fetch_catalog(limit=0)
+
+    assert client.text_calls == [TELEGRAM_WEB_URL, f"{TELEGRAM_WEB_URL}?before=2095"]
+    assert catalog.payload["pages_fetched"] == 2
+    assert "EKS-1-DTPB-122026-00005" in [issue.external_id for issue in catalog.issues]
+
+
+async def test_fetch_document_skips_old_zip_with_since(tmp_path: Path) -> None:
+    client = StubClient(pages={}, files={ALFF_URL: _decision_zip()})
+    connector = _connector(client, since=date(2026, 6, 1))
+
+    result = await connector.fetch_document(
+        cast(AsyncSession, EmptySession()),
+        LocalFileStorage(tmp_path),
+        issue=_dated_issue("2026-01-05T00:00:00+00:00"),
+    )
+
+    # Архив старше отсечки не скачивается (8–33 МБ экономии), сохранённого нет.
+    assert result is None
+    assert client.byte_calls == []
+
+
+async def test_fetch_document_downloads_recent_zip_with_since(tmp_path: Path) -> None:
+    client = StubClient(pages={}, files={ALFF_URL: _decision_zip()})
+    connector = _connector(client, since=date(2026, 6, 1))
+
+    result = await connector.fetch_document(
+        cast(AsyncSession, EmptySession()),
+        LocalFileStorage(tmp_path),
+        issue=_dated_issue("2026-12-07T07:32:24+00:00"),
+    )
+
+    assert result is not None
+    assert client.byte_calls == [ALFF_URL]
+
+
+async def test_fetch_document_reuses_stored_old_zip_with_since() -> None:
+    client = StubClient(pages={}, files={ALFF_URL: _decision_zip()})
+    connector = _connector(client, since=date(2026, 6, 1))
+
+    result = await connector.fetch_document(
+        cast(AsyncSession, _ExistingSession(_StoredDoc())),
+        cast(FileStorage, _ExistingStorage()),
+        issue=_dated_issue("2026-01-05T00:00:00+00:00"),
+    )
+
+    # Старый документ уже в FileStorage — переиспользуется без перекачки.
+    assert result is not None
+    assert result.reused is True
     assert client.byte_calls == []

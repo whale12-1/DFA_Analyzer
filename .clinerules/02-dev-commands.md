@@ -65,6 +65,21 @@ cd backend; uv run python -m scripts.sync_ois --source spbexchange,vtb --limit 1
 PDF (SHA-256 от распакованного файла); снимок HTML-страницы — один файл на
 площадку в сутки.
 
+`sync-ois` принимает и `--since YYYY-MM-DD` — управляемую отсечку по датам для
+площадок, которые её поддерживают (`sber`, `atoken`; остальные коннекторы параметр
+игнорируют). У Сбера `CREATED`/`OPEN` забираются целиком, а `RELEASED` (каталог
+отсортирован по дате размещения DESC) перестаёт листаться на
+`subscriptionStartDate < since`, и PDF погашенных до `since` выпусков не
+скачивается. У А-Токена лента листается глубже (до 40 страниц), обход
+останавливается на `telegram_post_date < since`, а ZIP старше `since` не
+скачиваются (уже сохранённые в `FileStorage` переиспользуются):
+
+```powershell
+cd backend; uv run python -m scripts.sync_ois --source sber --since 2026-06-01 --limit 0
+cd backend; uv run python -m scripts.sync_ois --source atoken --since 2026-06-01 --limit 0
+```
+
+
 `extract-pdfs` — **локальный детерминированный разбор PDF** (PyMuPDF, без сети и
 LLM): принимает `-Limit N` (`0` по умолчанию — все выпуски с документом) и
 `-Force` (переразобрать и `complete`-выпуски, полезно после правки правил).

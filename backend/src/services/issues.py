@@ -26,24 +26,36 @@ SortField = Literal[
     "net_xirr_13",
     "spread_to_ofz_bps",
     "spread_to_moex_bps",
+    "placement_date",
     "maturity_date",
     "risk_level",
 ]
 SortOrder = Literal["asc", "desc"]
 #: Источник данных скринера: всё, только живые ОИС или только демо-seed.
 DataScope = Literal["all", "live", "demo"]
+#: Жизненный цикл выпуска для скринера (по датам/статусу источника).
+Lifecycle = Literal["all", "active", "upcoming", "matured"]
 
 DATA_SCOPES: tuple[DataScope, ...] = ("all", "live", "demo")
+LIFECYCLES: tuple[Lifecycle, ...] = ("all", "active", "upcoming", "matured")
 
 SORT_FIELDS: tuple[SortField, ...] = (
     "gross_xirr",
     "net_xirr_13",
     "spread_to_ofz_bps",
     "spread_to_moex_bps",
+    "placement_date",
     "maturity_date",
     "risk_level",
 )
 DEFAULT_SORT: SortField = "net_xirr_13"
+
+#: Статусы площадки, означающие погашение/невыход выпуска (для `lifecycle`).
+MATURED_STATUSES: tuple[str, ...] = ("burned", "matured", "finished")
+#: Статусы, при которых выпуск ещё не завершён (для `lifecycle=active`).
+ACTIVE_EXCLUDED_STATUSES: tuple[str, ...] = ("burned", "matured", "failed")
+#: Статусы будущих/открытых размещений (для `lifecycle=upcoming`).
+UPCOMING_STATUSES: tuple[str, ...] = ("created", "open")
 
 #: Числовой вес уровня риска для SQL-сортировки (low < medium < high).
 #: У выпуска без связанного эмитента риск неизвестен → NULL (уходит в конец).
@@ -66,10 +78,19 @@ class IssueFilters:
     search: str | None = None
     data_scope: DataScope = "all"
     extraction_status: ExtractionStatus | None = None
+    #: Диапазон дат размещения (включительно; ``None`` — без границы).
+    placement_from: date | None = None
+    placement_to: date | None = None
+    #: Диапазон дат погашения (включительно; ``None`` — без границы).
+    maturity_from: date | None = None
+    maturity_to: date | None = None
+    #: Жизненный цикл выпуска; ``None`` — текущее поведение (см. ``only_active``).
+    lifecycle: Lifecycle | None = None
     #: Скринер по умолчанию показывает только действующие выпуски: погашенные
-    #: (``maturity_date < today``) скрываются, но из БД не удаляются.
+    #: (``maturity_date < today``) скрываются, но из БД не удаляются. Применяется
+    #: только когда ``lifecycle`` не задан (жизненный цикл имеет приоритет).
     only_active: bool = True
-    #: Опорная дата для ``only_active`` (по умолчанию — сегодня по Москве).
+    #: Опорная дата для ``only_active``/``lifecycle`` (по умолчанию — сегодня по Москве).
     today: date | None = None
 
 
@@ -135,11 +156,48 @@ def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) ->
         stmt = stmt.where(Issuer.risk_level == filters.risk_level)
     if filters.available_to_non_qualified is not None:
         stmt = stmt.where(DfaIssue.is_qualified_only.is_(not filters.available_to_non_qualified))
-    if filters.only_active:
-        today = filters.today or moscow_today()
-        # Выпуск без даты погашения не считается погашенным: дата могла не
-        # извлечься из PDF, и скрывать его из скринера нельзя.
-        stmt = stmt.where(or_(DfaIssue.maturity_date.is_(None), DfaIssue.maturity_date >= today))
+    if filters.placement_from is not None:
+        stmt = stmt.where(DfaIssue.placement_date >= filters.placement_from)
+    if filters.placement_to is not None:
+        stmt = stmt.where(DfaIssue.placement_date <= filters.placement_to)
+    if filters.maturity_from is not None:
+        stmt = stmt.where(DfaIssue.maturity_date >= filters.maturity_from)
+    if filters.maturity_to is not None:
+        stmt = stmt.where(DfaIssue.maturity_date <= filters.maturity_to)
+    today = filters.today or moscow_today()
+    if filters.lifecycle is None:
+        if filters.only_active:
+            # Выпуск без даты погашения не считается погашенным: дата могла не
+            # извлечься из PDF, и скрывать его из скринера нельзя.
+            stmt = stmt.where(
+                or_(DfaIssue.maturity_date.is_(None), DfaIssue.maturity_date >= today)
+            )
+    elif filters.lifecycle == "upcoming":
+        # Будущие и открытые размещения: статус источника или дата начала в будущем.
+        stmt = stmt.where(
+            or_(
+                DfaIssue.status.in_(UPCOMING_STATUSES),
+                DfaIssue.placement_date > today,
+            )
+        )
+    elif filters.lifecycle == "active":
+        # Действующие не погашенные выпуски: дата погашения не в прошлом и статус
+        # не говорит о погашении/срыве размещения (NULL — источник не сообщил).
+        stmt = stmt.where(
+            or_(DfaIssue.maturity_date.is_(None), DfaIssue.maturity_date >= today),
+            or_(
+                DfaIssue.status.is_(None),
+                DfaIssue.status.notin_(ACTIVE_EXCLUDED_STATUSES),
+            ),
+        )
+    elif filters.lifecycle == "matured":
+        # Погашенные: дата погашения в прошлом или статус источника об этом.
+        stmt = stmt.where(
+            or_(
+                DfaIssue.maturity_date < today,
+                DfaIssue.status.in_(MATURED_STATUSES),
+            )
+        )
     if filters.search:
         pattern = f"%{filters.search.strip().lower()}%"
         stmt = stmt.where(
@@ -165,6 +223,8 @@ def sort_expression(sort_by: SortField) -> Any:
         return IssueMetrics.spread_to_ofz_bps
     if sort_by == "spread_to_moex_bps":
         return IssueMetrics.spread_to_moex_bps
+    if sort_by == "placement_date":
+        return DfaIssue.placement_date
     if sort_by == "maturity_date":
         return DfaIssue.maturity_date
     return RISK_SEVERITY

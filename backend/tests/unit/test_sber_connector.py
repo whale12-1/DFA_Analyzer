@@ -408,3 +408,122 @@ async def test_fetch_document_skips_multipart_without_pdf_part() -> None:
     )
 
     assert result is None
+
+
+# ---------------------------------------------------------------------------
+# Отсечка `--since` (этап 4В)
+# ---------------------------------------------------------------------------
+def _catalog_item(
+    contract_id: str,
+    *,
+    status: str = "RELEASED",
+    start: str | None = None,
+    maturity: str | None = None,
+) -> dict[str, Any]:
+    """Элемент каталога с заданными датой размещения/погашения и статусом."""
+    attributes: list[dict[str, str]] = []
+    if start is not None:
+        attributes.append({"name": "subscriptionStartDate", "value": start})
+    description: list[dict[str, str]] = []
+    if maturity is not None:
+        encoded = base64.b64encode(json.dumps([maturity, "1000"]).encode()).decode()
+        description.append({"name": "repaymentConditions", "value": encoded})
+    return {
+        "smartContract": {
+            "id": contract_id,
+            "attributes": attributes,
+            "extra": {
+                "status": status,
+                "type": "AddressedICO",
+                "qualifiedFlag": "UNQUALIFIED",
+                "endorsement": {"organization": {"name": "АО «ТЕСТ»", "inn": "7701234560"}},
+            },
+        },
+        "tokenType": {"meta": {"description": description, "id": contract_id[:8]}},
+    }
+
+
+async def test_fetch_catalog_released_stops_pagination_at_since() -> None:
+    page_one = {
+        "data": [
+            _catalog_item("REL-SEP", status="RELEASED", start="2026-09-01T00:00:00Z"),
+            _catalog_item("REL-JUL", status="RELEASED", start="2026-07-01T00:00:00Z"),
+        ],
+        "metadata": {"totalPages": 2},
+    }
+    page_two = {
+        "data": [
+            _catalog_item("REL-MAY", status="RELEASED", start="2026-05-01T00:00:00Z"),
+            _catalog_item("REL-APR", status="RELEASED", start="2026-04-01T00:00:00Z"),
+        ],
+        "metadata": {"totalPages": 2},
+    }
+    client = StubClient(pages={"RELEASED": [page_one, page_two]})
+    connector = _connector(client, statuses=("RELEASED",), since=date(2026, 6, 1))
+
+    catalog = await connector.fetch_catalog(limit=0)
+
+    # Каталог отсортирован по дате размещения DESC: как только встретили выпуск
+    # старше since, пагинация останавливается, а старые выпуски не собираются.
+    assert [issue.external_id for issue in catalog.issues] == ["REL-SEP", "REL-JUL"]
+    assert [call["page"] for call in client.list_calls] == ["0", "1"]
+
+
+async def test_fetch_catalog_open_ignores_since() -> None:
+    page = {
+        "data": [_catalog_item("OPEN-OLD", status="OPEN", start="2026-01-10T00:00:00Z")],
+        "metadata": {"totalPages": 1},
+    }
+    client = StubClient(pages={"OPEN": [page]})
+    connector = _connector(client, statuses=("OPEN",), since=date(2026, 6, 1))
+
+    catalog = await connector.fetch_catalog(limit=0)
+
+    # Открытые/созданные размещения забираются целиком независимо от отсечки.
+    assert [issue.external_id for issue in catalog.issues] == ["OPEN-OLD"]
+
+
+async def test_fetch_document_skips_matured_before_since() -> None:
+    client = StubClient(pages={})
+    connector = _connector(client, since=date(2026, 6, 1))
+    issue = RawOisIssue(
+        ois_name="Сбер (Цифровые активы)",
+        external_id="OLD-MATURED",
+        title="Погашенный выпуск",
+        pdf_url=f"{DECISION_URL}?smartContractId=OLD-MATURED",
+        maturity_date=date(2025, 1, 1),
+    )
+
+    result = await connector.fetch_document(
+        cast(AsyncSession, _EmptySession()),
+        cast(FileStorage, None),
+        issue=issue,
+    )
+
+    # Погашенный до отсечки выпуск не тянет PDF вовсе.
+    assert result is None
+    assert client.decision_calls == 0
+
+
+async def test_fetch_document_without_since_still_downloads_matured() -> None:
+    body = json.dumps({"errorCode": "SCIDS_BCH_0002"}).encode()
+    response = httpx.Response(400, headers={"content-type": "application/json"}, content=body)
+    client = StubClient(pages={}, decision=response)
+    connector = _connector(client)  # since=None
+    issue = RawOisIssue(
+        ois_name="Сбер (Цифровые активы)",
+        external_id="OLD-MATURED",
+        title="Погашенный выпуск",
+        pdf_url=f"{DECISION_URL}?smartContractId=OLD-MATURED",
+        maturity_date=date(2025, 1, 1),
+    )
+
+    result = await connector.fetch_document(
+        cast(AsyncSession, _EmptySession()),
+        cast(FileStorage, None),
+        issue=issue,
+    )
+
+    # Без отсечки поведение прежнее: документ запрашивается (здесь — недоступен).
+    assert result is None
+    assert client.decision_calls == 1

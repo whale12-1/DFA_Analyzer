@@ -347,6 +347,7 @@ async def normalize_and_upsert(
                 has_call_option=item.has_call_option,
                 validation_status=status,
                 extraction_status=item.extraction_status,
+                status=raw.status,
                 source_url=raw.source_url,
                 document_raw_id=document_id,
                 is_demo=False,
@@ -371,6 +372,7 @@ async def normalize_and_upsert(
             issue.has_call_option = item.has_call_option
             issue.validation_status = status
             issue.extraction_status = item.extraction_status
+            issue.status = raw.status or issue.status
             issue.source_url = raw.source_url
             issue.is_demo = False
             if document_id is not None:

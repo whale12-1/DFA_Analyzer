@@ -39,6 +39,7 @@ import argparse
 import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from functools import partial
 
 import structlog
@@ -99,6 +100,7 @@ async def run_sync_ois(
     *,
     limit: int = DEFAULT_LIMIT,
     sources: Sequence[str] = (),
+    since: date | None = None,
 ) -> SyncOisReport:
     """Полный прогон: каталоги ОИС, PDF, связывание ИНН и пересчёт метрик.
 
@@ -106,6 +108,9 @@ async def run_sync_ois(
         ``vtb``, ``atomyze``, ``uralsib``, ``vtbcapital``, ``lighthouse``,
         ``mrz``, ``madrigal``, ``sber``, ``atoken``); пустой список — все
         подключённые.
+    :param since: нижняя граница отсечки «свежих» выпусков для площадок,
+        которые её поддерживают (``sber``, ``atoken``); остальные коннекторы
+        параметр игнорируют. ``None`` — без ограничения.
     :raises ValueError: запрошена неизвестная площадка.
     """
     app_settings = settings or get_settings()
@@ -153,10 +158,17 @@ async def run_sync_ois(
     try:
         async with client:
             for connector_type in connector_types:
-                connector = connector_type(
-                    client=client,
-                    request_pause_seconds=app_settings.ois_request_pause_seconds,
-                )
+                if connector_type.supports_since:
+                    connector = connector_type(
+                        client=client,
+                        request_pause_seconds=app_settings.ois_request_pause_seconds,
+                        since=since,
+                    )
+                else:
+                    connector = connector_type(
+                        client=client,
+                        request_pause_seconds=app_settings.ois_request_pause_seconds,
+                    )
                 steps.append(
                     await run_sync_step(
                         factory,
@@ -184,8 +196,22 @@ async def run_sync_ois(
         issuers_linked=details["issuers_linked"],
         metrics_written=details["metrics_written"],
     )
-    logger.info("sync_ois_finished", ok=report.ok, limit=limit)
+    logger.info(
+        "sync_ois_finished",
+        ok=report.ok,
+        limit=limit,
+        since=since.isoformat() if since is not None else None,
+    )
     return report
+
+
+def parse_since(value: str) -> date:
+    """Разобрать ``--since YYYY-MM-DD`` (ошибка формата — понятное сообщение)."""
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        msg = f"ожидалась дата в формате YYYY-MM-DD, получено {value!r}"
+        raise argparse.ArgumentTypeError(msg) from exc
 
 
 def main() -> None:
@@ -208,12 +234,23 @@ def main() -> None:
             f"(по умолчанию все подключённые: {AVAILABLE_SOURCES})"
         ),
     )
+    parser.add_argument(
+        "--since",
+        type=parse_since,
+        default=None,
+        help=(
+            "Нижняя граница даты (YYYY-MM-DD): sber/atoken не тянут размещения/PDF "
+            "старше неё. Остальные площадки параметр игнорируют"
+        ),
+    )
     args = parser.parse_args()
     sources: tuple[str, ...] = tuple(
         part.strip() for part in str(args.source).split(",") if part.strip()
     )
     try:
-        report = asyncio.run(run_sync_ois(limit=max(0, args.limit), sources=sources))
+        report = asyncio.run(
+            run_sync_ois(limit=max(0, args.limit), sources=sources, since=args.since)
+        )
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print("Синхронизация ОИС DFA Analyzer:")

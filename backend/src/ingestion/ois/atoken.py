@@ -32,7 +32,7 @@ import asyncio
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import PurePosixPath
 from typing import Any, ClassVar, Final
 from urllib.parse import unquote, urlsplit
@@ -70,6 +70,9 @@ DOCUMENT_HOST: Final = "alfabank.servicecdn.ru"
 DOCUMENT_SUFFIXES: Final[tuple[str, ...]] = (".zip", ".pdf")
 #: Предел просмотра ленты за прогон (≈20 постов на страницу).
 MAX_PAGES: Final = 8
+#: При заданной отсечке ``--since`` лента листается глубже — до 40 страниц:
+#: старые выпуски встречаются редко, а остановка идёт по дате поста.
+SINCE_MAX_PAGES: Final = 40
 #: Вежливая пауза между страницами Telegram, секунды.
 TELEGRAM_PAGE_PAUSE_SECONDS: Final = 0.5
 #: Не более стольких одновременных загрузок документов с `alfabank.servicecdn.ru`.
@@ -162,11 +165,18 @@ class TelegramPage:
 
     post_ids: tuple[int, ...]
     documents: tuple[AtokenDocument, ...]
+    #: Даты постов страницы (для остановки обхода по отсечке ``--since``).
+    post_dates: tuple[datetime, ...] = ()
 
     @property
     def min_post_id(self) -> int | None:
         """Самый старый пост страницы — курсор ``?before=`` следующей страницы."""
         return min(self.post_ids) if self.post_ids else None
+
+    @property
+    def oldest_post_date(self) -> datetime | None:
+        """Дата самого старого поста страницы (``None`` — даты не распознаны)."""
+        return min(self.post_dates) if self.post_dates else None
 
 
 def telegram_page_url(before: int | None = None) -> str:
@@ -281,6 +291,7 @@ def parse_telegram_page(html: str) -> TelegramPage:
     """
     soup = BeautifulSoup(html, "lxml")
     post_ids: list[int] = []
+    post_dates: list[datetime] = []
     documents: list[AtokenDocument] = []
     seen: set[str] = set()
 
@@ -299,6 +310,8 @@ def parse_telegram_page(html: str) -> TelegramPage:
                     post_date = ensure_utc(datetime.fromisoformat(raw_date))
                 except ValueError:
                     post_date = None
+        if post_date is not None:
+            post_dates.append(post_date)
 
         for anchor in message.select("a[href]"):
             href = anchor.get("href")
@@ -331,7 +344,11 @@ def parse_telegram_page(html: str) -> TelegramPage:
                 )
             )
 
-    return TelegramPage(post_ids=tuple(post_ids), documents=tuple(documents))
+    return TelegramPage(
+        post_ids=tuple(post_ids),
+        documents=tuple(documents),
+        post_dates=tuple(post_dates),
+    )
 
 
 class AtokenConnector(BaseOisConnector):
@@ -341,6 +358,7 @@ class AtokenConnector(BaseOisConnector):
     source: ClassVar[str] = "ois_atoken"
     slug: ClassVar[str] = "atoken"
     request_pause_seconds: ClassVar[float] = 0.3
+    supports_since: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -349,13 +367,23 @@ class AtokenConnector(BaseOisConnector):
         request_pause_seconds: float | None = None,
         telegram_page_pause_seconds: float = TELEGRAM_PAGE_PAUSE_SECONDS,
         max_pages: int = MAX_PAGES,
+        since: date | None = None,
     ) -> None:
         """Создать коннектор.
 
         :param telegram_page_pause_seconds: пауза между страницами `t.me`.
         :param max_pages: предел страниц ленты за прогон (минимум 1).
+        :param since: нижняя граница отсечки (``None`` — без ограничения). При
+            заданной отсечке лента листается глубже (:data:`SINCE_MAX_PAGES`),
+            обход останавливается, когда дата поста становится раньше ``since``,
+            а ZIP/PDF старше ``since`` не скачиваются (сохранённые в
+            ``FileStorage`` — по-прежнему переиспользуются).
         """
-        super().__init__(client=client, request_pause_seconds=request_pause_seconds)
+        super().__init__(
+            client=client,
+            request_pause_seconds=request_pause_seconds,
+            since=since,
+        )
         self._telegram_pause = max(0.0, telegram_page_pause_seconds)
         self._max_pages = max(1, max_pages)
         self._downloads = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
@@ -371,9 +399,11 @@ class AtokenConnector(BaseOisConnector):
     async def fetch_catalog(self, *, limit: int) -> OisCatalog:
         """Собрать документы А-Токена из ленты (не более ``limit`` выпусков).
 
-        ``limit <= 0`` — просмотреть до :data:`MAX_PAGES` страниц целиком.
-        Остановка раньше срока — когда уникальных документов уже достаточно:
-        лента большая, а ранние страницы содержат самые свежие выпуски.
+        ``limit <= 0`` — просмотреть до :data:`MAX_PAGES` страниц целиком (или
+        до :data:`SINCE_MAX_PAGES` при заданной отсечке ``since``). Остановка
+        раньше срока — когда уникальных документов уже достаточно (лента большая,
+        а ранние страницы содержат самые свежие выпуски) или когда дата самого
+        старого поста страницы становится раньше ``since``.
         """
         documents: list[AtokenDocument] = []
         seen: set[str] = set()
@@ -381,8 +411,11 @@ class AtokenConnector(BaseOisConnector):
         posts_total = 0
         pages_fetched = 0
         before: int | None = None
+        max_pages = (
+            max(self._max_pages, SINCE_MAX_PAGES) if self._since is not None else self._max_pages
+        )
 
-        while pages_fetched < self._max_pages:
+        while pages_fetched < max_pages:
             if pages_fetched:
                 await asyncio.sleep(self._telegram_pause)
             page = await self._fetch_page(before)
@@ -400,6 +433,15 @@ class AtokenConnector(BaseOisConnector):
                 documents.append(document)
 
             if limit > 0 and len(documents) >= limit:
+                break
+            oldest = page.oldest_post_date
+            if self._since is not None and oldest is not None and oldest.date() < self._since:
+                logger.info(
+                    "ois_atoken_since_reached",
+                    pages_fetched=pages_fetched,
+                    oldest_post_date=oldest.date().isoformat(),
+                    since=self._since.isoformat(),
+                )
                 break
             next_before = page.min_post_id
             if next_before is None or next_before == before:
@@ -505,7 +547,23 @@ class AtokenConnector(BaseOisConnector):
 
         404/403, битый ZIP, архив без PDF или превышение лимита логируются как
         пропуск: выпуск остаётся в каталоге без документа (`needs_extraction`).
+
+        При заданной отсечке ``since`` архив/PDF старше этой даты не скачивается
+        (ZIP весит 8–33 МБ): если документ уже сохранён в ``FileStorage``, он
+        переиспользуется без повторной загрузки, иначе выпуск остаётся без
+        документа до прогона без отсечки.
         """
+        if self._document_before_since(issue):
+            existing = await self._reuse_document(session, storage, issue=issue)
+            logger.info(
+                "ois_atoken_document_skipped_since",
+                external_id=issue.external_id,
+                post_date=issue.payload.get("telegram_post_date")
+                if isinstance(issue.payload, dict)
+                else None,
+                reused=existing is not None,
+            )
+            return existing
         try:
             return await super().fetch_document(session, storage, issue=issue)
         except (
@@ -524,6 +582,20 @@ class AtokenConnector(BaseOisConnector):
             )
             return None
 
+    def _document_before_since(self, issue: RawOisIssue) -> bool:
+        """Документ опубликован раньше отсечки ``since`` (``False`` — не раньше)."""
+        if self._since is None:
+            return False
+        payload = issue.payload if isinstance(issue.payload, dict) else {}
+        raw = payload.get("telegram_post_date")
+        if not isinstance(raw, str) or not raw.strip():
+            return False
+        try:
+            moment = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        return moment.date() < self._since
+
 
 __all__ = [
     "DOCUMENT_HOST",
@@ -531,6 +603,7 @@ __all__ = [
     "MAX_ARCHIVE_BYTES",
     "MAX_CONCURRENT_DOWNLOADS",
     "MAX_PAGES",
+    "SINCE_MAX_PAGES",
     "TELEGRAM_CHANNEL",
     "TELEGRAM_PAGE_PAUSE_SECONDS",
     "TELEGRAM_POST_URL",

@@ -516,6 +516,7 @@ class SberConnector(BaseOisConnector):
     source: ClassVar[str] = "ois_sber"
     slug: ClassVar[str] = "sber"
     request_pause_seconds: ClassVar[float] = 0.3
+    supports_since: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -524,6 +525,7 @@ class SberConnector(BaseOisConnector):
         request_pause_seconds: float | None = None,
         statuses: Sequence[str] | None = None,
         template_ids: Sequence[str] | None = None,
+        since: date | None = None,
     ) -> None:
         """Создать коннектор.
 
@@ -531,8 +533,17 @@ class SberConnector(BaseOisConnector):
             :data:`DEFAULT_STATUSES`; например ``("OPEN", "CREATED", "RELEASED",
             "BURNED")``).
         :param template_ids: шаблоны выпусков (по умолчанию ``AddressedICO``).
+        :param since: нижняя граница отсечки «свежих» выпусков (``None`` — без
+            ограничения). Для ``RELEASED`` (каталог отсортирован по дате начала
+            размещения по убыванию) пагинация останавливается, как только
+            ``subscriptionStartDate < since``; выпуски ``CREATED``/``OPEN``
+            забираются целиком независимо от отсечки.
         """
-        super().__init__(client=client, request_pause_seconds=request_pause_seconds)
+        super().__init__(
+            client=client,
+            request_pause_seconds=request_pause_seconds,
+            since=since,
+        )
         chosen = tuple(status.strip().upper() for status in (statuses or DEFAULT_STATUSES))
         self._statuses = tuple(dict.fromkeys(status for status in chosen if status))
         templates = tuple(template.strip() for template in (template_ids or DEFAULT_TEMPLATE_IDS))
@@ -585,8 +596,15 @@ class SberConnector(BaseOisConnector):
         collected: list[SberContract],
         seen: set[str],
     ) -> int:
-        """Собрать страницы одного статуса, вернуть число запрошенных страниц."""
+        """Собрать страницы одного статуса, вернуть число запрошенных страниц.
+
+        Для ``RELEASED`` при заданной отсечке ``since`` пагинация и сбор
+        останавливаются на первом выпуске с ``placement_date < since``: каталог
+        отсортирован по ``SUBSCRIPTION_START_DATE DESC``, поэтому все следующие
+        записи тоже старше отсечки. ``CREATED``/``OPEN`` забираются целиком.
+        """
         page_size = page_size_for(limit)
+        apply_since = self._since is not None and status.strip().upper() == "RELEASED"
         page = 0
         pages_fetched = 0
         while True:
@@ -607,14 +625,27 @@ class SberConnector(BaseOisConnector):
             total_pages = total_pages if isinstance(total_pages, int) else 0
             pages_fetched += 1
 
+            hit_since = False
             for item in data:
                 contract = parse_contract(item)
                 if contract is None or contract.external_id in seen:
                     continue
+                if (
+                    apply_since
+                    and self._since is not None
+                    and contract.placement_date is not None
+                    and contract.placement_date < self._since
+                ):
+                    # Свежие уже собраны: дальше каталог уходит в прошлое.
+                    hit_since = True
+                    break
                 seen.add(contract.external_id)
                 collected.append(contract)
 
             page += 1
+            if hit_since:
+                logger.info("ois_sber_since_reached", status=status, page=page)
+                break
             if not data:
                 break
             if limit > 0 and len(collected) >= limit:
@@ -739,7 +770,22 @@ class SberConnector(BaseOisConnector):
         Не раскрытые решения (400 ``SCIDS_BCH_0002`` / ``SCIDS_VALIDATION_0006``,
         403), битый multipart и недоступный PDF логируются как пропуск:
         выпуск сохраняется без документа и остаётся ``needs_extraction``.
+
+        При заданной отсечке ``since`` PDF погашенных ранее выпусков (дата
+        погашения из ``repaymentConditions`` раньше ``since``) не скачивается —
+        такой выпуск уже не попадает в интересующий период. Если документ был
+        сохранён в ``FileStorage`` в прошлый прогон, он по-прежнему
+        переиспользуется без повторной загрузки.
         """
+        if self._matured_before_since(issue):
+            existing = await self._reuse_document(session, storage, issue=issue)
+            logger.info(
+                "ois_sber_document_skipped_since",
+                external_id=issue.external_id,
+                maturity_date=issue.maturity_date.isoformat() if issue.maturity_date else None,
+                reused=existing is not None,
+            )
+            return existing
         try:
             return await super().fetch_document(session, storage, issue=issue)
         except (SberDecisionUnavailableError, SberMultipartError, RawDocumentError) as exc:
@@ -760,6 +806,14 @@ class SberConnector(BaseOisConnector):
                 detail=str(exc)[:300],
             )
             return None
+
+    def _matured_before_since(self, issue: RawOisIssue) -> bool:
+        """Выпуск погашен раньше отсечки ``since`` (``False`` — отсечки нет)."""
+        return (
+            self._since is not None
+            and issue.maturity_date is not None
+            and issue.maturity_date < self._since
+        )
 
 
 __all__ = [

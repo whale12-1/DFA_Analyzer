@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
@@ -76,12 +77,39 @@ async def list_issues(
         ExtractionStatus | None,
         Query(description="Фильтр по полноте данных выпуска"),
     ] = None,
+    placement_from: Annotated[
+        date | None,
+        Query(description="Дата размещения не раньше (включительно, YYYY-MM-DD)"),
+    ] = None,
+    placement_to: Annotated[
+        date | None,
+        Query(description="Дата размещения не позже (включительно, YYYY-MM-DD)"),
+    ] = None,
+    maturity_from: Annotated[
+        date | None,
+        Query(description="Дата погашения не раньше (включительно, YYYY-MM-DD)"),
+    ] = None,
+    maturity_to: Annotated[
+        date | None,
+        Query(description="Дата погашения не позже (включительно, YYYY-MM-DD)"),
+    ] = None,
+    lifecycle: Annotated[
+        Literal["all", "active", "upcoming", "matured"] | None,
+        Query(
+            description=(
+                "Жизненный цикл: upcoming — будущие/открытые размещения, active — "
+                "действующие не погашенные, matured — погашенные, all — без отсечения. "
+                "null — текущее поведение (`only_active`)"
+            )
+        ),
+    ] = None,
     only_active: Annotated[
         bool,
         Query(
             description=(
                 "true (по умолчанию) — только действующие выпуски: дата погашения "
-                "не в прошлом; false — вместе с погашенными"
+                "не в прошлом; false — вместе с погашенными. Игнорируется, если задан "
+                "`lifecycle`"
             )
         ),
     ] = True,
@@ -102,6 +130,11 @@ async def list_issues(
             search=search,
             data_scope=data_scope,
             extraction_status=extraction_status,
+            placement_from=placement_from,
+            placement_to=placement_to,
+            maturity_from=maturity_from,
+            maturity_to=maturity_to,
+            lifecycle=lifecycle,
             only_active=only_active,
         ),
         sort_by=sort_by,
