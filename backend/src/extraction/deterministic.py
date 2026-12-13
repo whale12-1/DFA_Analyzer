@@ -17,7 +17,10 @@
 * **ВТБ** — «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ <ID>»;
 * **Атомайз** — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ № N»;
 * **Сбер (Цифровые активы)** — тот же заголовок, что у Атомайза, но текст
-  говорит про «Информационную систему Сбера» и веб-портал ``dfa.sber.ru``.
+  говорит про «Информационную систему Сбера» и веб-портал ``dfa.sber.ru``;
+* **А-Токен (Альфа-Банк)** — «РЕШЕНИЕ № … О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ
+  АКТИВОВ (цифровых прав, удостоверяющих денежные требования)» и сайт
+  оператора ``alfabank.ru/corporate/a-token``.
 
 Экстрактор возвращает только найденные значения: если формулировка не
 распознана, поле остаётся ``None``, а валидатор домена переводит выпуск в
@@ -30,6 +33,7 @@ from domain.extraction import ExtractedIssueTerms
 from extraction.base import BasePdfExtractor
 from extraction.reader import PdfDocument
 from extraction.templates import PROFILE_CLASSES, TemplateProfile, resolve_profile_class
+from extraction.templates.atoken import TEMPLATE as TEMPLATE_ATOKEN
 from extraction.templates.atomyze import TEMPLATE as TEMPLATE_ATOMYZE
 from extraction.templates.cfahub import TEMPLATE as TEMPLATE_CFAHUB
 from extraction.templates.common import BaseTermsProfile
@@ -61,6 +65,12 @@ _ATOMYZE_MARKERS = ("решение о выпуске долговых цифр�
 #: Сбер: заголовок совпадает с Атомайзом, площадка определяется по упоминанию
 #: «Информационной системы Сбера» и веб-портала ``dfa.sber.ru``.
 _SBER_MARKERS = ("информационной системе сбера", "dfa.sber.ru")
+#: А-Токен: заголовок «…О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ (цифровых прав,
+#: удостоверяющих денежные требования)» и сайт оператора `alfabank.ru/corporate/a-token`.
+_ATOKEN_MARKERS = (
+    "цифровых прав, удостоверяющих денежные требования",
+    "alfabank.ru/corporate/a-token",
+)
 
 
 def detect_template(document: PdfDocument) -> str:
@@ -81,6 +91,10 @@ def detect_template(document: PdfDocument) -> str:
         return TEMPLATE_TOKEON_SPECIAL
     if "решение о выпуске цифровых прав" in head:
         return TEMPLATE_TOKEON
+    if any(marker in head for marker in _ATOKEN_MARKERS):
+        # «…О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ (цифровых прав, удостоверяющих
+        # денежные требования)» + сайт `alfabank.ru/corporate/a-token`.
+        return TEMPLATE_ATOKEN
     if any(marker in head for marker in _SPBEXCHANGE_MARKERS):
         return TEMPLATE_SPBEXCHANGE
     if any(marker in head for marker in _URALSIB_MARKERS):
@@ -144,6 +158,7 @@ class DeterministicPdfExtractor(BasePdfExtractor):
 
 __all__ = [
     "PROFILE_CLASSES",
+    "TEMPLATE_ATOKEN",
     "TEMPLATE_ATOMYZE",
     "TEMPLATE_CFAHUB",
     "TEMPLATE_LIGHTHOUSE",

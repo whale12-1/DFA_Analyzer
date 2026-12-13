@@ -31,6 +31,7 @@ __all__ = [
     "ArchiveError",
     "decode_entry_name",
     "extract_pdf_from_zip",
+    "signature_entries",
 ]
 
 #: Разумный предел размера PDF «Решения о выпуске» (как у обычного скачивания).
@@ -43,7 +44,8 @@ MAX_ATTEMPTS: Final[int] = 5
 PDF_SIGNATURE: Final[bytes] = b"%PDF-"
 PDF_SUFFIX: Final[str] = ".pdf"
 #: Отсоединённые подписи: это не документ, в архив их не читаем.
-SIGNATURE_SUFFIXES: Final[tuple[str, ...]] = (".sig", ".p7s", ".p7m", ".sign")
+#: ``.sgn`` встречается в архивах А-Токена (подпись поручителя).
+SIGNATURE_SUFFIXES: Final[tuple[str, ...]] = (".sig", ".p7s", ".p7m", ".sign", ".sgn")
 #: Папка метаданных macOS, которую архиваторы добавляют в каждый архив.
 MACOSX_PREFIX: Final[str] = "__macosx/"
 #: Служебные файлы Windows/macOS.
@@ -98,6 +100,26 @@ def extract_pdf_from_zip(
         # BadZipFile — битый архив, RuntimeError — зашифрованные записи/CRC.
         msg = f"Не удалось прочитать zip-архив: {exc}"
         raise ArchiveError(msg) from exc
+
+
+def signature_entries(zip_bytes: bytes) -> tuple[tuple[str, int], ...]:
+    """Список отсоединённых подписей внутри архива: ``(имя, размер)``.
+
+    А-Токен кладёт рядом с PDF решения ``.sig`` (подпись условий) и иногда
+    ``.sgn`` (подпись поручителя). Файлы не читаются — только заголовки записей,
+    поэтому даже 26-мегабайтная подпись не попадает в память. Битый архив даёт
+    пустой результат: диагностика подписи не должна ронять сохранение PDF.
+    """
+    try:
+        with zipfile.ZipFile(BytesIO(zip_bytes)) as archive:
+            return tuple(
+                (decode_entry_name(info), int(info.file_size))
+                for info in archive.infolist()
+                if not info.is_dir()
+                and decode_entry_name(info).lower().endswith(SIGNATURE_SUFFIXES)
+            )
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
+        return ()
 
 
 def decode_entry_name(info: zipfile.ZipInfo) -> str:

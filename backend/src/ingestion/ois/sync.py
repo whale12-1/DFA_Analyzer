@@ -8,19 +8,22 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
 from core.time import moscow_today, now_utc
+from db.models.cashflow import CashFlowRecord
+from db.models.issue import DfaIssue
 from ingestion.archive import ArchiveError
 from ingestion.http import MarketHttpError
-from ingestion.ois.base import BaseOisConnector, OisCatalog
+from ingestion.ois.base import BaseOisConnector, OisCatalog, RawOisIssue
 from ingestion.ois.normalizer import NormalizeReport, normalize_and_upsert, normalize_raw_issue
 from ingestion.raw import (
     RawDocumentError,
@@ -70,6 +73,63 @@ class OisSyncResult:
         ]
         lines.extend(f"  {line}" for line in self.report.as_lines())
         return lines
+
+
+async def _with_stored_fields(
+    session: AsyncSession,
+    *,
+    ois_name: str,
+    issue: RawOisIssue,
+) -> RawOisIssue:
+    """Дополнить сырой выпуск уже сохранёнными полями каталога/PDF.
+
+    Каталоги без публичных реквизитов (А-Токен: только ссылка на ZIP) не должны
+    «обнулять» параметры, которые уже извлечены из PDF и лежат в ``dfa_issues``:
+    повторный ``sync-ois`` обязан быть идемпотентным, а не сбрасывать выпуск в
+    ``needs_extraction``. Приоритет остаётся у источника: его непустые значения
+    не перекрываются. Даты выплат при необходимости восстанавливаются из
+    ``cashflows``, чтобы нормализатор пересобрал тот же график.
+    """
+    existing = await session.scalar(
+        select(DfaIssue).where(
+            DfaIssue.ois_name == ois_name,
+            DfaIssue.external_id == issue.external_id,
+        )
+    )
+    if existing is None:
+        return issue
+
+    payment_dates = issue.payment_dates
+    if not payment_dates:
+        stored_dates = await session.scalars(
+            select(CashFlowRecord.payment_date).where(CashFlowRecord.issue_id == existing.id)
+        )
+        payment_dates = tuple(sorted(set(stored_dates)))
+
+    return replace(
+        issue,
+        issuer_name=issue.issuer_name or existing.issuer_name,
+        issuer_inn=issue.issuer_inn or existing.issuer_inn,
+        coupon_type=issue.coupon_type or existing.coupon_type,
+        nominal=issue.nominal if issue.nominal is not None else existing.nominal,
+        issue_volume=issue.issue_volume
+        if issue.issue_volume is not None
+        else existing.issue_volume,
+        placement_price_percent=(
+            issue.placement_price_percent
+            if issue.placement_price_percent is not None
+            else existing.placement_price_percent
+        ),
+        coupon_rate=issue.coupon_rate if issue.coupon_rate is not None else existing.coupon_rate,
+        floater_spread=(
+            issue.floater_spread if issue.floater_spread is not None else existing.floater_spread
+        ),
+        placement_date=issue.placement_date or existing.placement_date,
+        maturity_date=issue.maturity_date or existing.maturity_date,
+        payment_dates=payment_dates,
+        is_qualified_only=issue.is_qualified_only or existing.is_qualified_only,
+        has_call_option=issue.has_call_option or existing.has_call_option,
+    )
 
 
 async def sync_ois_connector(
@@ -124,7 +184,10 @@ async def sync_ois_connector(
             stored += 1
 
     normalized = [
-        normalize_raw_issue(issue, assumed_key_rate_percent=assumed_key_rate_percent)
+        normalize_raw_issue(
+            await _with_stored_fields(session, ois_name=connector.ois_name, issue=issue),
+            assumed_key_rate_percent=assumed_key_rate_percent,
+        )
         for issue in catalog.issues
     ]
     report = await normalize_and_upsert(

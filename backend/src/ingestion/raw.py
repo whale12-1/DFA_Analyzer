@@ -47,6 +47,8 @@ SOURCE_OIS_LIGHTHOUSE = "ois_lighthouse"
 #: Точечные площадки реестра ЦБ РФ: таблица раскрытия + решение архивом/прямым PDF.
 SOURCE_OIS_MRZ = "ois_mrz"
 SOURCE_OIS_MADRIGAL = "ois_madrigal"
+#: А-Токен (Альфа-Банк): документы из публичной ленты t.me/cfa_rf (этап 4Б).
+SOURCE_OIS_ATOKEN = "ois_atoken"
 #: ГИР БО ФНС: результат поиска организации и её годовая бухотчётность.
 SOURCE_GIRBO_SEARCH = "girbo_search"
 SOURCE_GIRBO_BFO = "girbo_bfo"

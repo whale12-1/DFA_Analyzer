@@ -1,4 +1,4 @@
-"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4, 3Г-2, 3Г-4 и 4А).
+"""Живые коннекторы ОИС (этапы 2Б, 3А-2, 3А-4, 3Г-2, 3Г-4, 4А и 4Б).
 
 Реестр площадок: «Токеон» (публичный JSON + PDF решений), «ЦФА Хаб» (каталог
 эмиссий + подписанные PDF), «СПБ Биржа» и «ВТБ» (статические страницы раскрытия,
@@ -6,15 +6,17 @@
 эмиссий, подписанные ссылки на zip с PDF решения), «Банк Уралсиб» (список
 прямых PDF решений), «ВТБ Капитал Трейдинг» (PDF + `.zip`, `.rar` пропускается),
 «Лайтхаус» (PDF + `.zip` в блоках раскрытия), «МРЦ» (таблица раскрытия +
-решения в `.zip`), «Мадригал ОИС» (таблица раскрытия + прямые PDF решений) и
+решения в `.zip`), «Мадригал ОИС» (таблица раскрытия + прямые PDF решений),
 «Сбер (Цифровые активы)» (внутренний JSON-каталог витрины + PDF решения в
-`multipart/form-data`). Все источники не требуют авторизации.
+`multipart/form-data`) и «А-Токен» (Альфа-Банк: ссылки на ZIP/PDF из публичной
+ленты `t.me/s/cfa_rf`). Все источники не требуют авторизации.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+from ingestion.ois.atoken import AtokenConnector
 from ingestion.ois.atomyze import AtomyzeConnector
 from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisParseError, RawOisIssue
 from ingestion.ois.cfahub import CfahubConnector
@@ -44,6 +46,7 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     MrzConnector,
     MadrigalConnector,
     SberConnector,
+    AtokenConnector,
 )
 
 
@@ -67,6 +70,7 @@ def connector_types_for(slugs: Sequence[str] = ()) -> tuple[type[BaseOisConnecto
 __all__ = [
     "CONNECTOR_TYPES",
     "ArchiveDocumentConnector",
+    "AtokenConnector",
     "AtomyzeConnector",
     "BaseOisConnector",
     "CfahubConnector",

@@ -17,15 +17,17 @@
 9. **МРЦ** — таблица раскрытия: решения в `.zip` (PDF распаковывается);
 10. **Мадригал ОИС** — таблица раскрытия: прямые PDF решений;
 11. **Сбер (Цифровые активы)** — JSON-каталог витрины `dfa.sber.ru` + PDF
-   решения в `multipart/form-data`;
-12. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
-   (фейковые ИНН не создаются, связь только при совпадении наименований);
-13. **metrics** — пересчёт материализованных метрик.
+    решения в `multipart/form-data`;
+12. **А-Токен (Альфа-Банк)** — ссылки на ZIP/PDF решений из публичной ленты
+    `t.me/s/cfa_rf` + распаковка PDF;
+13. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
+    (фейковые ИНН не создаются, связь только при совпадении наименований);
+14. **metrics** — пересчёт материализованных метрик.
 
 Площадки ОИС: ``tokeon``, ``cfahub``, ``spbexchange``, ``vtb``, ``atomyze``,
-``uralsib``, ``vtbcapital``, ``lighthouse``, ``mrz``, ``madrigal``, ``sber``.
-Фильтр ``--source`` позволяет прогонять новые площадки отдельно, не ловя
-rate-limit ``403`` от Токеона.
+``uralsib``, ``vtbcapital``, ``lighthouse``, ``mrz``, ``madrigal``, ``sber``,
+``atoken``. Фильтр ``--source`` позволяет прогонять новые площадки отдельно,
+не ловя rate-limit ``403`` от Токеона.
 
 Ошибка одной площадки не откатывает данные другой: шаги изолированы
 (`ingestion.runs.run_sync_step`).
@@ -102,7 +104,8 @@ async def run_sync_ois(
 
     :param sources: слаги площадок (``tokeon``, ``cfahub``, ``spbexchange``,
         ``vtb``, ``atomyze``, ``uralsib``, ``vtbcapital``, ``lighthouse``,
-        ``mrz``, ``madrigal``, ``sber``); пустой список — все подключённые.
+        ``mrz``, ``madrigal``, ``sber``, ``atoken``); пустой список — все
+        подключённые.
     :raises ValueError: запрошена неизвестная площадка.
     """
     app_settings = settings or get_settings()

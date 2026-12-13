@@ -40,6 +40,10 @@ LIGHTHOUSE_VTBF = "lighthouse_decision_vtbf.txt"
 #: однопериодный график и таблица купонных периодов, разорванная страницей.
 SBER_DECISION_KIB = "sber_decision_kib.txt"
 SBER_DECISION_SPLIT = "sber_decision_split.txt"
+#: Обезличенные фрагменты PDF А-Токена (этап 4Б): фикс, амортизация, флоатер.
+ATOKEN_ALFAFACTORING = "atoken_decision_alfafactoring.txt"
+ATOKEN_TERMOLAND = "atoken_decision_termoland_amortizing.txt"
+ATOKEN_ALROSA = "atoken_decision_alrosa.txt"
 
 
 def load_pages(name: str) -> list[str]:
@@ -78,6 +82,9 @@ def render_fixture_pdf(name: str) -> bytes:
 
 
 __all__ = [
+    "ATOKEN_ALFAFACTORING",
+    "ATOKEN_ALROSA",
+    "ATOKEN_TERMOLAND",
     "ATOMYZE_ANTTEK",
     "ATOMYZE_TBANK",
     "CFAHUB_BROKEN",

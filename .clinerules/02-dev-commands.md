@@ -51,7 +51,8 @@ cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15
 
 `sync-ois` принимает и `-Source` — слаги площадок через запятую
 (`tokeon`, `cfahub`, `spbexchange`, `vtb`, `atomyze`, `uralsib`, `vtbcapital`,
-`lighthouse`, `mrz`, `madrigal`, `sber`; по умолчанию все подключённые):
+`lighthouse`, `mrz`, `madrigal`, `sber`, `atoken`; по умолчанию все
+подключённые):
 
 ```powershell
 ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
@@ -75,13 +76,26 @@ cd backend; uv run python -m scripts.extract_pdfs --limit 0 --force
 ```
 
 `--source` (слаги через запятую: `tokeon`, `cfahub`, `spbexchange`, `vtb`,
-`atomyze`, `uralsib`, `vtbcapital`, `lighthouse`, `mrz`, `madrigal`, `sber`)
+`atomyze`, `uralsib`, `vtbcapital`, `lighthouse`, `mrz`, `madrigal`, `sber`,
+`atoken`)
 ограничивает прогон одной-двумя площадками — удобно при правке профиля
 `extraction/templates/<площадка>.py`:
 
 ```powershell
 cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0
 ```
+
+`atoken` — discovery ссылок из публичной HTML-ленты `https://t.me/s/cfa_rf`
+(пагинация `?before=<min_post_id>`, по умолчанию до 8 страниц), скачивание
+ZIP/PDF с `alfabank.servicecdn.ru`, распаковка PDF и фиксация подписей
+`.sig`/`.sgn` в `raw_documents.raw_payload`. Повторный `sync-ois --source atoken`
+не перекачивает ZIP (документы переиспользуются из `FileStorage`):
+
+```powershell
+cd backend; uv run python -m scripts.sync_ois --source atoken --limit 15
+cd backend; uv run python -m scripts.extract_pdfs --source atoken --limit 0
+```
+
 
 ## Первичная установка
 
@@ -121,6 +135,7 @@ cd ..
 | Синхронизация ОИС (живые выпуски) | `cd backend; uv run python -m scripts.sync_ois --limit 15` |
 | Синхронизация только новых площадок | `cd backend; uv run python -m scripts.sync_ois --source spbexchange,vtb --limit 15` |
 | Синхронизация ОИС Атомайз (JSON-каталог + zip-решения) | `cd backend; uv run python -m scripts.sync_ois --source atomyze --limit 15` |
+| Синхронизация ОИС А-Токен (лента `t.me/s/cfa_rf` + ZIP/PDF) | `cd backend; uv run python -m scripts.sync_ois --source atoken --limit 15` |
 | Синхронизация рынка | `cd backend; uv run python -m scripts.sync_market` |
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Синхронизация кредитных рейтингов (АКРА + Эксперт РА) | `cd backend; uv run python -m scripts.sync_ratings --limit 0` |

@@ -151,6 +151,8 @@ class MarketSource(StrEnum):
     OIS_MADRIGAL = "ois_madrigal"
     #: Витрина ЦФА «Сбер (Цифровые активы)» — публичный API dfa.sber.ru (этап 4А).
     OIS_SBER = "ois_sber"
+    #: ОИС «А-Токен» (Альфа-Банк) — решения из публичной ленты t.me/cfa_rf (этап 4Б).
+    OIS_ATOKEN = "ois_atoken"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

@@ -139,7 +139,7 @@ def main() -> None:
         default=None,
         help=(
             "Слаги площадок через запятую (tokeon, cfahub, spbexchange, vtb, atomyze, "
-            "uralsib, vtbcapital, lighthouse, mrz, madrigal, sber); "
+            "uralsib, vtbcapital, lighthouse, mrz, madrigal, sber, atoken); "
             "по умолчанию — все выпуски с документом"
         ),
     )
