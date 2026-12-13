@@ -3,11 +3,13 @@
  * отчётность ГИР БО, кредитные рейтинги), скринер с серверной
  * сортировкой/пагинацией и бейджем рейтинга эмитента, переключатель
  * источника данных (Все / Живые ОИС / Демо), бейджи «Демо» и «Ждёт разбора PDF»,
- * фильтр «Только действующие» (по умолчанию погашенные скрыты, при выключении —
- * бейдж «Погашен» и приглушённая строка),
+ * переключатель жизненного цикла (Будущие и открытые / Действующие / Погашенные /
+ * Все), фильтры по датам размещения и погашения, пресет «Крупные и интересные»,
  * ссылки на PDF «Решение о выпуске» и страницу ОИС, «рентген» эмитента на живых
  * данных ГИР БО (светофор, структурированные факторы, долговая спираль,
- * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), блок «Кредитные
+ * коэффициенты, таблица БФО с «—» вместо нераскрытых строк), рыночный G-spread
+ * MOEX, кредитные коэффициенты v2 (покрытие процентов, дебиторка) и ИИ-аудит
+ * отчётности эмитента, блок «Кредитные
  * рейтинги» АКРА и Эксперт РА (прогноз, дата, отзыв, ссылка на первоисточник),
  * карточка выпуска, симуляция Монте-Карло, аналитический отчёт (ИИ) на выпуске
  * без кэша и на кэшированном выпуске, отсутствие ошибок в консоли браузера.
@@ -163,30 +165,35 @@ check("демо: бейдж «Демо» у каждой строки", demoText
 await selectScope("Все");
 check("возврат к «Все»: total восстановлен", (await totalCount()) === totalBefore);
 
-// --- 2.1. Погашенные выпуски: по умолчанию только действующие ----------------
-const onlyActiveBox = page.getByRole("checkbox", { name: "Только действующие" });
+// --- 2.1. Жизненный цикл: действующие / погашенные / будущие -----------------
+const lifecycleGroup = page.getByRole("group", { name: "Жизненный цикл выпусков" });
 check(
-  "скринер: фильтр «Только действующие» включён по умолчанию",
-  await onlyActiveBox.isChecked(),
+  "скринер: переключатель жизненного цикла (4 режима)",
+  (await lifecycleGroup.getByRole("button").count()) === 4,
+);
+check(
+  "скринер: по умолчанию «Действующие»",
+  (await lifecycleGroup.getByRole("button", { name: "Действующие" }).getAttribute("aria-pressed")) ===
+    "true",
 );
 
 const activeResponse = await context.request.get(`${apiBase}/api/v1/issues?limit=200`);
 const activeIssues = await activeResponse.json();
 check(
-  "API: по умолчанию only_active=true (погашенных нет)",
+  "API: по умолчанию погашенных нет",
   activeIssues.items.length > 0 && activeIssues.items.every((item) => item.is_matured === false),
   `issues=${activeIssues.items.length}`,
 );
 
 const maturedResponse = await context.request.get(
-  `${apiBase}/api/v1/issues?only_active=false&limit=200`,
+  `${apiBase}/api/v1/issues?lifecycle=matured&limit=200`,
 );
 const maturedIssues = await maturedResponse.json();
 const maturedIssue = maturedIssues.items.find((item) => item.is_matured === true);
 check(
-  "API: only_active=false возвращает погашенные выпуски",
-  maturedIssues.total > activeIssues.total && Boolean(maturedIssue),
-  `total=${maturedIssues.total} из ${activeIssues.total}`,
+  "API: lifecycle=matured возвращает погашенные выпуски",
+  maturedIssues.total > 0 && Boolean(maturedIssue),
+  `matured=${maturedIssues.total} active=${activeIssues.total}`,
 );
 check(
   "скринер: по умолчанию нет бейджей «Погашен»",
@@ -194,11 +201,11 @@ check(
 );
 
 if (maturedIssue) {
-  await onlyActiveBox.uncheck();
+  await lifecycleGroup.getByRole("button", { name: "Погашенные" }).click();
   await page.waitForTimeout(1500);
   check(
-    "скринер: выключение фильтра пишет only_active=false в URL",
-    page.url().includes("only_active=false"),
+    "скринер: вкладка «Погашенные» пишет lifecycle=matured в URL",
+    page.url().includes("lifecycle=matured"),
     page.url(),
   );
   await page.fill('input[type="search"]', maturedIssue.external_id);
@@ -223,11 +230,11 @@ if (maturedIssue) {
     (await page.locator("table tbody tr.opacity-70").count()) >= 1,
   );
   await page.fill('input[type="search"]', "");
-  await onlyActiveBox.check();
+  await lifecycleGroup.getByRole("button", { name: "Действующие" }).click();
   await page.waitForTimeout(1500);
   check(
-    "скринер: возврат к действующим убирает only_active из URL",
-    !page.url().includes("only_active=false"),
+    "скринер: возврат к «Действующие» убирает lifecycle из URL",
+    !page.url().includes("lifecycle=matured"),
     page.url(),
   );
   check(
@@ -235,6 +242,48 @@ if (maturedIssue) {
     !(await page.innerText("table tbody")).includes("Погашен"),
   );
 }
+
+// --- 2.2. Радар будущих размещений и фильтры по датам -----------------------
+await lifecycleGroup.getByRole("button", { name: /Будущие и открытые/ }).click();
+await page.waitForTimeout(1500);
+check(
+  "скринер: вкладка «Будущие и открытые» пишет lifecycle=upcoming в URL",
+  page.url().includes("lifecycle=upcoming"),
+  page.url(),
+);
+const upcomingResponse = await context.request.get(
+  `${apiBase}/api/v1/issues?lifecycle=upcoming&limit=200`,
+);
+const upcomingIssues = await upcomingResponse.json();
+check(
+  "API: lifecycle=upcoming отдаёт будущие/открытые",
+  Array.isArray(upcomingIssues.items) &&
+    upcomingIssues.items.every((item) => item.is_matured === false),
+  `total=${upcomingIssues.total}`,
+);
+
+await page.getByRole("button", { name: /Даты и параметры/ }).click();
+check(
+  "скринер: панель дат раскрылась (4 поля)",
+  (await page.locator('input[type="date"]').count()) === 4,
+);
+const presetButton = page.getByRole("button", { name: "Крупные и интересные" });
+await presetButton.click();
+await page.waitForTimeout(1500);
+check(
+  "скринер: пресет «Крупные и интересные» активен",
+  (await presetButton.getAttribute("aria-pressed")) === "true",
+);
+await presetButton.click();
+await page.waitForTimeout(1500);
+check(
+  "скринер: повторный клик снимает пресет",
+  (await presetButton.getAttribute("aria-pressed")) === "false",
+);
+
+// Возврат к «Действующие», чтобы дальнейшие проверки шли от базовой выборки.
+await lifecycleGroup.getByRole("button", { name: "Действующие" }).click();
+await page.waitForTimeout(1000);
 
 // --- 3. Статус разбора PDF (needs_extraction) ------------------------------
 // Живые выпуски, которым не хватило параметров: бейдж «Ждёт разбора PDF».
@@ -470,6 +519,43 @@ check(
   stgDashes >= 3 && /^2024\b.*—/m.test(stgFin) && /^2023\b.*—/m.test(stgFin),
   `dashes=${stgDashes}`,
 );
+
+// --- 10.1. Риски v2: рыночный G-spread MOEX и ИИ-аудит отчётности (5.3) ------
+const gspreadSection = page.locator('section[aria-label="Рыночный G-spread облигаций (MOEX)"]');
+check(
+  "СмартТехГрупп: блок рыночного G-spread MOEX",
+  (await gspreadSection.count()) === 1,
+);
+const gspreadText = await gspreadSection.innerText();
+check(
+  "СмартТехГрупп: G-spread в б.п. или честный прочерк",
+  gspreadText.includes("б.п.") || gspreadText.includes("—"),
+);
+
+const ratiosSection = page.locator('section[aria-label="Ключевые финансовые показатели"]');
+const ratiosText = await ratiosSection.innerText();
+check("СмартТехГрупп: коэффициент покрытия процентов", /Покрытие процентов/i.test(ratiosText));
+check(
+  "СмартТехГрупп: дебиторка подписана как оборотка, а не долг",
+  /Дебиторка \/ выручка/i.test(ratiosText) && /не\s+кредитный долг/i.test(ratiosText),
+);
+
+const auditSection = page.locator('section[aria-label="ИИ-аудит отчётности эмитента"]');
+check(
+  "СмартТехГрупп: блок ИИ-аудита отчётности",
+  (await auditSection.count()) === 1,
+);
+const auditText = await auditSection.innerText();
+check(
+  "СмартТехГрупп: аудит из кэша или кнопка запуска",
+  auditText.includes("Аудит готов") || auditText.includes("Запустить аудит"),
+);
+if (auditText.includes("Красные флаги")) {
+  check(
+    "СмартТехГрупп: бейдж сверки цитаты аудита",
+    auditText.includes("Цитата подтверждена") || auditText.includes("Неточное совпадение"),
+  );
+}
 
 // АО «АБ «РОССИЯ» (7831000122) — банк без БФО в ГИР БО: карточка не падает,
 // вместо `high` — информационный фактор и понятная заглушка коэффициентов.
@@ -1075,8 +1161,8 @@ check(
 check("API: есть эмитенты без действующего рейтинга", Boolean(unratedIssue));
 
 // Выпуски ВТБ в базе уже погашены: бейджи рейтинга проверяются с показом
-// погашенных (`is_matured`), сам фильтр «Только действующие» — в разделе 2.1.
-await onlyActiveBox.uncheck();
+// погашенных (`is_matured`), переключатель жизненного цикла — в разделе 2.1.
+await lifecycleGroup.getByRole("button", { name: "Погашенные" }).click();
 await page.waitForTimeout(1500);
 await page.fill('input[type="search"]', "ВТБ");
 await page.waitForTimeout(1500);
@@ -1087,6 +1173,11 @@ check(
   firstMatch(vtbScreenerText, /AAA\(RU\)/),
 );
 check("скринер: уровень риска ВТБ в таблице — средний", vtbScreenerText.includes("Средний"));
+
+// «Все» показывает и действующие, и погашенные: эмитент без рейтинга (активный)
+// должен присутствовать в выборке.
+await lifecycleGroup.getByRole("button", { name: "Все" }).click();
+await page.waitForTimeout(1200);
 
 if (unratedIssue) {
   await page.fill('input[type="search"]', unratedIssue.external_id);
@@ -1102,7 +1193,7 @@ if (unratedIssue) {
 }
 
 // Возврат к показу только действующих выпусков.
-await onlyActiveBox.check();
+await lifecycleGroup.getByRole("button", { name: "Действующие" }).click();
 await page.waitForTimeout(1200);
 
 await page.fill('input[type="search"]', "");

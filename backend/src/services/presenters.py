@@ -366,6 +366,7 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
     benchmarks = data.benchmark_map
     reason_texts = list(scoring.reason_texts)
     return IssuerCardResponse(
+        issuer_id=issuer.id,
         inn=issuer.inn,
         name=issuer.name,
         short_name=issuer.short_name,

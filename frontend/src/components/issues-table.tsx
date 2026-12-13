@@ -18,6 +18,7 @@ import {
   ExtractionBadge,
   LegalFlags,
   MaturedBadge,
+  OisBadge,
   PremiumBadge,
   RatingBadge,
   RiskBadge,
@@ -104,13 +105,32 @@ const columns = [
             {issue.external_id}
           </Link>
           <span className="text-xs text-muted" title={issue.title}>
-            {issue.ois_name} · {issue.title}
+            <span className="flex flex-wrap items-center gap-1">
+              <OisBadge name={issue.ois_name} />
+              <span className="min-w-0">{issue.title}</span>
+            </span>
           </span>
           <LegalFlags
             hasCallOption={issue.has_call_option}
             hasPutOption={issue.has_put_option}
             hasCollateral={issue.has_collateral}
           />
+        </div>
+      );
+    },
+  }),
+  columnHelper.accessor("placement_date", {
+    header: "Размещение",
+    // Первый клик по «Размещению» — свежие сверху (сортировка уходит на backend).
+    sortDescFirst: true,
+    cell: (info) => {
+      const issue = info.row.original;
+      return (
+        <div className="flex flex-col gap-0.5">
+          <span className="tabular text-sm text-foreground">{formatDate(issue.placement_date)}</span>
+          <span className="text-xs text-muted">
+            {issue.is_qualified_only ? "только квалы" : "неквалы допущены"}
+          </span>
         </div>
       );
     },

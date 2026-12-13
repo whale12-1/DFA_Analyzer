@@ -53,6 +53,19 @@ export type IssueReportVerdict = IssueReportDetails["verdict"];
 /** Источник отчёта: `ollama` — локальная LLM, `fallback` — детерминированные правила. */
 export type IssueReportSource = IssueReportDetails["source"];
 
+/** Состояние кэша ИИ-аудита отчётности эмитента (`issuer_audits`) и сам аудит. */
+export type IssuerAuditResponse = components["schemas"]["IssuerAuditResponse"];
+export type IssuerAuditDetails = components["schemas"]["IssuerAuditDetails"];
+/** Красный флаг аудита с цитатой и отметкой её проверки (`quote_verified`). */
+export type IssuerAuditFlagItem = components["schemas"]["IssuerAuditFlagItem"];
+export type IssuerAuditFragmentItem = components["schemas"]["IssuerAuditFragmentItem"];
+export type IssuerAuditSourceItem = components["schemas"]["IssuerAuditSourceItem"];
+export type IssuerDisclosureStatusItem = components["schemas"]["IssuerDisclosureStatusItem"];
+/** Уровень риска аудита: low / medium / high / unknown. */
+export type AuditRiskLevel = IssuerAuditDetails["risk_level"];
+/** Источник аудита: `ollama` — локальная LLM, `fallback` — детерминированные правила. */
+export type AuditSourceKind = IssuerAuditDetails["source"];
+
 type IssueQueryParamsGenerated = NonNullable<
   paths["/api/v1/issues"]["get"]["parameters"]["query"]
 >;
@@ -60,6 +73,8 @@ export type SortField = NonNullable<IssueQueryParamsGenerated["sort_by"]>;
 export type SortOrder = NonNullable<IssueQueryParamsGenerated["sort_dir"]>;
 /** Источник данных скринера: всё / только живые ОИС / только демо-seed. */
 export type DataScope = NonNullable<IssueQueryParamsGenerated["data_scope"]>;
+/** Жизненный цикл выпуска: будущие/открытые, действующие, погашенные, все. */
+export type Lifecycle = NonNullable<IssueQueryParamsGenerated["lifecycle"]>;
 
 /** Адрес API для браузера (публичный) и для SSR (может быть внутренним в Docker). */
 const PUBLIC_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
@@ -100,6 +115,16 @@ export interface IssuesQuery {
   search?: string;
   dataScope?: DataScope;
   extractionStatus?: ExtractionStatus;
+  /** Жизненный цикл: upcoming / active / matured / all (приоритетнее `onlyActive`). */
+  lifecycle?: Lifecycle;
+  /** Дата размещения не раньше (YYYY-MM-DD). */
+  placementFrom?: string;
+  /** Дата размещения не позже (YYYY-MM-DD). */
+  placementTo?: string;
+  /** Дата погашения не раньше (YYYY-MM-DD). */
+  maturityFrom?: string;
+  /** Дата погашения не позже (YYYY-MM-DD). */
+  maturityTo?: string;
   /** `false` — показать погашенные выпуски (по умолчанию только действующие). */
   onlyActive?: boolean;
   sortBy?: SortField;
@@ -132,10 +157,25 @@ export function buildIssuesQuery(query: IssuesQuery): string {
   if (query.extractionStatus) {
     search.set("extraction_status", query.extractionStatus);
   }
-  // По умолчанию API отдаёт только действующие выпуски: параметр нужен лишь
-  // для показа погашенных (`?only_active=false`).
-  if (query.onlyActive === false) {
+  // Жизненный цикл задаёт даты сам: `only_active` при нём игнорируется backend-ом.
+  if (query.lifecycle) {
+    search.set("lifecycle", query.lifecycle);
+  } else if (query.onlyActive === false) {
+    // По умолчанию API отдаёт только действующие выпуски: параметр нужен лишь
+    // для показа погашенных (`?only_active=false`).
     search.set("only_active", "false");
+  }
+  if (query.placementFrom) {
+    search.set("placement_from", query.placementFrom);
+  }
+  if (query.placementTo) {
+    search.set("placement_to", query.placementTo);
+  }
+  if (query.maturityFrom) {
+    search.set("maturity_from", query.maturityFrom);
+  }
+  if (query.maturityTo) {
+    search.set("maturity_to", query.maturityTo);
   }
   if (query.sortBy) {
     search.set("sort_by", query.sortBy);
@@ -314,6 +354,85 @@ export async function fetchIssuer(inn: string): Promise<IssuerCardResponse | nul
     }
     throw error;
   }
+}
+
+/**
+ * Честный ответ «аудит недоступен» (HTTP 422): у эмитента нет загруженного
+ * отчёта, PDF без текстового слоя или в документе нет релевантных разделов.
+ * Это не ошибка страницы — UI показывает причину из API и не выдумывает текст.
+ */
+export class IssuerAuditUnavailableError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "IssuerAuditUnavailableError";
+    this.code = code;
+  }
+}
+
+/**
+ * Сохранённый ИИ-аудит отчётности эмитента (`GET /api/v1/issuers/{id}/audit`).
+ * Эндпоинт **только читает кэш** `issuer_audits`: Ollama при этом не вызывается.
+ */
+export async function fetchIssuerAudit(issuerId: number): Promise<IssuerAuditResponse> {
+  return requestJson<IssuerAuditResponse>(`/api/v1/issuers/${issuerId}/audit`);
+}
+
+/** Параметры генерации аудита (`POST /audit/generate`). */
+export interface GenerateIssuerAuditOptions {
+  /** `true` — перегенерировать аудит и перезаписать кэш (upsert). */
+  force?: boolean;
+  /** `false` — только детерминированный аудит без запросов к Ollama. */
+  useLlm?: boolean;
+  /** Конкретный сохранённый отчёт; `undefined` — последний загруженный. */
+  rawDocumentId?: number;
+}
+
+/**
+ * Сгенерировать ИИ-аудит отчёта эмитента (`POST /api/v1/issuers/{id}/audit/generate`).
+ *
+ * Локальная модель `qwen2.5:14b` работает 60–150 секунд, поэтому клиентский
+ * таймаут намеренно не ставится: `fetch` ждёт столько, сколько нужно backend-у.
+ * Успешный ответ Ollama кэшируется, детерминированный fallback — нет.
+ * `422` приходит как {@link IssuerAuditUnavailableError} с машинным кодом.
+ */
+export async function generateIssuerAudit(
+  issuerId: number,
+  { force = false, useLlm = true, rawDocumentId }: GenerateIssuerAuditOptions = {},
+): Promise<IssuerAuditResponse> {
+  const search = new URLSearchParams({
+    force: String(force),
+    use_llm: String(useLlm),
+  });
+  if (rawDocumentId !== undefined) {
+    search.set("raw_document_id", String(rawDocumentId));
+  }
+  const path = `/api/v1/issuers/${issuerId}/audit/generate?${search.toString()}`;
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    method: "POST",
+  });
+
+  if (response.ok) {
+    return (await response.json()) as IssuerAuditResponse;
+  }
+
+  if (response.status === 422) {
+    const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = payload?.detail;
+    const record =
+      typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>) : null;
+    throw new IssuerAuditUnavailableError(
+      typeof record?.code === "string" ? record.code : "audit_unavailable",
+      typeof record?.message === "string"
+        ? record.message
+        : "Данных для аудита отчётности недостаточно.",
+    );
+  }
+
+  throw new ApiError(response.status, `Запрос ${path} завершился с кодом ${response.status}`);
 }
 
 /**

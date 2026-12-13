@@ -10,6 +10,7 @@
 import type { IssuerFinancialItem, IssuerFinancialRatios } from "@/lib/api";
 import {
   financialSourceLabel,
+  formatCoverage,
   formatDateTime,
   formatMoney,
   formatPercent,
@@ -18,11 +19,24 @@ import {
   toNumber,
 } from "@/lib/format";
 
-function Kpi({ label, value }: { label: string; value: string }) {
+function Kpi({
+  label,
+  value,
+  hint,
+  toneClassName,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  toneClassName?: string;
+}) {
   return (
     <div className="rounded-md bg-surface-muted p-3">
       <div className="text-xs text-muted">{label}</div>
-      <div className="tabular text-base font-semibold text-foreground">{value}</div>
+      <div className={`tabular text-base font-semibold ${toneClassName ?? "text-foreground"}`}>
+        {value}
+      </div>
+      {hint ? <div className="text-[11px] text-muted">{hint}</div> : null}
     </div>
   );
 }
@@ -75,6 +89,17 @@ export function FinancialRatiosGrid({
 
   const period = ratios.year ? `за ${ratios.year} год` : "последний раскрытый год";
 
+  // Подсветка покрытия процентов: < 1.0x — стресс, < 1.5x — предупреждение.
+  const coverage = toNumber(ratios.interest_coverage);
+  const coverageTone =
+    coverage === null
+      ? undefined
+      : coverage < 1
+        ? "text-risk-high"
+        : coverage < 1.5
+          ? "text-risk-medium"
+          : "text-foreground";
+
   return (
     <section
       aria-label="Ключевые финансовые показатели"
@@ -96,18 +121,36 @@ export function FinancialRatiosGrid({
         </p>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         <Kpi label="Долг / капитал" value={formatRatio(ratios.debt_to_equity)} />
         <Kpi label="Долг / выручка" value={formatRatio(ratios.debt_to_revenue)} />
-        <Kpi label="Чистая рентабельность" value={formatPercent(ratios.net_margin_percent)} />
-        <Kpi label="Доля краткосрочного долга" value={formatShare(ratios.short_term_debt_share)} />
         <Kpi label="Покрытие деньгами" value={formatRatio(ratios.cash_to_short_term_debt)} />
+        <Kpi label="Доля краткосрочного долга" value={formatShare(ratios.short_term_debt_share)} />
+        <Kpi
+          label="Покрытие процентов"
+          value={formatCoverage(ratios.interest_coverage)}
+          hint="EBIT / проценты к уплате"
+          toneClassName={coverageTone}
+        />
+        <Kpi
+          label="Дебиторка / выручка"
+          value={formatShare(ratios.receivables_to_revenue)}
+          hint="расчёты с покупателями"
+        />
+        <Kpi label="Чистая рентабельность" value={formatPercent(ratios.net_margin_percent)} />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         <Yoy label="Динамика выручки, год к году" value={ratios.revenue_yoy_percent} />
         <Yoy label="Динамика чистой прибыли, год к году" value={ratios.net_profit_yoy_percent} />
+        <Yoy label="Динамика дебиторки, год к году" value={ratios.receivables_yoy_percent} />
       </div>
+
+      <p className="text-xs text-muted">
+        Дебиторская задолженность — расчёты с покупателями (оборачиваемость), а не
+        кредитный долг. Покрытие процентов ниже 1.5x — предупреждение, ниже 1.0x —
+        стресс. Значения считаются на backend в <code>Decimal</code> по ГИР БО.
+      </p>
 
       <p className="text-xs text-muted">
         Коэффициенты считаются на backend в <code>Decimal</code> по последнему раскрытому

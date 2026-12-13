@@ -3,8 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RatingBadge, RiskBadge } from "@/components/badges";
 import { IssuesTable } from "@/components/issues-table";
+import { IssuerAuditPanel } from "@/components/issuer-audit-panel";
 import { DebtSpiralPanel } from "@/components/issuer-debt-spiral";
 import { FinancialRatiosGrid, FinancialsTable } from "@/components/issuer-financials";
+import { MoexGspreadPanel } from "@/components/issuer-market-gspread";
 import { IssuerRatingsPanel } from "@/components/issuer-ratings";
 import { RiskAnalysis } from "@/components/issuer-risk";
 import { MarketHeader } from "@/components/market-header";
@@ -149,11 +151,19 @@ export default async function IssuerPage({ params }: PageProps) {
         reasons={riskReasons}
       />
 
+      <MoexGspreadPanel
+        gspreadBps={issuer.moex_bond_gspread_bps}
+        bondCount={issuer.moex_bond_count}
+        updatedAt={issuer.moex_bond_updated_at}
+      />
+
       <DebtSpiralPanel debtSpiral={issuer.debt_spiral} />
 
       <FinancialRatiosGrid ratios={issuer.financial_ratios} />
 
       <FinancialsTable items={issuer.financials} />
+
+      <IssuerAuditPanel issuerId={issuer.issuer_id} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">

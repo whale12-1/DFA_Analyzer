@@ -171,6 +171,7 @@ cd ..
 | Типы backend | `cd backend; uv run mypy src tests` |
 | Frontend dev | `cd frontend; npm run dev` |
 | Типы frontend | `cd frontend; npm run typecheck` |
+| Тесты frontend (Vitest) | `cd frontend; npm test` |
 | Линт frontend | `cd frontend; npm run lint` |
 | Сборка frontend | `cd frontend; npm run build` |
 | UI smoke-проверка | `cd frontend; npm run ui:check` (нужны запущенные API и web) |

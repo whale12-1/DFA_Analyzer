@@ -98,6 +98,28 @@ export function formatBps(value: string | null | undefined): string {
   return `${sign}${moneyFormatter.format(parsed)} б.п.`;
 }
 
+/** Базисные пункты для рыночного G-spread: `null` → аккуратный прочерк, не ноль. */
+export function formatBpsValue(value: string | null | undefined): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  const sign = parsed > 0 ? "+" : "";
+  return `${sign}${moneyFormatter.format(parsed)} б.п.`;
+}
+
+/**
+ * Покрытие процентов (`interest_coverage = EBIT / проценты к уплате`).
+ * Пример: `"2.4500"` → `2,45x`. `null` остаётся `—`.
+ */
+export function formatCoverage(value: string | null | undefined): string {
+  const parsed = toNumber(value);
+  if (parsed === null) {
+    return "—";
+  }
+  return `${percentFormatter.format(parsed)}x`;
+}
+
 export function formatDate(value: string | null | undefined): string {
   if (!value) {
     return "—";
@@ -242,6 +264,86 @@ export const EXTRACTION_STATUS_LABELS: Record<string, string> = {
   needs_review: "на проверке",
   failed: "ошибка разбора",
 };
+
+/**
+ * Статусы выпуска в ОИС (`dfa_issues.status`): понятные русские подписи.
+ * `open`/`created` — будущие и открытые размещения, `released` — размещён,
+ * `burned`/`matured`/`finished` — погашен, `failed` — не вышел.
+ */
+export const ISSUE_STATUS_LABELS: Record<string, string> = {
+  open: "Открыто размещение",
+  created: "Создан, размещение не начато",
+  released: "Размещён",
+  burned: "Погашен",
+  matured: "Погашен",
+  finished: "Завершён",
+  failed: "Не состоялся",
+};
+
+export function issueStatusLabel(status: string | null | undefined): string | null {
+  if (!status) {
+    return null;
+  }
+  return ISSUE_STATUS_LABELS[status] ?? status;
+}
+
+/**
+ * Короткие читаемые названия площадок для фильтра и таблицы.
+ * Полное имя ОИС остаётся в value запроса — сокращается только подпись, чтобы
+ * бейдж «Сбер (Цифровые активы)» не переносился на три строки.
+ */
+export const OIS_SHORT_LABELS: Record<string, string> = {
+  "Сбер (Цифровые активы)": "Сбер",
+  "А-Токен (Альфа-Банк)": "А-Токен",
+  "СПБ Биржа": "СПБ Биржа",
+  "ЦФА Хаб": "ЦФА Хаб",
+  "Токеон": "Токеон",
+  "Атомайз": "Атомайз",
+  "ВТБ": "ВТБ",
+  "ВТБ Капитал Трейдинг": "ВТБ Капитал",
+  "Банк Уралсиб": "Уралсиб",
+  "Лайтхаус": "Лайтхаус",
+  "Мадригал ОИС": "Мадригал",
+  "МРЦ": "МРЦ",
+};
+
+/**
+ * Короткое имя ОИС: явный словарь, иначе название без уточнения в скобках
+ * (`«Площадка (организатор)»` → `«Площадка»`).
+ */
+export function oisShortLabel(name: string | null | undefined): string {
+  if (!name) {
+    return "—";
+  }
+  return OIS_SHORT_LABELS[name] ?? (name.replace(/\s*\(.*\)\s*$/, "").trim() || name);
+}
+
+/** Уровень риска ИИ-аудита отчётности (`low` / `medium` / `high` / `unknown`). */
+export const AUDIT_RISK_LABELS: Record<string, string> = {
+  low: "Низкий",
+  medium: "Средний",
+  high: "Высокий",
+  unknown: "Не определён",
+};
+
+/** Тип сохранённого источника аудита (`issuer_audits.sources[].kind`). */
+export const AUDIT_SOURCE_KIND_LABELS: Record<string, string> = {
+  local_pdf: "PDF отчёта",
+  local_text: "Текст отчёта",
+  girbo_excerpt: "Выписка ГИР БО",
+  disclosure_pdf: "PDF e-disclosure",
+};
+
+/** Раздел отчёта, из которого взята цитата красного флага аудита. */
+export const AUDIT_SECTION_LABELS: Record<string, string> = {
+  audit_opinion: "Аудиторское заключение",
+  going_concern: "Непрерывность деятельности",
+  debt: "Кредиты и ковенанты",
+  related_parties: "Связанные стороны",
+  contingent_liabilities: "Поручительства и обязательства",
+  subsequent_events: "События после отчётной даты",
+};
+
 
 /** Коды юридических оговорок из PDF «Решение о выпуске». */
 export const LEGAL_CLAUSE_LABELS: Record<string, string> = {

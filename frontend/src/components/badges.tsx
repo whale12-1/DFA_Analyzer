@@ -18,6 +18,7 @@ import {
   RATING_QUALITY_LABELS,
   RISK_LEVEL_LABELS,
   RISK_SEVERITY_LABELS,
+  oisShortLabel,
   toNumber,
 } from "@/lib/format";
 
@@ -248,6 +249,23 @@ export function LegalFlags({
           {flag.label}
         </span>
       ))}
+    </span>
+  );
+}
+
+/**
+ * Компактный бейдж площадки ОИС с коротким читаемым названием
+ * (`«Сбер (Цифровые активы)»` → `«Сбер»`). Полное имя — в `title`.
+ * `whitespace-nowrap` не даёт длинному названию переноситься на три строки.
+ */
+export function OisBadge({ name }: { name: string | null | undefined }) {
+  const label = oisShortLabel(name);
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-inset ring-line"
+      title={name ?? undefined}
+    >
+      {label}
     </span>
   );
 }

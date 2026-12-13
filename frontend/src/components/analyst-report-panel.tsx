@@ -118,10 +118,14 @@ function ReportBody({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${VERDICT_STYLES[report.verdict]}`}
+          data-verdict={report.verdict}
+          title={`Вердикт: ${report.verdict_label}`}
+          className={`inline-flex max-w-full items-start gap-1 rounded-full px-2.5 py-1 text-left text-xs font-semibold whitespace-normal break-words ring-1 ring-inset ${VERDICT_STYLES[report.verdict]}`}
         >
-          <span aria-hidden="true">●</span>
-          {report.verdict_label}
+          <span aria-hidden="true" className="mt-0.5 shrink-0">
+            ●
+          </span>
+          <span className="min-w-0">{report.verdict_label}</span>
         </span>
       </div>
 

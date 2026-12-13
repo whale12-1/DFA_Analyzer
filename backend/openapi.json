@@ -2955,6 +2955,11 @@
       },
       "IssuerCardResponse": {
         "properties": {
+          "issuer_id": {
+            "type": "integer",
+            "title": "Issuer Id",
+            "description": "Внутренний идентификатор эмитента (ключ эндпоинтов ИИ-аудита `…/audit`)"
+          },
           "inn": {
             "type": "string",
             "title": "Inn"
@@ -3124,6 +3129,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "issuer_id",
           "inn",
           "name",
           "short_name",

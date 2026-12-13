@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import { MarketHeader } from "@/components/market-header";
 import { Screener } from "@/components/screener";
-import { fetchFilters, fetchIssues, type IssueFiltersResponse, type IssueListResponse } from "@/lib/api";
+import {
+  fetchFilters,
+  fetchIssues,
+  type IssueFiltersResponse,
+  type IssueListResponse,
+  type Lifecycle,
+} from "@/lib/api";
 
 // Скринер всегда показывает актуальные данные: страница рендерится на каждый запрос.
 export const dynamic = "force-dynamic";
@@ -25,18 +31,34 @@ function ApiUnavailable({ message }: { message: string }) {
   );
 }
 
+const LIFECYCLES: readonly Lifecycle[] = ["all", "active", "upcoming", "matured"];
+
+function parseLifecycle(
+  raw: string | string[] | undefined,
+  onlyActiveRaw: string | string[] | undefined,
+): Lifecycle {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (LIFECYCLES.includes(value as Lifecycle)) {
+    return value as Lifecycle;
+  }
+  // Обратная совместимость: старые ссылки `?only_active=false` показывали всё.
+  const onlyActive = Array.isArray(onlyActiveRaw) ? onlyActiveRaw[0] : onlyActiveRaw;
+  return onlyActive === "false" ? "all" : "active";
+}
+
 export default async function HomePage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  // «Только действующие» включено по умолчанию; `?only_active=false` показывает погашенные.
-  const onlyActive = (await searchParams).only_active !== "false";
+  // Жизненный цикл из URL (`?lifecycle=upcoming`); по умолчанию — действующие.
+  const params = await searchParams;
+  const lifecycle = parseLifecycle(params.lifecycle, params.only_active);
   let issues: IssueListResponse;
   let filters: IssueFiltersResponse;
   try {
     [issues, filters] = await Promise.all([
-      fetchIssues({ limit: 100, onlyActive }),
+      fetchIssues({ limit: 100, lifecycle }),
       fetchFilters(),
     ]);
   } catch (error) {
@@ -46,7 +68,7 @@ export default async function HomePage({
   return (
     <div className="flex flex-col gap-4">
       <MarketHeader />
-      <Screener initialData={issues} filters={filters} initialOnlyActive={onlyActive} />
+      <Screener initialData={issues} filters={filters} initialLifecycle={lifecycle} />
     </div>
   );
 }

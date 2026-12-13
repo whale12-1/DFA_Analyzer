@@ -184,6 +184,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/issuers/{issuer_id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * ИИ-аудит свежего отчёта эмитента из кэша
+         * @description Возвращает **сохранённый** ИИ-аудит финансового отчёта эмитента (`issuer_audits`) из кэша: модель здесь не вызывается. Аудит строится по вырезке целевых разделов (аудиторское заключение, непрерывность деятельности, кредиты и ковенанты, связанные стороны, поручительства, события после отчётной даты); каждый красный флаг содержит цитату, проверенную по тексту (`quote_verified`). `status=missing` и `report=null` — аудита ещё нет (запустите `POST /api/v1/issuers/{issuer_id}/audit/generate`); `is_stale=true` — сохранённый аудит построен по другому документу. `sources[]` — загруженные отчёты, `disclosure` — последняя проверка доступности e-disclosure. 404 — если эмитент не найден.
+         */
+        get: operations["get_issuer_audit_api_v1_issuers__issuer_id__audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issuers/{issuer_id}/audit/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Сгенерировать ИИ-аудит отчёта эмитента (Ollama / fallback)
+         * @description Запускает ИИ-аудит последнего загруженного отчёта эмитента: вырезает релевантные кредитному риску разделы, отправляет их локальной LLM Ollama и валидирует строгий JSON (`risk_level`, `summary`, `red_flags` с цитатами, заметки по связанным сторонам, условным обязательствам и аудиторскому заключению). `force=false` отдаёт актуальный аудит из кэша (ключ — `(issuer_id, source_doc_hash, prompt_version)`) без вызова модели; `force=true` перегенерирует и перезапишет строку. Детерминированный fallback (`source=fallback`) отдаётся с причиной и **не кэшируется**. 422 — если у эмитента нет загруженного отчёта, файл отсутствует, PDF без текстового слоя или в документе нет релевантных разделов; 404 — эмитент не найден.
+         */
+        post: operations["post_issuer_audit_generate_api_v1_issuers__issuer_id__audit_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta/filters": {
         parameters: {
             query?: never;
@@ -1040,10 +1080,248 @@ export interface components {
             generated_at: string;
         };
         /**
+         * IssuerAuditDetails
+         * @description Содержимое ИИ-аудита отчёта эмитента.
+         */
+        IssuerAuditDetails: {
+            /**
+             * Risk Level
+             * @description Уровень риска по аудиту: low / medium / high / unknown
+             * @enum {string}
+             */
+            risk_level: "low" | "medium" | "high" | "unknown";
+            /**
+             * Summary
+             * @description Резюме аудита: что показал отчёт
+             */
+            summary: string;
+            /**
+             * Red Flags
+             * @description Красные флаги с цитатами
+             */
+            red_flags?: components["schemas"]["IssuerAuditFlagItem"][];
+            /**
+             * Related Party Notes
+             * @description Наблюдения по связанным сторонам
+             */
+            related_party_notes?: string[];
+            /**
+             * Contingent Liabilities Notes
+             * @description Наблюдения по поручительствам и условным обязательствам
+             */
+            contingent_liabilities_notes?: string[];
+            /**
+             * Audit Opinion Notes
+             * @description Наблюдения по аудиторскому заключению
+             */
+            audit_opinion_notes?: string[];
+            /**
+             * Fragments
+             * @description Какие разделы отчёта вырезаны для LLM
+             */
+            fragments?: components["schemas"]["IssuerAuditFragmentItem"][];
+            /**
+             * Source
+             * @description Источник аудита: ollama — локальная LLM, fallback — детерминированные правила
+             * @enum {string}
+             */
+            source: "ollama" | "fallback";
+            /**
+             * Model Name
+             * @description Модель Ollama или имя детерминированного генератора
+             */
+            model_name: string;
+            /**
+             * Prompt Version
+             * @description Версия промпта и схемы аудита
+             */
+            prompt_version: string;
+            /**
+             * Generation Ms
+             * @description Время генерации аудита, миллисекунды
+             */
+            generation_ms: number;
+            /**
+             * Generated At
+             * Format: date-time
+             * @description Момент генерации аудита (UTC)
+             */
+            generated_at: string;
+        };
+        /**
+         * IssuerAuditFlagItem
+         * @description Красный флаг аудита с цитатой и отметкой её проверки.
+         */
+        IssuerAuditFlagItem: {
+            /**
+             * Text
+             * @description Короткая формулировка риска
+             */
+            text: string;
+            /**
+             * Quote
+             * @description Цитата из отчёта (если приведена)
+             */
+            quote?: string | null;
+            /**
+             * Source Section
+             * @description Раздел источника: `audit_opinion` / `going_concern` / `debt` / `related_parties` / `contingent_liabilities` / `subsequent_events`
+             */
+            source_section?: string | null;
+            /**
+             * Page
+             * @description Страница отчёта (с 1)
+             */
+            page?: number | null;
+            /**
+             * Quote Verified
+             * @description Цитата найдена в переданных фрагментах отчёта (сверка на backend)
+             */
+            quote_verified: boolean;
+            /**
+             * Note
+             * @description Пояснение, если цитата не приведена или не найдена в тексте
+             */
+            note?: string | null;
+        };
+        /**
+         * IssuerAuditFragmentItem
+         * @description Раздел отчёта, который попал в контекст LLM (сгруппировано по разделу).
+         */
+        IssuerAuditFragmentItem: {
+            /**
+             * Section
+             * @description Код раздела (`debt`, `audit_opinion`, ...)
+             */
+            section: string;
+            /**
+             * Title
+             * @description Человекочитаемое название раздела
+             */
+            title: string;
+            /**
+             * Pages
+             * @description Страницы фрагментов этого раздела
+             */
+            pages: number[];
+            /**
+             * Chars
+             * @description Суммарная длина фрагментов раздела, символов
+             */
+            chars: number;
+        };
+        /**
+         * IssuerAuditResponse
+         * @description Состояние кэша ИИ-аудита и сам аудит (``report=null`` — аудита ещё нет).
+         */
+        IssuerAuditResponse: {
+            /** Issuer Id */
+            issuer_id: number;
+            /** Issuer Inn */
+            issuer_inn: string;
+            /** Issuer Name */
+            issuer_name: string;
+            /**
+             * Status
+             * @description ready — аудит есть (кэш или только что сгенерирован), missing — аудита нет
+             * @enum {string}
+             */
+            status: "ready" | "missing";
+            /**
+             * Prompt Version
+             * @description Версия промпта и схемы аудита (сейчас v1)
+             */
+            prompt_version: string;
+            /**
+             * Source Doc Hash
+             * @description SHA-256 последнего загруженного отчёта эмитента (актуальный ключ кэша)
+             */
+            source_doc_hash?: string | null;
+            /**
+             * Is Stale
+             * @description true — сохранённый аудит построен по другому документу/версии промпта
+             */
+            is_stale: boolean;
+            /**
+             * Cached
+             * @description true — аудит взят из кэша, false — сгенерирован в этом запросе
+             */
+            cached: boolean;
+            /**
+             * Fallback Reason
+             * @description Почему отдан детерминированный аудит (`source=fallback`): ошибка Ollama, таймаут, невалидный JSON или `use_llm=false`; null — аудит от LLM
+             */
+            fallback_reason?: string | null;
+            /** @description Сам аудит; null — аудита в кэше нет (`status=missing`) */
+            report?: components["schemas"]["IssuerAuditDetails"] | null;
+            /**
+             * Sources
+             * @description Сохранённые исходные отчёты эмитента
+             */
+            sources?: components["schemas"]["IssuerAuditSourceItem"][];
+            /** @description Последняя проверка доступности e-disclosure (null — не проверяли) */
+            disclosure?: components["schemas"]["IssuerDisclosureStatusItem"] | null;
+            /**
+             * Disclaimer
+             * @description Напоминание, что это не инвестиционная рекомендация
+             */
+            disclaimer: string;
+            /**
+             * Generated At
+             * Format: date-time
+             * @description Момент формирования ответа API (UTC)
+             */
+            generated_at: string;
+        };
+        /**
+         * IssuerAuditSourceItem
+         * @description Сохранённый исходный отчёт эмитента (контур Raw).
+         */
+        IssuerAuditSourceItem: {
+            /** Raw Document Id */
+            raw_document_id: number;
+            /**
+             * Kind
+             * @description Тип источника: local_pdf / local_text / girbo_excerpt / disclosure_pdf
+             */
+            kind: string;
+            /**
+             * Name
+             * @description Имя файла или адрес исходного отчёта
+             */
+            name: string;
+            /**
+             * Period Key
+             * @description Период отчётности, например 2025
+             */
+            period_key: string;
+            /**
+             * Doc Hash
+             * @description SHA-256 документа (часть ключа кэша аудита)
+             */
+            doc_hash: string;
+            /**
+             * Media Type
+             * @description Content-Type сохранённого документа
+             */
+            media_type: string;
+            /**
+             * Fetched At
+             * Format: date-time
+             * @description Момент сохранения документа (UTC)
+             */
+            fetched_at: string;
+        };
+        /**
          * IssuerCardResponse
          * @description Полная карточка эмитента.
          */
         IssuerCardResponse: {
+            /**
+             * Issuer Id
+             * @description Внутренний идентификатор эмитента (ключ эндпоинтов ИИ-аудита `…/audit`)
+             */
+            issuer_id: number;
             /** Inn */
             inn: string;
             /** Name */
@@ -1090,6 +1368,21 @@ export interface components {
             financial_ratios?: components["schemas"]["IssuerFinancialRatiosSchema"] | null;
             /** @description Сигналы долговой спирали по выпускам ЦФА */
             debt_spiral: components["schemas"]["DebtSpiralSchema"];
+            /**
+             * Moex Bond Gspread Bps
+             * @description Медианный G-spread биржевых облигаций эмитента к кривой ОФЗ, б.п. (рыночный барометр риска); `null` — сопоставимых торгуемых бумаг нет
+             */
+            moex_bond_gspread_bps?: string | null;
+            /**
+             * Moex Bond Count
+             * @description Сколько облигаций участвовало в расчёте медианного спреда
+             */
+            moex_bond_count?: number | null;
+            /**
+             * Moex Bond Updated At
+             * @description Момент расчёта рыночного G-spread (UTC)
+             */
+            moex_bond_updated_at?: string | null;
             /** Issues */
             issues: components["schemas"]["IssueListItem"][];
             /** Moex Bonds */
@@ -1099,6 +1392,42 @@ export interface components {
              * Format: date-time
              */
             generated_at: string;
+        };
+        /**
+         * IssuerDisclosureStatusItem
+         * @description Результат проверки доступности e-disclosure (без обхода защиты).
+         */
+        IssuerDisclosureStatusItem: {
+            /**
+             * Checked
+             * @description Проверка выполнялась
+             */
+            checked: boolean;
+            /**
+             * Available
+             * @description true — сайт отдал HTML с компаниями; false — JS-челлендж/капча/отказ; null — снимок без статуса
+             */
+            available?: boolean | null;
+            /**
+             * Reason
+             * @description Причина недоступности: `javascript_challenge`, `captcha_or_js_challenge`, ...
+             */
+            reason?: string | null;
+            /**
+             * Companies Found
+             * @description Сколько компаний нашлось в HTML-выдаче
+             */
+            companies_found: number;
+            /**
+             * Checked At
+             * @description Момент проверки (UTC)
+             */
+            checked_at?: string | null;
+            /**
+             * Source Url
+             * @description Адрес проверенного поиска
+             */
+            source_url?: string | null;
         };
         /**
          * IssuerFinancialItem
@@ -1155,6 +1484,21 @@ export interface components {
              * @description Итого активы (1600), ₽
              */
             total_assets?: string | null;
+            /**
+             * Interest Expense
+             * @description Проценты к уплате (2330), ₽
+             */
+            interest_expense?: string | null;
+            /**
+             * Profit Before Tax
+             * @description Прибыль до налогообложения (2300), ₽
+             */
+            profit_before_tax?: string | null;
+            /**
+             * Receivables
+             * @description Дебиторская задолженность (1230), ₽
+             */
+            receivables?: string | null;
             /**
              * Active Lawsuits Sum
              * @description Сумма активных судебных исков, ₽
@@ -1226,6 +1570,21 @@ export interface components {
              * @description Динамика чистой прибыли год к году, %
              */
             net_profit_yoy_percent?: string | null;
+            /**
+             * Interest Coverage
+             * @description Покрытие процентов (EBIT / проценты к уплате), x
+             */
+            interest_coverage?: string | null;
+            /**
+             * Receivables To Revenue
+             * @description Дебиторская задолженность / выручка, 0..1
+             */
+            receivables_to_revenue?: string | null;
+            /**
+             * Receivables Yoy Percent
+             * @description Динамика дебиторской задолженности год к году, %
+             */
+            receivables_yoy_percent?: string | null;
             /**
              * Negative Equity
              * @description Собственный капитал отрицательный или нулевой
@@ -1749,10 +2108,20 @@ export interface operations {
                 data_scope?: "all" | "live" | "demo";
                 /** @description Фильтр по полноте данных выпуска */
                 extraction_status?: components["schemas"]["ExtractionStatus"] | null;
-                /** @description true (по умолчанию) — только действующие выпуски: дата погашения не в прошлом; false — вместе с погашенными */
+                /** @description Дата размещения не раньше (включительно, YYYY-MM-DD) */
+                placement_from?: string | null;
+                /** @description Дата размещения не позже (включительно, YYYY-MM-DD) */
+                placement_to?: string | null;
+                /** @description Дата погашения не раньше (включительно, YYYY-MM-DD) */
+                maturity_from?: string | null;
+                /** @description Дата погашения не позже (включительно, YYYY-MM-DD) */
+                maturity_to?: string | null;
+                /** @description Жизненный цикл: upcoming — будущие/открытые размещения, active — действующие не погашенные, matured — погашенные, all — без отсечения. null — текущее поведение (`only_active`) */
+                lifecycle?: ("all" | "active" | "upcoming" | "matured") | null;
+                /** @description true (по умолчанию) — только действующие выпуски: дата погашения не в прошлом; false — вместе с погашенными. Игнорируется, если задан `lifecycle` */
                 only_active?: boolean;
                 /** @description Поле сортировки */
-                sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "maturity_date" | "risk_level";
+                sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "placement_date" | "maturity_date" | "risk_level";
                 /** @description Направление сортировки */
                 sort_dir?: "asc" | "desc";
                 /** @description Размер страницы */
@@ -2020,6 +2389,89 @@ export interface operations {
                 content?: never;
             };
             /** @description Некорректный ИНН */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_issuer_audit_api_v1_issuers__issuer_id__audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Идентификатор эмитента в DFA Analyzer */
+                issuer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerAuditResponse"];
+                };
+            };
+            /** @description Эмитент не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_issuer_audit_generate_api_v1_issuers__issuer_id__audit_generate_post: {
+        parameters: {
+            query?: {
+                /** @description true — перегенерировать аудит, игнорируя кэш (upsert) */
+                force?: boolean;
+                /** @description false — только детерминированный аудит без запросов к Ollama (офлайн-режим и отладка) */
+                use_llm?: boolean;
+                /** @description Конкретный сохранённый отчёт; null — последний загруженный */
+                raw_document_id?: number | null;
+            };
+            header?: never;
+            path: {
+                /** @description Идентификатор эмитента в DFA Analyzer */
+                issuer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerAuditResponse"];
+                };
+            };
+            /** @description Эмитент не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Данных для аудита недостаточно; `detail` содержит код и пояснение */
             422: {
                 headers: {
                     [name: string]: unknown;

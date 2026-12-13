@@ -11,13 +11,17 @@ import {
   type IssueFiltersResponse,
   type IssueListResponse,
   type IssuesQuery,
+  type Lifecycle,
   type RiskLevel,
   type SortField,
   type SortOrder,
 } from "@/lib/api";
-import { COUPON_TYPE_LABELS, RISK_LEVEL_LABELS } from "@/lib/format";
+import { COUPON_TYPE_LABELS, RISK_LEVEL_LABELS, oisShortLabel } from "@/lib/format";
 
 const selectClass =
+  "h-9 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent";
+
+const dateInputClass =
   "h-9 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent";
 
 /** Размер страницы: сортировка и пагинация выполняются на сервере. */
@@ -30,11 +34,27 @@ const DATA_SCOPE_OPTIONS: { value: DataScope; label: string; hint: string }[] = 
   { value: "demo", label: "Демо", hint: "Только демонстрационные данные seed" },
 ];
 
+/**
+ * Сегментированный переключатель жизненного цикла. `upcoming` — это «радар»
+ * будущих и открытых размещений (счётчик подтягивается отдельным запросом).
+ */
+const LIFECYCLE_OPTIONS: { value: Lifecycle; label: string; hint: string }[] = [
+  {
+    value: "upcoming",
+    label: "Будущие и открытые",
+    hint: "Радар: выпуски, которые ещё размещаются или откроются",
+  },
+  { value: "active", label: "Действующие", hint: "Размещены и ещё не погашены" },
+  { value: "matured", label: "Погашенные", hint: "Срок погашения уже прошёл" },
+  { value: "all", label: "Все", hint: "Без отсечения по жизненному циклу" },
+];
+
 /** Соответствие колонок таблицы полям сортировки API. */
 const SORT_FIELD_BY_COLUMN: Record<string, SortField> = {
   yield_net_percent: "net_xirr_13",
   spread_to_benchmark_bps: "spread_to_moex_bps",
   spread_to_ofz_bps: "spread_to_ofz_bps",
+  placement_date: "placement_date",
   maturity_date: "maturity_date",
 };
 
@@ -43,16 +63,20 @@ const DEFAULT_SORTING: SortingState = [{ id: "yield_net_percent", desc: true }];
 /**
  * Скринер ЦФА: фильтры, сортировка и пагинация — серверные (TanStack Query).
  * Финансовые величины приходят из API готовыми и не пересчитываются.
+ *
+ * Даты размещения/погашения и жизненный цикл уходят в API как `placement_from`,
+ * `placement_to`, `maturity_from`, `maturity_to`, `lifecycle`. `only_active`
+ * больше не используется: его роль выполняет переключатель «Действующие».
  */
 export function Screener({
   initialData,
   filters,
-  initialOnlyActive = true,
+  initialLifecycle = "active",
 }: {
   initialData: IssueListResponse;
   filters: IssueFiltersResponse;
-  /** Начальное состояние фильтра «Только действующие» (из URL `?only_active=false`). */
-  initialOnlyActive?: boolean;
+  /** Начальный жизненный цикл из URL `?lifecycle=` (по умолчанию «Действующие»). */
+  initialLifecycle?: Lifecycle;
 }) {
   const [oisName, setOisName] = useState("");
   const [couponType, setCouponType] = useState<CouponType | "">("");
@@ -60,11 +84,32 @@ export function Screener({
   const [search, setSearch] = useState("");
   const [dataScope, setDataScope] = useState<DataScope>("all");
   const [availableToNonQualified, setAvailableToNonQualified] = useState(false);
-  const [onlyActive, setOnlyActive] = useState(initialOnlyActive);
+  const [lifecycle, setLifecycle] = useState<Lifecycle>(initialLifecycle);
+  const [placementFrom, setPlacementFrom] = useState("");
+  const [placementTo, setPlacementTo] = useState("");
+  const [maturityFrom, setMaturityFrom] = useState("");
+  const [maturityTo, setMaturityTo] = useState("");
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [presetActive, setPresetActive] = useState(false);
   const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORTING);
   const [offset, setOffset] = useState(0);
 
   const deferredSearch = useDeferredValue(search);
+
+  /** «Мягкое» обновление адреса без перезапроса SSR (жизненный цикл в URL). */
+  const syncLifecycleUrl = (value: Lifecycle) => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete("only_active");
+    if (value === "active") {
+      url.searchParams.delete("lifecycle");
+    } else {
+      url.searchParams.set("lifecycle", value);
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  };
 
   // Любое изменение фильтра возвращает на первую страницу.
   const handleSearchChange = (value: string) => {
@@ -91,21 +136,35 @@ export function Screener({
     setAvailableToNonQualified(value);
     setOffset(0);
   };
-  /**
-   * Показ погашенных выпусков синхронизирован с URL: `?only_active=false`
-   * включает их, значение по умолчанию (только действующие) параметр убирает.
-   * `history.replaceState` — «мягкое» обновление адреса без перезапроса SSR.
-   */
-  const handleOnlyActiveChange = (value: boolean) => {
-    setOnlyActive(value);
+  const handleLifecycleChange = (value: Lifecycle) => {
+    setLifecycle(value);
+    setPresetActive(false);
     setOffset(0);
-    const url = new URL(window.location.href);
-    if (value) {
-      url.searchParams.delete("only_active");
-    } else {
-      url.searchParams.set("only_active", "false");
+    syncLifecycleUrl(value);
+  };
+
+  /**
+   * Пресет «Крупные и интересные»: будущие/открытые размещения, доступные
+   * неквалифицированным инвесторам, свежие сверху. Повторный клик снимает пресет.
+   * Отдельного фильтра по объёму в API нет — пресет честно опирается на доступность
+   * и дату размещения, а не подменяет её выдуманным порогом.
+   */
+  const applyPreset = () => {
+    if (presetActive) {
+      setPresetActive(false);
+      setLifecycle("active");
+      setAvailableToNonQualified(false);
+      setSorting(DEFAULT_SORTING);
+      setOffset(0);
+      syncLifecycleUrl("active");
+      return;
     }
-    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    setPresetActive(true);
+    setLifecycle("upcoming");
+    setAvailableToNonQualified(true);
+    setSorting([{ id: "placement_date", desc: true }]);
+    setOffset(0);
+    syncLifecycleUrl("upcoming");
   };
 
   const sortBy = SORT_FIELD_BY_COLUMN[sorting.at(0)?.id ?? ""] ?? "net_xirr_13";
@@ -119,7 +178,11 @@ export function Screener({
       search: deferredSearch.trim() || undefined,
       dataScope,
       availableToNonQualified: availableToNonQualified ? true : undefined,
-      onlyActive,
+      lifecycle,
+      placementFrom: placementFrom || undefined,
+      placementTo: placementTo || undefined,
+      maturityFrom: maturityFrom || undefined,
+      maturityTo: maturityTo || undefined,
       sortBy,
       sortDir,
       limit: PAGE_SIZE,
@@ -132,7 +195,11 @@ export function Screener({
       deferredSearch,
       dataScope,
       availableToNonQualified,
-      onlyActive,
+      lifecycle,
+      placementFrom,
+      placementTo,
+      maturityFrom,
+      maturityTo,
       sortBy,
       sortDir,
       offset,
@@ -146,7 +213,11 @@ export function Screener({
     !query.search &&
     query.dataScope === "all" &&
     query.availableToNonQualified === undefined &&
-    query.onlyActive === initialOnlyActive &&
+    query.lifecycle === initialLifecycle &&
+    !query.placementFrom &&
+    !query.placementTo &&
+    !query.maturityFrom &&
+    !query.maturityTo &&
     query.sortBy === "net_xirr_13" &&
     query.sortDir === "desc" &&
     offset === 0;
@@ -157,6 +228,14 @@ export function Screener({
     initialData: isDefaultQuery ? initialData : undefined,
     placeholderData: keepPreviousData,
   });
+
+  // Счётчик для бейджа «Будущие и открытые»: один лёгкий запрос (limit=1).
+  const { data: upcomingData } = useQuery({
+    queryKey: ["issues-upcoming-count", dataScope],
+    queryFn: () => fetchIssues({ lifecycle: "upcoming", dataScope, limit: 1 }),
+    staleTime: 60_000,
+  });
+  const upcomingTotal = upcomingData?.total ?? null;
 
   const issues = data?.items ?? [];
   const total = data?.total ?? 0;
@@ -171,7 +250,12 @@ export function Screener({
     Boolean(search) ||
     dataScope !== "all" ||
     availableToNonQualified ||
-    !onlyActive;
+    lifecycle !== "active" ||
+    Boolean(placementFrom) ||
+    Boolean(placementTo) ||
+    Boolean(maturityFrom) ||
+    Boolean(maturityTo) ||
+    presetActive;
 
   const resetFilters = () => {
     setOisName("");
@@ -180,9 +264,19 @@ export function Screener({
     setSearch("");
     setDataScope("all");
     setAvailableToNonQualified(false);
-    handleOnlyActiveChange(true);
+    setLifecycle("active");
+    setPresetActive(false);
+    setPlacementFrom("");
+    setPlacementTo("");
+    setMaturityFrom("");
+    setMaturityTo("");
+    setSorting(DEFAULT_SORTING);
     setOffset(0);
+    syncLifecycleUrl("active");
   };
+
+  const hasDateFilters =
+    Boolean(placementFrom) || Boolean(placementTo) || Boolean(maturityFrom) || Boolean(maturityTo);
 
   const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
     setSorting((previous) => {
@@ -192,7 +286,6 @@ export function Screener({
     setOffset(0);
   };
 
-
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -200,11 +293,87 @@ export function Screener({
         <p className="max-w-3xl text-sm text-muted">
           Эффективная доходность (XIRR) и спреды считаются на backend в Decimal: до и
           после НДФЛ, G-spread к кривой ОФЗ и премия к облигации того же эмитента на
-          Мосбирже. Сортировка и пагинация выполняются в SQL по материализованным
-          метрикам.
+          Мосбирже. Радар будущих размещений, фильтры по датам размещения и погашения,
+          сортировка и пагинация выполняются в SQL.
         </p>
       </div>
 
+      {/* Жизненный цикл + быстрые действия */}
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3">
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          Жизненный цикл
+          <div
+            role="group"
+            aria-label="Жизненный цикл выпусков"
+            className="flex h-9 items-center gap-0.5 rounded-md border border-line p-0.5"
+          >
+            {LIFECYCLE_OPTIONS.map((option) => {
+              const active = lifecycle === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => handleLifecycleChange(option.value)}
+                  aria-pressed={active}
+                  title={option.hint}
+                  className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs transition-colors ${
+                    active
+                      ? "bg-surface-muted font-semibold text-foreground ring-1 ring-inset ring-accent"
+                      : "text-muted hover:text-accent"
+                  }`}
+                >
+                  {option.label}
+                  {option.value === "upcoming" && upcomingTotal !== null ? (
+                    <span className="tabular rounded bg-accent/10 px-1 text-[11px] font-semibold text-accent">
+                      {upcomingTotal}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={applyPreset}
+          aria-pressed={presetActive}
+          title="Будущие и открытые размещения, доступные неквалифицированным инвесторам, свежие сверху"
+          className={`h-9 rounded-md border px-3 text-sm transition-colors ${
+            presetActive
+              ? "border-accent bg-surface-muted font-semibold text-accent"
+              : "border-line text-muted hover:border-accent hover:text-accent"
+          }`}
+        >
+          Крупные и интересные
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDatesOpen((value) => !value)}
+          aria-expanded={datesOpen}
+          className="flex h-9 items-center gap-1 rounded-md border border-line px-3 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
+        >
+          Даты и параметры
+          <span aria-hidden="true">{datesOpen ? "▲" : "▾"}</span>
+          {hasDateFilters ? <span className="h-1.5 w-1.5 rounded-full bg-accent" /> : null}
+        </button>
+
+        <div className="ml-auto flex items-center gap-3 text-xs text-muted">
+          {hasFilters ? (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="h-9 rounded-md border border-line px-3 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
+            >
+              Сбросить
+            </button>
+          ) : null}
+          <span>{isFetching ? "обновляю…" : `всего: ${total}`}</span>
+        </div>
+      </div>
+
+      {/* Основные фильтры */}
       <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3">
         <div className="flex flex-col gap-1 text-xs text-muted">
           Данные
@@ -255,8 +424,8 @@ export function Screener({
           >
             <option value="">Все ОИС</option>
             {filters.ois_names.map((name) => (
-              <option key={name} value={name}>
-                {name}
+              <option key={name} value={name} title={name}>
+                {oisShortLabel(name)}
               </option>
             ))}
           </select>
@@ -303,35 +472,71 @@ export function Screener({
           />
           Доступно неквалам
         </label>
-
-        <label
-          className="flex h-9 items-center gap-2 text-sm"
-          title="Погашенные выпуски скрыты: дата погашения уже прошла"
-        >
-          <input
-            type="checkbox"
-            checked={onlyActive}
-            onChange={(event) => handleOnlyActiveChange(event.target.checked)}
-            className="h-4 w-4 rounded border-line accent-[var(--accent)]"
-          />
-          Только действующие
-        </label>
-
-        <div className="ml-auto flex items-center gap-3">
-          {hasFilters ? (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="h-9 rounded-md border border-line px-3 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
-            >
-              Сбросить
-            </button>
-          ) : null}
-          <span className="text-xs text-muted">
-            {isFetching ? "обновляю…" : `всего: ${data?.total ?? 0}`}
-          </span>
-        </div>
       </div>
+
+      {/* Сворачиваемая панель дат */}
+      {datesOpen ? (
+        <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Размещение с
+              <input
+                type="date"
+                value={placementFrom}
+                max={placementTo || undefined}
+                onChange={(event) => {
+                  setPlacementFrom(event.target.value);
+                  setOffset(0);
+                }}
+                className={dateInputClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Размещение по
+              <input
+                type="date"
+                value={placementTo}
+                min={placementFrom || undefined}
+                onChange={(event) => {
+                  setPlacementTo(event.target.value);
+                  setOffset(0);
+                }}
+                className={dateInputClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Погашение с
+              <input
+                type="date"
+                value={maturityFrom}
+                max={maturityTo || undefined}
+                onChange={(event) => {
+                  setMaturityFrom(event.target.value);
+                  setOffset(0);
+                }}
+                className={dateInputClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              Погашение по
+              <input
+                type="date"
+                value={maturityTo}
+                min={maturityFrom || undefined}
+                onChange={(event) => {
+                  setMaturityTo(event.target.value);
+                  setOffset(0);
+                }}
+                className={dateInputClass}
+              />
+            </label>
+          </div>
+          <p className="text-xs text-muted">
+            Даты включительно. Сортировка по дате размещения — свежие сверху, по дате
+            погашения — ближайшие сверху (стрелки в заголовках колонок).
+          </p>
+        </div>
+      ) : null}
 
       {isError ? (
         <div className="rounded-lg border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high">

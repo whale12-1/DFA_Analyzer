@@ -178,6 +178,9 @@ class MoexBondItem(ApiModel):
 class IssuerCardResponse(ApiModel):
     """Полная карточка эмитента."""
 
+    issuer_id: int = Field(
+        description="Внутренний идентификатор эмитента (ключ эндпоинтов ИИ-аудита `…/audit`)",
+    )
     inn: str
     name: str
     short_name: str | None
