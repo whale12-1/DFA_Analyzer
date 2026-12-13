@@ -39,7 +39,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -47,6 +47,7 @@ from decimal import Decimal
 from domain.debt_spiral import (
     DFA_VOLUME_CODE,
     FUNDING_COST_CODE,
+    REFINANCING_CODE,
     SERIAL_CODE,
     DebtSpiralAssessment,
     DfaIssueSnapshot,
@@ -385,9 +386,17 @@ MATERIAL_LOSS_SHARE = Decimal("0.1")
 #: Сколько сигналов долговой спирали переводят эмитента в «красную» зону.
 SPIRAL_COMBO_SIGNALS = 2
 
-#: Сигналы спирали, которые для первоклассного эмитента являются рутиной
-#: (регулярное фондирование, а не признак долговой спирали).
-ROUTINE_FUNDING_CODES: tuple[str, ...] = (SERIAL_CODE, DFA_VOLUME_CODE)
+#: Сигналы, которые описывают **рисунок фондирования** (частота выпусков,
+#: перекладывание долга встык, рост ставки, объём ЦФА). Для крупного или
+#: рейтингованного эмитента это наблюдаемые факты регулярной программы
+#: заимствований, а не автоматический риск: штраф включается только при
+#: подтверждённом давлении рефинансирования и отсутствии запаса прочности.
+ROUTINE_FUNDING_CODES: tuple[str, ...] = (
+    SERIAL_CODE,
+    DFA_VOLUME_CODE,
+    REFINANCING_CODE,
+    FUNDING_COST_CODE,
+)
 
 #: Вклад фактора в балл скоринга (для совместимости с UI «оценка N/100»).
 FACTOR_POINTS: dict[RiskSeverity, int] = {
@@ -409,12 +418,18 @@ def looks_like_bank(name: str, short_name: str | None = None) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class RiskFactor:
-    """Один объяснимый фактор риска: код, серьёзность, заголовок и расшифровка."""
+    """Один объяснимый фактор риска: код, серьёзность, заголовок и расшифровка.
+
+    ``params`` — необязательные наблюдаемые параметры факта (выпуски, даты,
+    разрывы, ставки, суммы). Они не влияют на уровень риска и нужны для
+    прозрачности: видно, откуда взялась формулировка.
+    """
 
     code: str
     severity: RiskSeverity
     title: str
     detail: str = ""
+    params: Mapping[str, object] | None = None
 
     @property
     def points(self) -> int:
@@ -430,8 +445,10 @@ class RiskFactor:
         """JSONB-представление для `issuers.risk_reasons`.
 
         Ключи ``text``/``points`` сохранены — их читает текущий фронтенд до шага 2Г-3.
+        ``params`` добавляется только когда факт несёт наблюдаемые параметры,
+        поэтому старые записи и клиенты не ломаются.
         """
-        return {
+        payload: dict[str, object] = {
             "code": self.code,
             "severity": self.severity.value,
             "title": self.title,
@@ -439,6 +456,9 @@ class RiskFactor:
             "text": self.text,
             "points": self.points,
         }
+        if self.params:
+            payload["params"] = dict(self.params)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -932,6 +952,36 @@ def _strong_debt_coverage(ratios: FinancialRatios) -> bool:
     )
 
 
+def _routine_funding_basis(
+    profile: IssuerProfile, ratios: FinancialRatios
+) -> tuple[str, str] | None:
+    """Почему рисунок фондирования эмитента — рутина, а не риск.
+
+    Возвращает ``(вид, пояснение)`` или ``None``:
+
+    * ``rating`` — действующий инвестиционный рейтинг (``BBB-`` и выше);
+    * ``coverage`` — проценты и краткосрочный долг покрываются с запасом;
+    * ``scale`` — крупный бизнес (выручка от 10 млрд ₽) с умеренной нагрузкой
+      и неотрицательной прибылью.
+
+    Для такого эмитента частые выпуски, перекладывание долга встык и рост
+    ставки фиксируются как **наблюдаемые факты** (``info``), но не поднимают
+    «светофор»: рынок и рейтинг уже учитывают его кредитное качество.
+    """
+    investment = _investment_rating_code(profile)
+    if investment is not None:
+        return "rating", f"у эмитента инвестиционный рейтинг {investment}"
+    if _strong_debt_coverage(ratios):
+        return "coverage", "покрытие процентов и краткосрочного долга в норме"
+    latest = ratios.latest
+    if latest is not None and latest.revenue is not None:
+        revenue = ensure_decimal(latest.revenue, field="revenue")
+        profit_ok = latest.net_profit is None or latest.net_profit >= ZERO
+        if revenue >= REVENUE_MEDIUM and profit_ok and not _has_high_debt(ratios):
+            return "scale", "крупный масштаб бизнеса и умеренная долговая нагрузка"
+    return None
+
+
 def _refinancing_pressure(
     profile: IssuerProfile, ratios: FinancialRatios, spiral: DebtSpiralAssessment
 ) -> tuple[str, ...]:
@@ -962,35 +1012,39 @@ def _refinancing_pressure(
 def _spiral_factors(
     spiral: DebtSpiralAssessment,
     *,
+    routine_basis: tuple[str, str] | None = None,
     investment_grade: str | None = None,
     strong_coverage: bool = False,
     refinancing_reasons: tuple[str, ...] = (),
 ) -> list[RiskFactor]:
-    """Факторы по сигналам долговой спирали с калибровкой v2.
+    """Факторы по сигналам долговой спирали с калибровкой v3.
 
-    Серийные займы и высокий объём ЦФА — **рутина** (``info``), если у эмитента
-    есть инвестиционный рейтинг (``BBB-`` и выше) или сильное покрытие долга.
-    Без них штраф включается только в связке с признаками давления
-    рефинансирования (высокая доля краткосрочного долга, рост стоимости
-    фондирования, слабая ликвидность). Сочетание двух и более значимых сигналов
-    по-прежнему поднимает уровень до ``high``.
+    Сигналы описывают **рисунок фондирования** (частота выпусков, перекладывание
+    долга встык, рост ставки, объём ЦФА) и сохраняются как наблюдаемые факты с
+    параметрами. Штраф (``medium``) применяется только при подтверждённом
+    давлении рефинансирования и отсутствии запаса прочности. Если у эмитента
+    есть инвестиционный рейтинг, сильное покрытие долга или крупный здоровый
+    бизнес, факты остаются ``info`` — формальные совпадения дат и регулярные
+    размещения не поднимают итоговый риск.
     """
+    routine_note: str | None = None
+    if routine_basis is not None:
+        routine_note = routine_basis[1]
+    elif investment_grade is not None:
+        routine_note = f"у эмитента инвестиционный рейтинг {investment_grade}"
+    elif strong_coverage:
+        routine_note = "покрытие процентов и краткосрочного долга в норме"
+
     factors: list[RiskFactor] = []
     for signal in spiral.signals:
         severity = signal.severity
         detail = signal.detail
         if signal.code in ROUTINE_FUNDING_CODES:
-            if investment_grade is not None:
+            if routine_note is not None:
                 severity = RiskSeverity.INFO
                 detail = (
-                    f"{detail}; у эмитента инвестиционный рейтинг {investment_grade} — "
-                    "регулярное фондирование без штрафа за частоту выпусков"
-                )
-            elif strong_coverage:
-                severity = RiskSeverity.INFO
-                detail = (
-                    f"{detail}; покрытие процентов и долга в норме — "
-                    "регулярное фондирование без штрафа за частоту выпусков"
+                    f"{detail}; {routine_note} — наблюдаемый факт регулярного "
+                    "фондирования, штраф за частоту и даты выпусков не применяется"
                 )
             elif refinancing_reasons:
                 severity = RiskSeverity.MEDIUM
@@ -1007,18 +1061,14 @@ def _spiral_factors(
                 severity=severity,
                 title=signal.title,
                 detail=detail,
+                params=signal.params,
             )
         )
     meaningful = [
         factor for factor in factors if factor.severity in (RiskSeverity.MEDIUM, RiskSeverity.HIGH)
     ]
     if spiral.signal_count >= SPIRAL_COMBO_SIGNALS:
-        if investment_grade is not None or strong_coverage:
-            basis = (
-                f"у эмитента инвестиционный рейтинг {investment_grade}"
-                if investment_grade is not None
-                else "долг покрывается с запасом"
-            )
+        if routine_note is not None:
             factors.append(
                 RiskFactor(
                     code="debt_spiral_routine_funding",
@@ -1026,7 +1076,7 @@ def _spiral_factors(
                     title="Регулярное фондирование без штрафа",
                     detail=(
                         f"{spiral.signal_count} сигнала по выпускам ЦФА не поднимают уровень: "
-                        f"{basis} — серийные размещения объясняются программой фондирования"
+                        f"{routine_note} — размещения объясняются программой фондирования"
                     ),
                 )
             )
@@ -1152,8 +1202,6 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
         equity=latest.equity if latest is not None else None,
         reference_date=profile.reference_date,
     )
-    investment_grade = _investment_rating_code(profile)
-
     factors: list[RiskFactor] = []
     if latest is None:
         factors.append(_missing_financials_factor(profile))
@@ -1162,8 +1210,7 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
     factors.extend(
         _spiral_factors(
             spiral,
-            investment_grade=investment_grade,
-            strong_coverage=_strong_debt_coverage(ratios),
+            routine_basis=_routine_funding_basis(profile, ratios),
             refinancing_reasons=_refinancing_pressure(profile, ratios, spiral),
         )
     )

@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, raiseload, selectinload
 
 from core.config import Settings
+from core.storage import FileStorage
 from core.time import now_utc
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
@@ -52,9 +53,15 @@ from db.models.metrics import IssueMetrics
 from db.models.report import IssueReport
 from domain.analyst import (
     PROMPT_VERSION,
+    AnalystAuditSummary,
+    AnalystCompanyProfile,
+    AnalystDossierFact,
     AnalystFacts,
     AnalystFinancials,
+    AnalystFinancialYear,
+    AnalystIssueBrief,
     AnalystLegalTerms,
+    AnalystMoexBond,
     AnalystRating,
     AnalystReportContent,
     AnalystReportError,
@@ -65,8 +72,11 @@ from domain.analyst import (
     parse_llm_report,
     report_content_from_payload,
 )
+from domain.dossier import IssuerDossier
 from domain.ratings import active_ratings, worst_active_rating
 from domain.ratios import compute_financial_ratios
+from domain.types import RiskLevel, RiskSeverity
+from services.dossier import CompanyProfileClient, build_issuer_dossier
 from services.risks import financial_year, rating_snapshot
 from services.simulation import SimulationUnavailableError, simulate_issue
 
@@ -181,6 +191,7 @@ class OllamaClient:
         self._base_url = settings.ollama_base_url.rstrip("/")
         self._configured_model = settings.ollama_model.strip()
         self._timeout = settings.ollama_timeout_sec
+        self._num_ctx = settings.ollama_num_ctx
         self._transport = transport
 
     def _client(self) -> httpx.AsyncClient:
@@ -228,7 +239,7 @@ class OllamaClient:
             "messages": list(messages),
             "stream": False,
             "format": "json",
-            "options": {"temperature": 0.2, "num_ctx": 4096},
+            "options": {"temperature": 0.2, "num_ctx": self._num_ctx},
         }
         try:
             async with self._client() as client:
@@ -330,6 +341,128 @@ def _financial_facts(issuer: Issuer | None) -> AnalystFinancials | None:
     )
 
 
+def _company_profile_facts(dossier: IssuerDossier) -> AnalystCompanyProfile:
+    """Справка/история компании из досье (с honest-статусом источника)."""
+    profile = dossier.company_profile
+    return AnalystCompanyProfile(
+        summary=profile.summary,
+        history=profile.history,
+        source=profile.source,
+        source_url=profile.source_url,
+        status=profile.status,
+        reason=profile.reason,
+    )
+
+
+def _ratings_all(dossier: IssuerDossier) -> tuple[AnalystRating, ...]:
+    """Все рейтинги досье (действующие и отозванные) — история качества."""
+    return tuple(
+        AnalystRating(
+            agency=item.agency,
+            code=item.rating,
+            outlook=item.outlook,
+            grade=item.grade,
+            has_negative_outlook=item.has_negative_outlook,
+            rating_date=item.rating_date,
+            is_withdrawn=item.is_withdrawn,
+            quality=None if item.quality is None else item.quality.value,
+        )
+        for item in dossier.ratings
+    )
+
+
+def _financial_years(issuer: Issuer | None) -> tuple[AnalystFinancialYear, ...]:
+    """Финансовая отчётность по годам (новые первыми, не более 5 лет)."""
+    if issuer is None:
+        return ()
+    ordered = sorted(issuer.financials, key=lambda item: item.year, reverse=True)[:5]
+    return tuple(
+        AnalystFinancialYear(
+            year=item.year,
+            revenue_rub=item.revenue,
+            net_profit_rub=item.net_profit,
+            total_debt_rub=item.total_debt,
+            equity_rub=item.equity,
+            cash_rub=item.cash,
+            interest_expense_rub=item.interest_expense,
+        )
+        for item in ordered
+    )
+
+
+def _issue_briefs(
+    dossier: IssuerDossier, *, current_issue_id: int
+) -> tuple[AnalystIssueBrief, ...]:
+    """Другие выпуски эмитента (до 12) — контекст программы заимствований."""
+    briefs: list[AnalystIssueBrief] = []
+    for issue in dossier.issues:
+        if issue.issue_id == current_issue_id:
+            continue
+        briefs.append(
+            AnalystIssueBrief(
+                external_id=issue.external_id,
+                ois_name=issue.ois_name,
+                coupon_type=issue.coupon_type,
+                coupon_rate=issue.coupon_rate,
+                placement_date=issue.placement_date,
+                maturity_date=issue.maturity_date,
+                issue_volume=issue.issue_volume,
+                has_collateral=issue.has_collateral,
+                has_call_option=issue.has_call_option,
+                promised_xirr_pct=issue.promised_xirr_pct,
+            )
+        )
+        if len(briefs) >= 12:
+            break
+    return tuple(briefs)
+
+
+def _moex_bond_facts(dossier: IssuerDossier) -> tuple[AnalystMoexBond, ...]:
+    """Облигации эмитента на Мосбирже (до 12) с ликвидностью и спредом к ОФЗ."""
+    return tuple(
+        AnalystMoexBond(
+            secid=bond.secid,
+            short_name=bond.short_name,
+            ytm_percent=bond.ytm_percent,
+            maturity_date=bond.maturity_date,
+            liquidity_tier=bond.liquidity_tier.value,
+            is_traded=bond.is_traded,
+            turnover_rub=bond.turnover_rub,
+            num_trades=bond.num_trades,
+            spread_to_ofz_bps=bond.spread_to_ofz_bps,
+        )
+        for bond in dossier.moex_bonds[:12]
+    )
+
+
+def _dossier_fact_items(dossier: IssuerDossier) -> tuple[AnalystDossierFact, ...]:
+    """Наблюдаемые факты досье (до 20) для промпта модели."""
+    return tuple(
+        AnalystDossierFact(
+            code=fact.code,
+            severity=fact.severity.value,
+            title=fact.title,
+            detail=fact.detail,
+            source=fact.source,
+            params=fact.params,
+        )
+        for fact in dossier.facts[:20]
+    )
+
+
+def _audit_summary(dossier: IssuerDossier) -> AnalystAuditSummary | None:
+    """Сохранённый ИИ-аудит отчётности как компактный блок досье."""
+    if dossier.audit is None:
+        return None
+    return AnalystAuditSummary(
+        risk_level=dossier.audit.risk_level,
+        summary=dossier.audit.summary,
+        red_flags=dossier.audit.red_flags,
+        source=dossier.audit.source,
+        model_name=dossier.audit.model_name,
+    )
+
+
 def _risk_facts(issuer: Issuer | None) -> tuple[int | None, tuple[str, ...]]:
     """Балл скоринга и подтверждённые причины риска из `issuers.risk_reasons`."""
     if issuer is None:
@@ -399,11 +532,21 @@ async def _simulation_facts(
     )
 
 
-async def build_issue_facts(session: AsyncSession, issue_id: int) -> AnalystFacts | None:
-    """Собрать компактный снимок фактов выпуска (``None`` — выпуск не найден).
+async def build_issue_facts(
+    session: AsyncSession,
+    issue_id: int,
+    *,
+    settings: Settings | None = None,
+    storage: FileStorage | None = None,
+    company_client: CompanyProfileClient | None = None,
+    refresh_profile: bool = False,
+) -> AnalystFacts | None:
+    """Собрать полное досье фактов выпуска (``None`` — выпуск не найден).
 
-    Недостающие данные остаются ``None`` и явно попадают в отчёт: сервис не
-    подставляет «средние» рейтинги и не выдумывает доходность.
+    ``settings`` разрешает один поход за публичной справкой о компании (и
+    кэширует его в БД); без настроек досье читает только кэш и БД — так
+    `GET /report` остаётся быстрым и офлайн-детерминированным. Недостающие
+    данные остаются ``None`` и явно попадают в отчёт.
     """
     loaded = await _load_issue(session, issue_id)
     if loaded is None:
@@ -413,7 +556,33 @@ async def build_issue_facts(session: AsyncSession, issue_id: int) -> AnalystFact
     issuer_name = (
         (issuer.short_name or issuer.name) if issuer is not None else issue.issuer_name
     ) or issue.external_id
-    risk_score, risk_reasons = _risk_facts(issuer)
+    dossier: IssuerDossier | None = None
+    if issuer is not None:
+        dossier = await build_issuer_dossier(
+            session,
+            issuer_id=issuer.id,
+            settings=settings,
+            storage=storage,
+            profile_client=company_client,
+            allow_public_fetch=settings is not None,
+            refresh_profile=refresh_profile,
+        )
+    risk_level: RiskLevel | None
+    if dossier is not None:
+        risk_level = dossier.risk_level
+        risk_score: int | None = dossier.risk_score
+        risk_reasons = tuple(
+            factor.title
+            for factor in dossier.risk_factors
+            if factor.severity in (RiskSeverity.MEDIUM, RiskSeverity.HIGH)
+        )[:MAX_FACT_REASONS]
+        moex_gspread_bps = dossier.moex_gspread_bps
+        moex_bond_count = dossier.moex_bond_count
+    else:
+        risk_level = issuer.risk_level if issuer is not None else None
+        risk_score, risk_reasons = _risk_facts(issuer)
+        moex_gspread_bps = issuer.moex_bond_gspread_bps if issuer is not None else None
+        moex_bond_count = issuer.moex_bond_count if issuer is not None else None
     simulation, simulation_reason = await _simulation_facts(session, issue_id)
     return AnalystFacts(
         issue_id=issue.id,
@@ -427,7 +596,7 @@ async def build_issue_facts(session: AsyncSession, issue_id: int) -> AnalystFact
         coupon_type=issue.coupon_type,
         maturity_date=issue.maturity_date,
         promised_xirr_pct=None if metrics is None else metrics.gross_xirr,
-        risk_level=issuer.risk_level if issuer is not None else None,
+        risk_level=risk_level,
         risk_score=risk_score,
         risk_reasons=risk_reasons,
         rating=_rating_facts(issue),
@@ -435,8 +604,20 @@ async def build_issue_facts(session: AsyncSession, issue_id: int) -> AnalystFact
         legal=_legal_facts(issue),
         simulation=simulation,
         simulation_unavailable_reason=simulation_reason,
-        moex_bond_gspread_bps=(issuer.moex_bond_gspread_bps if issuer is not None else None),
-        moex_bond_count=issuer.moex_bond_count if issuer is not None else None,
+        moex_bond_gspread_bps=moex_gspread_bps,
+        moex_bond_count=moex_bond_count,
+        company_profile=(
+            AnalystCompanyProfile() if dossier is None else _company_profile_facts(dossier)
+        ),
+        ratings_all=() if dossier is None else _ratings_all(dossier),
+        financial_years=_financial_years(issuer),
+        issues_overview=(
+            () if dossier is None else _issue_briefs(dossier, current_issue_id=issue.id)
+        ),
+        moex_bonds=() if dossier is None else _moex_bond_facts(dossier),
+        dossier_facts=() if dossier is None else _dossier_fact_items(dossier),
+        audit=None if dossier is None else _audit_summary(dossier),
+        dossier_notes=() if dossier is None else dossier.notes,
     )
 
 
@@ -656,6 +837,9 @@ async def generate_issue_report(
     use_llm: bool = True,
     force: bool = False,
     client: OllamaClient | None = None,
+    storage: FileStorage | None = None,
+    company_client: CompanyProfileClient | None = None,
+    refresh_profile: bool = False,
 ) -> IssueReportView | None:
     """Сгенерировать отчёт по выпуску (``None`` — выпуск не найден).
 
@@ -664,8 +848,19 @@ async def generate_issue_report(
     ``use_llm=False`` — сразу детерминированный отчёт без сети. ``force=True``
     игнорирует кэш и перезаписывает сохранённый отчёт (upsert). Fallback-отчёт
     в `issue_reports` не пишется: сбой модели не «залипает» в кэше.
+
+    При ``use_llm=True`` досье может один раз сходить за публичной справкой о
+    компании (``settings.public_profile_enabled``) и закэшировать её в БД; при
+    ``use_llm=False`` сеть не используется вовсе.
     """
-    facts = await build_issue_facts(session, issue_id)
+    facts = await build_issue_facts(
+        session,
+        issue_id,
+        settings=settings if use_llm else None,
+        storage=storage,
+        company_client=company_client,
+        refresh_profile=refresh_profile,
+    )
     if facts is None:
         return None
     input_hash = compute_facts_hash(facts)

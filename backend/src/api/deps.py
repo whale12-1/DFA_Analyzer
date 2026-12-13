@@ -48,7 +48,18 @@ def get_storage(request: Request) -> FileStorage:
     return cast(FileStorage, request.app.state.storage)
 
 
+def get_storage_optional(request: Request) -> FileStorage | None:
+    """Хранилище, если приложение его инициализировало (иначе ``None``).
+
+    Нужно эндпоинтам, которые читают PDF только при наличии файла: тестовые
+    ASGI-приложения без lifespan не создают `app.state.storage`, и жёсткая
+    зависимость сделала бы такие сценарии неработоспособными.
+    """
+    return cast("FileStorage | None", getattr(request.app.state, "storage", None))
+
+
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 RedisDep = Annotated[Redis, Depends(get_redis)]
 StorageDep = Annotated[FileStorage, Depends(get_storage)]
+StorageOptionalDep = Annotated[FileStorage | None, Depends(get_storage_optional)]

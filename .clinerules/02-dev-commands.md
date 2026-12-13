@@ -159,6 +159,7 @@ cd ..
 | Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
 | Аналитические отчёты по выпускам (Ollama / fallback) | `cd backend; uv run python -m scripts.issue_reports --limit 15` (флаги `--force`, `--no-llm`, `--all-statuses`; `--limit 0` — все) |
+| Полное досье эмитента (+ ИИ-отчёт по выпуску) | `cd backend; uv run python -m scripts.issuer_dossier --inn 7710140679,7703104630` (флаги `--report`, `--force`, `--refresh-profile`, `--no-public`) |
 | Разведка площадок ОИС (1–2 запроса на площадку, без записи в БД) | `cd backend; uv run python -m scripts.recon_ois` (флаги `--only slug1,slug2`, `--remaining` — 20 неподключённых ОИС реестра ЦБ, `--skip-pdf`, `--timeout 15`) |
 | API (dev, с reload) | `cd backend; uv run uvicorn api.main:app --reload --port 8000` |
 | API (без reload) | `cd backend; uv run uvicorn api.main:app --port 8000` |
@@ -266,6 +267,39 @@ OLLAMA_TIMEOUT_SEC=240.0
 cd backend; uv run python -m scripts.issue_reports --limit 15
 cd backend; uv run python -m scripts.issue_reports --limit 0 --no-llm   # офлайн
 cd backend; uv run python -m scripts.issue_reports --limit 15 --force   # перегенерировать
+```
+
+## Досье эмитента и ИИ-анализ на полном досье (этап 5.4)
+
+`GET /api/v1/issuers/{inn}/dossier` собирает краткую справку/историю компании
+(из `raw_documents.source=issuer_report`; если её нет — Wikipedia REST API через
+`MarketHttpClient`), выпуски ЦФА с условиями PDF, финансы и коэффициенты,
+ИИ-аудит отчётности, рейтинги, облигации MOEX со спредом к ОФЗ и наблюдаемые
+факты детектора (`serial_borrowing`, `refinancing_back_to_back`,
+`funding_cost_growth`, `dfa_volume_high`, `moex_*`) с параметрами. Справка
+кэшируется в `issuer_profiles` по `(issuer_inn, source)`; неудачные попытки
+(`missing`/`unavailable`) тоже кэшируются, чтобы не «долбить» сеть.
+
+Промпт отчёта по выпуску поднят до **v4** и получает всё досье
+(`company_profile`, `ratings_all`, `financial_years`, `issues_overview`,
+`moex_bonds`, `dossier_facts`, `audit`, `dossier_notes`). Формальные совпадения
+дат и частота выпусков не считаются высоким риском для крупного/рейтингованного
+эмитента; старые v3-отчёты помечаются `is_stale`.
+
+Настройки (`.env`):
+
+```powershell
+OLLAMA_NUM_CTX=8192
+COMPANY_PROFILE_FETCH_ENABLED=true
+COMPANY_PROFILE_TIMEOUT_SECONDS=8.0
+COMPANY_PROFILE_CACHE_DAYS=90
+```
+
+```powershell
+cd backend; uv run python -m scripts.issuer_dossier --inn 7710140679,7703104630
+cd backend; uv run python -m scripts.issuer_dossier --inn 7703104630 --report
+cd backend; uv run python -m scripts.issuer_dossier --inn 7703104630 --report --force
+cd backend; uv run python -m scripts.issuer_dossier --inn 7703104630 --no-public
 ```
 
 ## Диагностика

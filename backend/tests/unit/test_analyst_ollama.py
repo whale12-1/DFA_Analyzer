@@ -119,7 +119,7 @@ async def test_chat_sends_json_format_and_returns_content() -> None:
     assert captured["model"] == MODEL
     assert captured["format"] == "json"
     assert captured["stream"] is False
-    assert captured["options"] == {"temperature": 0.2, "num_ctx": 4096}
+    assert captured["options"] == {"temperature": 0.2, "num_ctx": 8192}
     assert captured["messages"] == [{"role": "user", "content": "привет"}]
 
 

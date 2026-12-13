@@ -628,7 +628,7 @@
           "issues"
         ],
         "summary": "Сгенерировать аналитический отчёт по выпуску (Ollama / fallback)",
-        "description": "Структурированный отчёт о соотношении доходности и риска выпуска: вердикт `attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM Ollama (`POST /api/chat`, `format=json`) на основе компактного JSON фактов: параметров выпуска, действующего рейтинга, коэффициентов ГИР БО, юридических оговорок PDF и базовой симуляции Монте-Карло. Числа не выдумываются: модель видит только переданные факты, а ответ строго валидируется по схеме. `force=false` возвращает актуальный отчёт из кэша без вызова модели; `force=true` перегенерирует и **перезапишет** сохранённый отчёт. В `issue_reports` попадают только успешные ответы Ollama: при недоступности модели, таймауте, невалидном JSON или `use_llm=false` отдаётся детерминированный отчёт (`source=fallback`, `fallback_reason`), который не кэшируется. 404 — если выпуск не найден.",
+        "description": "Структурированный отчёт о соотношении доходности и риска выпуска: вердикт `attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM Ollama (`POST /api/chat`, `format=json`) на основе полного JSON досье: справки/истории компании, выпусков ЦФА с условиями PDF, финансовых годов и коэффициентов ГИР БО, ИИ-аудита отчётности, кредитных рейтингов, облигаций Мосбиржи со спредом к ОФЗ, наблюдаемых фактов и базовой симуляции Монте-Карло. Числа не выдумываются: модель видит только переданные факты, а ответ строго валидируется по схеме. `force=false` возвращает актуальный отчёт из кэша без вызова модели; `force=true` перегенерирует и **перезапишет** сохранённый отчёт. В `issue_reports` попадают только успешные ответы Ollama: при недоступности модели, таймауте, невалидном JSON или `use_llm=false` отдаётся детерминированный отчёт (`source=fallback`, `fallback_reason`), который не кэшируется. 404 — если выпуск не найден.",
         "operationId": "post_issue_report_generate_api_v1_issues__issue_id__report_generate_post",
         "parameters": [
           {
@@ -666,6 +666,18 @@
               "title": "Use Llm"
             },
             "description": "false — только детерминированный отчёт без запросов к Ollama (офлайн-режим и отладка)"
+          },
+          {
+            "name": "refresh_profile",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true — обновить краткую справку о компании из публичного источника (иначе используется кэш `issuer_profiles`)",
+              "default": false,
+              "title": "Refresh Profile"
+            },
+            "description": "true — обновить краткую справку о компании из публичного источника (иначе используется кэш `issuer_profiles`)"
           }
         ],
         "responses": {
@@ -723,6 +735,71 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/IssuerCardResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Эмитент не найден"
+          },
+          "422": {
+            "description": "Некорректный ИНН"
+          }
+        }
+      }
+    },
+    "/api/v1/issuers/{inn}/dossier": {
+      "get": {
+        "tags": [
+          "issuers"
+        ],
+        "summary": "Полное досье эмитента",
+        "description": "Собирает всё, что известно об эмитенте: краткую справку/историю компании (из загруженных отчётов, а при их отсутствии — из публичного источника с кэшированием в `issuer_profiles`), выпуски ЦФА с условиями из PDF, финансовую отчётность и коэффициенты, ИИ-аудит отчётности, кредитные рейтинги, облигации Мосбиржи со спредом к ОФЗ и наблюдаемые факты детектора с параметрами. `refresh_profile=true` обновляет публичную справку, `allow_public_fetch=false` запрещает сеть. 404 — эмитент не найден, 422 — некорректный ИНН.",
+        "operationId": "get_issuer_dossier_api_v1_issuers__inn__dossier_get",
+        "parameters": [
+          {
+            "name": "inn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "ИНН эмитента (10 или 12 цифр)",
+              "title": "Inn"
+            },
+            "description": "ИНН эмитента (10 или 12 цифр)"
+          },
+          {
+            "name": "refresh_profile",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true — обновить публичную справку о компании из источника",
+              "default": false,
+              "title": "Refresh Profile"
+            },
+            "description": "true — обновить публичную справку о компании из источника"
+          },
+          {
+            "name": "allow_public_fetch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "false — не обращаться в сеть вообще (только кэш и БД)",
+              "default": true,
+              "title": "Allow Public Fetch"
+            },
+            "description": "false — не обращаться в сеть вообще (только кэш и БД)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerDossierResponse"
                 }
               }
             }
@@ -1038,6 +1115,665 @@
         ],
         "title": "DebtSpiralSignalSchema",
         "description": "Один сигнал долговой спирали по выпускам ЦФА эмитента."
+      },
+      "DossierAuditItem": {
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "red_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Red Flags"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "risk_level",
+          "summary",
+          "source",
+          "model_name"
+        ],
+        "title": "DossierAuditItem",
+        "description": "Сохранённый ИИ-аудит отчётности эмитента."
+      },
+      "DossierCompanyProfileItem": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "ok / missing / unavailable"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "Краткая сводка о компании"
+          },
+          "history": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "History",
+            "description": "Тезисы истории компании"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Источник: wikipedia / issuer_report / none"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "Ссылка на источник"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Причина статуса missing/unavailable"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "Момент получения (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "source"
+        ],
+        "title": "DossierCompanyProfileItem",
+        "description": "Краткая справка/история компании и честный статус источника."
+      },
+      "DossierFactItem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity",
+            "description": "info / low / medium / high"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "detector / moex / audit"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params",
+            "description": "Параметры факта"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "detail",
+          "source"
+        ],
+        "title": "DossierFactItem",
+        "description": "Наблюдаемый факт досье с параметрами."
+      },
+      "DossierFinancialYearItem": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "revenue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue",
+            "description": "Выручка, ₽"
+          },
+          "net_profit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit",
+            "description": "Чистая прибыль, ₽"
+          },
+          "total_debt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Debt",
+            "description": "Совокупный долг, ₽"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity",
+            "description": "Собственный капитал, ₽"
+          },
+          "cash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash",
+            "description": "Денежные средства, ₽"
+          },
+          "interest_expense": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Expense",
+            "description": "Проценты к уплате, ₽"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "year"
+        ],
+        "title": "DossierFinancialYearItem",
+        "description": "Одна строка финансовой отчётности эмитента за год."
+      },
+      "DossierIssueItem": {
+        "properties": {
+          "issue_id": {
+            "type": "integer",
+            "title": "Issue Id"
+          },
+          "ois_name": {
+            "type": "string",
+            "title": "Ois Name"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "coupon_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CouponType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coupon_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coupon Rate",
+            "description": "Ставка купона, %"
+          },
+          "floater_spread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floater Spread",
+            "description": "Спред флоатера, п.п."
+          },
+          "placement_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement Date"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maturity Date"
+          },
+          "issue_volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Volume",
+            "description": "Объём выпуска, ₽"
+          },
+          "is_qualified_only": {
+            "type": "boolean",
+            "title": "Is Qualified Only",
+            "default": false
+          },
+          "has_collateral": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Collateral"
+          },
+          "has_call_option": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Call Option"
+          },
+          "has_put_option": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Put Option"
+          },
+          "extraction_status": {
+            "$ref": "#/components/schemas/ExtractionStatus",
+            "default": "complete"
+          },
+          "promised_xirr_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promised Xirr Pct",
+            "description": "Доходность XIRR, %"
+          },
+          "legal_terms": {
+            "items": {
+              "$ref": "#/components/schemas/DossierLegalTermItem"
+            },
+            "type": "array",
+            "title": "Legal Terms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issue_id",
+          "ois_name",
+          "external_id",
+          "title"
+        ],
+        "title": "DossierIssueItem",
+        "description": "Выпуск ЦФА эмитента с извлечёнными условиями."
+      },
+      "DossierLegalTermItem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "detected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected",
+            "description": "true/false/null — оговорка"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote",
+            "description": "Точная цитата из PDF"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "Страница PDF"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "title"
+        ],
+        "title": "DossierLegalTermItem",
+        "description": "Юридическая оговорка выпуска из PDF «Решение о выпуске»."
+      },
+      "DossierMoexBondItem": {
+        "properties": {
+          "secid": {
+            "type": "string",
+            "title": "Secid"
+          },
+          "short_name": {
+            "type": "string",
+            "title": "Short Name"
+          },
+          "ytm_percent": {
+            "type": "string",
+            "title": "Ytm Percent",
+            "description": "Доходность к погашению, %"
+          },
+          "maturity_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Maturity Date"
+          },
+          "liquidity_tier": {
+            "$ref": "#/components/schemas/LiquidityTier"
+          },
+          "is_traded": {
+            "type": "boolean",
+            "title": "Is Traded",
+            "default": true
+          },
+          "turnover_rub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Rub",
+            "description": "Дневной оборот, ₽"
+          },
+          "num_trades": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Num Trades",
+            "description": "Количество сделок"
+          },
+          "spread_to_ofz_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread To Ofz Bps",
+            "description": "G-spread к ОФЗ, б.п."
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "Момент обновления данных"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "secid",
+          "short_name",
+          "ytm_percent",
+          "maturity_date",
+          "liquidity_tier"
+        ],
+        "title": "DossierMoexBondItem",
+        "description": "Облигация эмитента на Мосбирже со спредом к ОФЗ."
+      },
+      "DossierRatingItem": {
+        "properties": {
+          "agency": {
+            "type": "string",
+            "title": "Agency",
+            "description": "Слаг агентства: acra / raexpert"
+          },
+          "rating": {
+            "type": "string",
+            "title": "Rating",
+            "description": "Код рейтинга в записи агентства"
+          },
+          "outlook": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outlook",
+            "description": "Прогноз"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade",
+            "description": "Грейд 0..21 (0 — AAA)"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RatingQuality"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Группа качества"
+          },
+          "rating_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Date",
+            "description": "Дата рейтингового действия"
+          },
+          "is_withdrawn": {
+            "type": "boolean",
+            "title": "Is Withdrawn",
+            "description": "Рейтинг отозван"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "Карточка рейтинга в источнике"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agency",
+          "rating",
+          "is_withdrawn"
+        ],
+        "title": "DossierRatingItem",
+        "description": "Кредитный рейтинг эмитента из реестра агентства."
       },
       "ExtractionNoteItem": {
         "properties": {
@@ -2246,7 +2982,7 @@
           "prompt_version": {
             "type": "string",
             "title": "Prompt Version",
-            "description": "Версия промпта и схемы отчёта (сейчас v1)"
+            "description": "Версия промпта и схемы отчёта (сейчас v4)"
           },
           "is_stale": {
             "type": "boolean",
@@ -3217,6 +3953,168 @@
         "title": "IssuerDisclosureStatusItem",
         "description": "Результат проверки доступности e-disclosure (без обхода защиты)."
       },
+      "IssuerDossierResponse": {
+        "properties": {
+          "issuer_id": {
+            "type": "integer",
+            "title": "Issuer Id"
+          },
+          "inn": {
+            "type": "string",
+            "title": "Inn"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          },
+          "ogrn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ogrn"
+          },
+          "company_profile": {
+            "$ref": "#/components/schemas/DossierCompanyProfileItem"
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/DossierRatingItem"
+            },
+            "type": "array",
+            "title": "Ratings"
+          },
+          "financials": {
+            "items": {
+              "$ref": "#/components/schemas/DossierFinancialYearItem"
+            },
+            "type": "array",
+            "title": "Financials"
+          },
+          "financial_ratios": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuerFinancialRatiosSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DossierIssueItem"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "moex_bonds": {
+            "items": {
+              "$ref": "#/components/schemas/DossierMoexBondItem"
+            },
+            "type": "array",
+            "title": "Moex Bonds"
+          },
+          "moex_gspread_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Gspread Bps",
+            "description": "Медианный G-spread к ОФЗ"
+          },
+          "moex_bond_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Bond Count",
+            "description": "Сколько бумаг в медиане"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/DossierFactItem"
+            },
+            "type": "array",
+            "title": "Facts"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "risk_score": {
+            "type": "integer",
+            "title": "Risk Score"
+          },
+          "risk_factors": {
+            "items": {
+              "$ref": "#/components/schemas/RiskFactor"
+            },
+            "type": "array",
+            "title": "Risk Factors"
+          },
+          "audit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DossierAuditItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes",
+            "description": "Чего в досье нет"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issuer_id",
+          "inn",
+          "name",
+          "short_name",
+          "ogrn",
+          "company_profile",
+          "risk_level",
+          "risk_score",
+          "generated_at"
+        ],
+        "title": "IssuerDossierResponse",
+        "description": "Полное досье эмитента: компания, финансы, выпуски, MOEX, рейтинги и факты."
+      },
       "IssuerFinancialItem": {
         "properties": {
           "year": {
@@ -4158,6 +5056,19 @@
             ],
             "title": "Detail",
             "description": "Расшифровка: какие суммы, пороги и годы сработали"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params",
+            "description": "Наблюдаемые параметры факта (выпуски, даты, разрыв, ставки, суммы); не влияют на уровень риска"
           }
         },
         "additionalProperties": false,

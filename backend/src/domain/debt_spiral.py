@@ -20,8 +20,8 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import pairwise
@@ -81,12 +81,19 @@ class DfaIssueSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class DebtSpiralSignal:
-    """Один сигнал долговой спирали: код, серьёзность, заголовок и расшифровка."""
+    """Один сигнал долговой спирали: код, серьёзность, заголовок и расшифровка.
+
+    ``params`` — наблюдаемые параметры факта (выпуски, даты, разрыв, ставки,
+    объёмы). Они позволяют аудитору и LLM видеть, **из чего** получился сигнал,
+    и не подменять регулярное фондирование оценкой «риск». Ключи и значения
+    JSON-совместимы: ``Decimal``/``date`` приводятся к строке.
+    """
 
     code: str
     severity: RiskSeverity
     title: str
     detail: str
+    params: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,16 +171,25 @@ def _placed(issues: Sequence[DfaIssueSnapshot]) -> list[tuple[date, DfaIssueSnap
 
 
 def _refinancing_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal | None:
-    """Новый выпуск размещён в окне ±30 дней от погашения предыдущего."""
+    """Новый выпуск размещён в окне ±30 дней от погашения предыдущего.
+
+    Берётся **ближайшая** пара «погашение ранее размещённого выпуска → новое
+    размещение»: это наблюдаемый факт перекладывания долга, а не любое
+    формальное совпадение дат. Выпуск, размещённый позже текущего, в качестве
+    «предыдущего» не рассматривается.
+    """
     placed = _placed(issues)
+    best: tuple[int, DebtSpiralSignal] | None = None
     for current_date, current in placed:
-        for _, previous in placed:
+        for previous_date, previous in placed:
             if previous is current or previous.maturity_date is None:
+                continue
+            if previous_date >= current_date:
                 continue
             gap = (current_date - previous.maturity_date).days
             if abs(gap) > REFINANCING_WINDOW_DAYS:
                 continue
-            return DebtSpiralSignal(
+            signal = DebtSpiralSignal(
                 code=REFINANCING_CODE,
                 severity=RiskSeverity.MEDIUM,
                 title="Рефинансирование выпуска встык",
@@ -182,8 +198,18 @@ def _refinancing_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal 
                     f"погашение «{previous.external_id}» — {previous.maturity_date:%d.%m.%Y}; "
                     f"разрыв {gap} дн. (порог ±{REFINANCING_WINDOW_DAYS} дн.)"
                 ),
+                params={
+                    "current_issue": current.external_id,
+                    "previous_issue": previous.external_id,
+                    "current_placement_date": current_date.isoformat(),
+                    "previous_maturity_date": previous.maturity_date.isoformat(),
+                    "gap_days": gap,
+                    "window_days": REFINANCING_WINDOW_DAYS,
+                },
             )
-    return None
+            if best is None or abs(gap) < best[0]:
+                best = (abs(gap), signal)
+    return None if best is None else best[1]
 
 
 def _serial_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal | None:
@@ -211,6 +237,12 @@ def _serial_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal | Non
             f"за 12 месяцев с {best_start:%d.%m.%Y} размещено {best_count} "
             f"{_issues_word(best_count)} ЦФА (порог {SERIAL_ISSUES_THRESHOLD})"
         ),
+        params={
+            "issues_count": best_count,
+            "window_start": best_start.isoformat(),
+            "window_days": SERIAL_WINDOW_DAYS,
+            "threshold": SERIAL_ISSUES_THRESHOLD,
+        },
     )
 
 
@@ -243,6 +275,15 @@ def _funding_growth(
             f"«{current.external_id}» {current_value}% (+{delta_bps:.0f} б.п., "
             f"порог {FUNDING_COST_GROWTH_BPS:.0f} б.п.)"
         ),
+        params={
+            "metric": label,
+            "previous_issue": previous.external_id,
+            "current_issue": current.external_id,
+            "previous_value_percent": str(previous_value),
+            "current_value_percent": str(current_value),
+            "delta_bps": str(delta_bps),
+            "threshold_bps": str(FUNDING_COST_GROWTH_BPS),
+        },
     )
 
 
@@ -279,6 +320,8 @@ def _volume_signal(
     if active_volume is None or active_volume <= ZERO:
         return None
     reasons: list[str] = []
+    equity_share: Decimal | None = None
+    revenue_share: Decimal | None = None
     if equity is not None and equity > ZERO:
         equity_share = active_volume / equity
         if equity_share > DFA_TO_EQUITY_THRESHOLD:
@@ -289,11 +332,17 @@ def _volume_signal(
             reasons.append(f"{_percent(revenue_share)} годовой выручки (порог 30%)")
     if not reasons:
         return None
+    params: dict[str, object] = {"active_volume_rub": str(active_volume)}
+    if equity_share is not None:
+        params["equity_share"] = str(equity_share)
+    if revenue_share is not None:
+        params["revenue_share"] = str(revenue_share)
     return DebtSpiralSignal(
         code=DFA_VOLUME_CODE,
         severity=RiskSeverity.MEDIUM,
         title="Объём ЦФА высок относительно бизнеса",
         detail=f"активные ЦФА {format_rub(active_volume)} — {', '.join(reasons)}",
+        params=params,
     )
 
 

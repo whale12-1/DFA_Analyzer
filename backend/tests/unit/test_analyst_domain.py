@@ -243,9 +243,9 @@ def test_verdict_label_is_forced_by_verdict() -> None:
     assert verdict_label_for("high_risk") == "Высокий риск потерь"
 
 
-def test_prompt_v3_separates_receivables_from_debt() -> None:
-    """Промпт v3: дебиторка — не долг, а числа берутся только из фактов."""
-    assert PROMPT_VERSION == "v3"
+def test_prompt_v4_uses_full_dossier_and_separates_receivables_from_debt() -> None:
+    """Промпт v4: полное досье, дебиторка — не долг, числа только из фактов."""
+    assert PROMPT_VERSION == "v4"
     system = build_ollama_messages(_full_facts())[0]["content"]
     lowered = system.casefold()
 
@@ -255,6 +255,9 @@ def test_prompt_v3_separates_receivables_from_debt() -> None:
     assert "debt_to_revenue" in system
     assert "точным значением" in lowered
     assert "не подставляй значение по памяти" in lowered
+    assert "dossier_facts" in system
+    assert "рефинансирование" in lowered
+    assert "всей совокупности данных" in lowered
 
 
 def test_market_gspread_is_part_of_facts_and_fallback_report() -> None:

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, status
 
 from api.deps import SessionDep, SettingsDep, StorageDep
 from api.schemas.audit import IssuerAuditResponse
+from api.schemas.dossier import IssuerDossierResponse
 from api.schemas.issuers import IssuerCardResponse
 from domain.inn import InvalidInnError, validate_inn
 from services.audit import (
@@ -15,8 +16,13 @@ from services.audit import (
     generate_issuer_audit,
     read_issuer_audit,
 )
+from services.dossier import fetch_issuer_dossier
 from services.issuers import fetch_issuer_card
-from services.presenters import issuer_audit_response, issuer_card_response
+from services.presenters import (
+    issuer_audit_response,
+    issuer_card_response,
+    issuer_dossier_response,
+)
 
 router = APIRouter(prefix="/issuers", tags=["issuers"])
 
@@ -57,6 +63,64 @@ async def get_issuer(
             detail=f"Эмитент с ИНН {normalized} не найден",
         )
     return issuer_card_response(data)
+
+
+@router.get(
+    "/{inn}/dossier",
+    response_model=IssuerDossierResponse,
+    summary="Полное досье эмитента",
+    description=(
+        "Собирает всё, что известно об эмитенте: краткую справку/историю компании "
+        "(из загруженных отчётов, а при их отсутствии — из публичного источника с "
+        "кэшированием в `issuer_profiles`), выпуски ЦФА с условиями из PDF, "
+        "финансовую отчётность и коэффициенты, ИИ-аудит отчётности, кредитные "
+        "рейтинги, облигации Мосбиржи со спредом к ОФЗ и наблюдаемые факты "
+        "детектора с параметрами. `refresh_profile=true` обновляет публичную "
+        "справку, `allow_public_fetch=false` запрещает сеть. 404 — эмитент не "
+        "найден, 422 — некорректный ИНН."
+    ),
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "Эмитент не найден"},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "Некорректный ИНН"},
+    },
+)
+async def get_issuer_dossier(
+    session: SessionDep,
+    settings: SettingsDep,
+    storage: StorageDep,
+    inn: Annotated[str, Path(description="ИНН эмитента (10 или 12 цифр)")],
+    refresh_profile: Annotated[
+        bool,
+        Query(description="true — обновить публичную справку о компании из источника"),
+    ] = False,
+    allow_public_fetch: Annotated[
+        bool,
+        Query(description="false — не обращаться в сеть вообще (только кэш и БД)"),
+    ] = True,
+) -> IssuerDossierResponse:
+    """Полное досье эмитента по ИНН."""
+    try:
+        normalized = validate_inn(inn)
+    except InvalidInnError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Некорректный ИНН: {exc}",
+        ) from exc
+    dossier = await fetch_issuer_dossier(
+        session,
+        normalized,
+        settings=settings,
+        storage=storage,
+        refresh_profile=refresh_profile,
+        allow_public_fetch=allow_public_fetch,
+    )
+    if dossier is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Эмитент с ИНН {normalized} не найден",
+        )
+    await session.commit()
+    return issuer_dossier_response(dossier)
 
 
 @router.get(

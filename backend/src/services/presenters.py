@@ -21,6 +21,17 @@ from api.schemas.audit import (
     IssuerDisclosureStatusItem,
 )
 from api.schemas.common import bps_to_str, decimal_to_str, money_to_str, percent_to_str, utc_now
+from api.schemas.dossier import (
+    DossierAuditItem,
+    DossierCompanyProfileItem,
+    DossierFactItem,
+    DossierFinancialYearItem,
+    DossierIssueItem,
+    DossierLegalTermItem,
+    DossierMoexBondItem,
+    DossierRatingItem,
+    IssuerDossierResponse,
+)
 from api.schemas.issuers import (
     DebtSpiralSchema,
     DebtSpiralSignalSchema,
@@ -53,6 +64,7 @@ from db.models.rating import IssuerRating
 from domain.audit import SECTION_TITLES, AuditFragmentSummary
 from domain.calendar import is_matured
 from domain.debt_spiral import DebtSpiralAssessment
+from domain.dossier import IssuerDossier
 from domain.money import HUNDRED
 from domain.ratings import best_active_rating, rating_quality
 from domain.ratios import FinancialRatios, single_year_ratios
@@ -323,6 +335,7 @@ def risk_factor_item(factor: DomainRiskFactor) -> RiskFactor:
         severity=factor.severity,
         title=factor.title,
         detail=factor.detail,
+        params=dict(factor.params) if factor.params else None,
     )
 
 
@@ -592,4 +605,126 @@ def issuer_audit_response(data: IssuerAuditView) -> IssuerAuditResponse:
         ),
         disclaimer=AUDIT_DISCLAIMER,
         generated_at=utc_now(),
+    )
+
+
+def issuer_dossier_response(dossier: IssuerDossier) -> IssuerDossierResponse:
+    """Полное досье эмитента → схема API (Decimal — каноническими строками)."""
+    profile = dossier.company_profile
+    audit = dossier.audit
+    return IssuerDossierResponse(
+        issuer_id=dossier.issuer_id,
+        inn=dossier.inn,
+        name=dossier.name,
+        short_name=dossier.short_name,
+        ogrn=dossier.ogrn,
+        company_profile=DossierCompanyProfileItem(
+            status=profile.status,
+            summary=profile.summary,
+            history=list(profile.history),
+            source=profile.source,
+            source_url=profile.source_url,
+            reason=profile.reason,
+            fetched_at=profile.fetched_at,
+        ),
+        ratings=[
+            DossierRatingItem(
+                agency=item.agency,
+                rating=item.rating,
+                outlook=item.outlook,
+                grade=item.grade,
+                quality=item.quality,
+                rating_date=item.rating_date,
+                is_withdrawn=item.is_withdrawn,
+                source_url=item.source_url,
+            )
+            for item in dossier.ratings
+        ],
+        financials=[
+            DossierFinancialYearItem(
+                year=item.year,
+                revenue=money_to_str(item.revenue),
+                net_profit=money_to_str(item.net_profit),
+                total_debt=money_to_str(item.total_debt),
+                equity=money_to_str(item.equity),
+                cash=money_to_str(item.cash),
+                interest_expense=money_to_str(item.interest_expense),
+            )
+            for item in sorted(dossier.financials, key=lambda row: row.year, reverse=True)
+        ],
+        financial_ratios=financial_ratios_schema(dossier.ratios),
+        issues=[
+            DossierIssueItem(
+                issue_id=issue.issue_id,
+                ois_name=issue.ois_name,
+                external_id=issue.external_id,
+                title=issue.title,
+                coupon_type=issue.coupon_type,
+                coupon_rate=percent_to_str(issue.coupon_rate),
+                floater_spread=percent_to_str(issue.floater_spread),
+                placement_date=issue.placement_date,
+                maturity_date=issue.maturity_date,
+                issue_volume=money_to_str(issue.issue_volume),
+                is_qualified_only=issue.is_qualified_only,
+                has_collateral=issue.has_collateral,
+                has_call_option=issue.has_call_option,
+                has_put_option=issue.has_put_option,
+                extraction_status=issue.extraction_status,
+                promised_xirr_pct=percent_to_str(issue.promised_xirr_pct),
+                legal_terms=[
+                    DossierLegalTermItem(
+                        code=term.code,
+                        title=term.title,
+                        detected=term.detected,
+                        quote=term.quote,
+                        page=term.page,
+                    )
+                    for term in issue.legal_terms
+                ],
+            )
+            for issue in dossier.issues
+        ],
+        moex_bonds=[
+            DossierMoexBondItem(
+                secid=bond.secid,
+                short_name=bond.short_name,
+                ytm_percent=percent_to_str(bond.ytm_percent) or "0.0000",
+                maturity_date=bond.maturity_date,
+                liquidity_tier=bond.liquidity_tier,
+                is_traded=bond.is_traded,
+                turnover_rub=money_to_str(bond.turnover_rub),
+                num_trades=bond.num_trades,
+                spread_to_ofz_bps=bps_to_str(bond.spread_to_ofz_bps),
+                updated_at=bond.updated_at,
+            )
+            for bond in dossier.moex_bonds
+        ],
+        moex_gspread_bps=bps_to_str(dossier.moex_gspread_bps),
+        moex_bond_count=dossier.moex_bond_count,
+        facts=[
+            DossierFactItem(
+                code=fact.code,
+                severity=fact.severity.value,
+                title=fact.title,
+                detail=fact.detail,
+                source=fact.source,
+                params=dict(fact.params),
+            )
+            for fact in dossier.facts
+        ],
+        risk_level=dossier.risk_level,
+        risk_score=dossier.risk_score,
+        risk_factors=[risk_factor_item(factor) for factor in dossier.risk_factors],
+        audit=None
+        if audit is None
+        else DossierAuditItem(
+            risk_level=audit.risk_level,
+            summary=audit.summary,
+            red_flags=list(audit.red_flags),
+            source=audit.source,
+            model_name=audit.model_name,
+            generated_at=audit.generated_at,
+        ),
+        notes=list(dossier.notes),
+        generated_at=dossier.generated_at or utc_now(),
     )

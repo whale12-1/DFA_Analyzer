@@ -371,7 +371,7 @@ class IssueReportResponse(ApiModel):
     input_hash: str = Field(
         description="SHA-256 канонического JSON фактов на момент запроса (актуальный ключ кэша)"
     )
-    prompt_version: str = Field(description="Версия промпта и схемы отчёта (сейчас v1)")
+    prompt_version: str = Field(description="Версия промпта и схемы отчёта (сейчас v4)")
     is_stale: bool = Field(
         description="true — сохранённый отчёт построен по другим фактам (или версии промпта)"
     )

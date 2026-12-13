@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 
-from api.deps import SessionDep, SettingsDep, StorageDep
+from api.deps import SessionDep, SettingsDep, StorageDep, StorageOptionalDep
 from api.schemas.common import utc_now
 from api.schemas.issues import (
     IssueCardResponse,
@@ -330,10 +330,12 @@ async def get_issue_report(
         "Структурированный отчёт о соотношении доходности и риска выпуска: вердикт "
         "`attractive` / `neutral` / `cautious` / `high_risk`, резюме, сильные стороны, "
         "риски (`red_flags`) и чек-лист проверки. Генерация идёт локальной LLM "
-        "Ollama (`POST /api/chat`, `format=json`) на основе компактного JSON фактов: "
-        "параметров выпуска, действующего рейтинга, коэффициентов ГИР БО, юридических "
-        "оговорок PDF и базовой симуляции Монте-Карло. Числа не выдумываются: "
-        "модель видит только переданные факты, а ответ строго валидируется по схеме. "
+        "Ollama (`POST /api/chat`, `format=json`) на основе полного JSON досье: "
+        "справки/истории компании, выпусков ЦФА с условиями PDF, финансовых годов и "
+        "коэффициентов ГИР БО, ИИ-аудита отчётности, кредитных рейтингов, облигаций "
+        "Мосбиржи со спредом к ОФЗ, наблюдаемых фактов и базовой симуляции "
+        "Монте-Карло. Числа не выдумываются: модель видит только переданные факты, "
+        "а ответ строго валидируется по схеме. "
         "`force=false` возвращает актуальный отчёт из кэша без вызова модели; "
         "`force=true` перегенерирует и **перезапишет** сохранённый отчёт. "
         "В `issue_reports` попадают только успешные ответы Ollama: при недоступности "
@@ -348,6 +350,7 @@ async def get_issue_report(
 async def post_issue_report_generate(
     session: SessionDep,
     settings: SettingsDep,
+    storage: StorageOptionalDep,
     issue_id: Annotated[int, Path(ge=1, description="Идентификатор выпуска в DFA Analyzer")],
     force: Annotated[
         bool,
@@ -362,6 +365,15 @@ async def post_issue_report_generate(
             )
         ),
     ] = True,
+    refresh_profile: Annotated[
+        bool,
+        Query(
+            description=(
+                "true — обновить краткую справку о компании из публичного источника "
+                "(иначе используется кэш `issuer_profiles`)"
+            )
+        ),
+    ] = False,
 ) -> IssueReportResponse:
     """Сгенерировать отчёт: Ollama при успехе (upsert), иначе fallback без записи."""
     view = await generate_issue_report(
@@ -370,6 +382,8 @@ async def post_issue_report_generate(
         issue_id,
         use_llm=use_llm,
         force=force,
+        storage=storage,
+        refresh_profile=refresh_profile,
     )
     if view is None:
         raise HTTPException(

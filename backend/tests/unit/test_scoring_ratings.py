@@ -108,7 +108,7 @@ def _severity(profile: IssuerProfile, code: str) -> RiskSeverity | None:
 
 
 def test_prime_rated_bank_is_not_high_despite_serial_issues() -> None:
-    """ВТБ: AAA и серийные выпуски — регулярное фондирование, а не спираль."""
+    """ВТБ: AAA, серийные выпуски и рефинансирование встык — рутина, не риск."""
     profile = IssuerProfile(
         inn="7702070139",
         name="БАНК ВТБ (ПАО)",
@@ -121,9 +121,8 @@ def test_prime_rated_bank_is_not_high_despite_serial_issues() -> None:
     scoring = score_issuer(profile)
     codes = _codes(profile)
 
-    assert scoring.level is not RiskLevel.HIGH
-    assert scoring.level is RiskLevel.MEDIUM
-    # Серийные займы понижены до info, сочетание сигналов не даёт high.
+    assert scoring.level is RiskLevel.LOW
+    # Серийные займы и рефинансирование встык понижены до info.
     assert _severity(profile, SERIAL_CODE) is RiskSeverity.INFO
     assert "debt_spiral_combination" not in codes
     assert "debt_spiral_routine_funding" in codes

@@ -45,9 +45,15 @@ __all__ = [
     "PROMPT_VERSION",
     "VERDICTS",
     "VERDICT_LABELS",
+    "AnalystAuditSummary",
+    "AnalystCompanyProfile",
+    "AnalystDossierFact",
     "AnalystFacts",
+    "AnalystFinancialYear",
     "AnalystFinancials",
+    "AnalystIssueBrief",
     "AnalystLegalTerms",
+    "AnalystMoexBond",
     "AnalystRating",
     "AnalystReportContent",
     "AnalystReportError",
@@ -63,9 +69,10 @@ __all__ = [
 ]
 
 #: Версия промпта и схемы отчёта — часть ключа кэша (`issue_reports`).
-#: v3: жёсткое разделение дебиторской задолженности и долговой нагрузки,
-#: запрет на любые числа, которых нет в `AnalystFacts`.
-PROMPT_VERSION: Final = "v3"
+#: v4: полное досье эмитента (справка/история, выпуски, финансовые годы, аудит,
+#: рейтинги, облигации MOEX и наблюдаемые факты) и требование взвешивать всю
+#: совокупность данных, а не суммировать формальные совпадения дат.
+PROMPT_VERSION: Final = "v4"
 
 Verdict = Literal["attractive", "neutral", "cautious", "high_risk"]
 #: Допустимые значения `verdict` (порядок — от лучшего к худшему).
@@ -82,7 +89,7 @@ MAX_CHECKLIST: Final = 4
 
 @dataclass(frozen=True, slots=True)
 class AnalystRating:
-    """Действующий кредитный рейтинг эмитента (консервативный из активных)."""
+    """Кредитный рейтинг эмитента (действующий или отозванный)."""
 
     agency: str
     code: str
@@ -90,6 +97,10 @@ class AnalystRating:
     grade: int | None = None
     has_negative_outlook: bool = False
     rating_date: date | None = None
+    #: Рейтинг отозван: остаётся в досье как история, но не действует.
+    is_withdrawn: bool = False
+    #: Группа качества (`investment_prime` / `investment_mid` / ...).
+    quality: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,8 +148,87 @@ class AnalystSimulation:
 
 
 @dataclass(frozen=True, slots=True)
+class AnalystCompanyProfile:
+    """Краткая справка/история компании из отчёта или публичного источника."""
+
+    summary: str | None = None
+    history: tuple[str, ...] = ()
+    source: str = "none"
+    source_url: str | None = None
+    status: str = "missing"
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalystFinancialYear:
+    """Одна строка финансовой отчётности эмитента за год (только для досье)."""
+
+    year: int
+    revenue_rub: Decimal | None = None
+    net_profit_rub: Decimal | None = None
+    total_debt_rub: Decimal | None = None
+    equity_rub: Decimal | None = None
+    cash_rub: Decimal | None = None
+    interest_expense_rub: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalystIssueBrief:
+    """Краткая карточка другого выпуска эмитента (для контекста досье)."""
+
+    external_id: str
+    ois_name: str
+    coupon_type: CouponType | None = None
+    coupon_rate: Decimal | None = None
+    placement_date: date | None = None
+    maturity_date: date | None = None
+    issue_volume: Decimal | None = None
+    has_collateral: bool | None = None
+    has_call_option: bool | None = None
+    promised_xirr_pct: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalystMoexBond:
+    """Облигация эмитента на Мосбирже с ликвидностью и спредом к ОФЗ."""
+
+    secid: str
+    short_name: str
+    ytm_percent: Decimal
+    maturity_date: date
+    liquidity_tier: str
+    is_traded: bool = True
+    turnover_rub: Decimal | None = None
+    num_trades: int | None = None
+    spread_to_ofz_bps: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalystDossierFact:
+    """Наблюдаемый факт досье: код, серьёзность, источник и параметры."""
+
+    code: str
+    severity: str
+    title: str
+    detail: str
+    source: str = "detector"
+    params: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class AnalystAuditSummary:
+    """Сохранённый ИИ-аудит отчётности: уровень, резюме и красные флаги."""
+
+    risk_level: str
+    summary: str
+    red_flags: tuple[str, ...] = ()
+    source: str = "ollama"
+    model_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class AnalystFacts:
-    """Компактный снимок данных выпуска — единственный вход генерации отчёта."""
+    """Полный снимок досье эмитента и выпуска — единственный вход генерации отчёта."""
 
     issue_id: int
     ois_name: str
@@ -163,6 +253,22 @@ class AnalystFacts:
     moex_bond_gspread_bps: Decimal | None = None
     #: Сколько облигаций участвовало в расчёте рыночного спреда.
     moex_bond_count: int | None = None
+    #: Полное досье: справка/история компании.
+    company_profile: AnalystCompanyProfile = field(default_factory=AnalystCompanyProfile)
+    #: Все рейтинги (действующие и отозванные) — история кредитного качества.
+    ratings_all: tuple[AnalystRating, ...] = ()
+    #: Финансовая отчётность по годам (новые первыми, не более 5 лет).
+    financial_years: tuple[AnalystFinancialYear, ...] = ()
+    #: Другие выпуски эмитента (кратко, не более 12) — контекст программы займов.
+    issues_overview: tuple[AnalystIssueBrief, ...] = ()
+    #: Список облигаций эмитента на Мосбирже с ликвидностью и спредом к ОФЗ.
+    moex_bonds: tuple[AnalystMoexBond, ...] = ()
+    #: Наблюдаемые факты детектора/рынка/аудита с параметрами.
+    dossier_facts: tuple[AnalystDossierFact, ...] = ()
+    #: Результат сохранённого ИИ-аудита отчётности (``None`` — аудита нет).
+    audit: AnalystAuditSummary | None = None
+    #: Чего в досье нет (честная фиксация отсутствия данных).
+    dossier_notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,34 +437,49 @@ def parse_llm_report(raw_text: str) -> AnalystReportContent:
 
 
 _SYSTEM_PROMPT: Final = """\
-Ты — старший аналитик рынка цифровых финансовых активов (ЦФА) РФ. По фактам \
-одного выпуска ты пишешь краткий отчёт о соотношении доходности и риска.
+Ты — старший аналитик рынка цифровых финансовых активов (ЦФА) РФ. На вход ты \
+получаешь полное досье эмитента и выпуска и пишешь краткий отчёт о \
+соотношении доходности и риска.
 
 Жёсткие правила:
-1. Единственный источник фактов — JSON в сообщении пользователя. Запрещено \
-выдумывать числа, проценты, ставки, рейтинги, названия агентств, даты, \
-события, оговорки и прогнозы, которых там нет.
-2. Любую числовую величину приводи только точным значением из JSON (без \
-«примерно», «около», «порядка»). Если поля в JSON нет или оно null — пиши \
-«данных нет», не подставляй значение по памяти и не пересчитывай его.
-3. Разделяй понятия: `receivables_to_revenue` и `receivables_yoy_percent` — \
+1. Единственный источник фактов — JSON досье в сообщении пользователя. \
+Запрещено выдумывать числа, проценты, ставки, рейтинги, названия агентств, \
+даты, события, историю компании, оговорки и прогнозы, которых там нет.
+2. Итоговый вывод формируй по **всей совокупности данных**: финансы и \
+коэффициенты, кредитные рейтинги (включая историю и отозванные), облигации \
+MOEX с ликвидностью и спредом к ОФЗ, аудит отчётности, выпуски ЦФА и \
+наблюдаемые факты. Взвешивай силу эмитента и реальные риски, а не механически \
+складывай формальные признаки.
+3. `dossier_facts` с кодами `serial_borrowing`, `refinancing_back_to_back`, \
+`funding_cost_growth`, `dfa_volume_high` — это наблюдаемые факты программы \
+фондирования (серийные выпуски, рефинансирование встык, рост ставки). Для \
+крупного эмитента или эмитента с инвестиционным рейтингом (см. `ratings_all`, \
+`rating`, `company_profile`) они не являются высоким риском сами по себе: \
+не называй регулярные или стыковые выпуски причиной \
+«высокого риска», если в досье нет финансовых/рыночных подтверждений \
+(`debt_to_revenue`, `interest_coverage`, `market_gspread_*`, аудит, \
+`dossier_notes`).
+4. Любую числовую величину приводи только точным значением из JSON (без \
+«примерно», «около», «порядка»). Если поля нет или оно null — пиши «данных \
+нет», не подставляй значение по памяти и не пересчитывай его.
+5. Разделяй понятия: `receivables_to_revenue` и `receivables_yoy_percent` — \
 это дебиторская задолженность (оборачиваемость и расчёты с покупателями), а \
 НЕ долговая нагрузка и НЕ кредитный долг. Долговую нагрузку описывают только \
 `debt_to_revenue`, `debt_to_equity`, `interest_coverage`, \
-`short_term_debt_share` и `cash_to_short_term_debt`. Не называй рост \
-дебиторки «ростом долга».
-4. Обязательно отметь в red_flags отсутствие кредитного рейтинга \
-(rating = null), отчётности ГИР БО (financials = null) и симуляции \
-Монте-Карло (simulation = null; причина — в simulation_unavailable_reason).
-5. Пиши строго на русском языке, кратко и по делу: без воды, без \
+`short_term_debt_share`, `cash_to_short_term_debt` и облигации/кредиты.
+6. Явно указывай противоречия и нехватку данных: если `rating`, `financials`, \
+`company_profile.status != "ok"`, `audit` или `simulation` отсутствуют — \
+скажи это прямо и не делай выводов из отсутствия. `dossier_notes` содержит \
+честный перечень пробелов.
+7. Пиши строго на русском языке, кратко и по делу: без воды, без \
 инвестиционных обещаний и без советов «покупать» или «продавать».
-6. Не пересчитывай доходность и вероятности: используй готовые числа из JSON.
+8. Не пересчитывай доходность и вероятности: используй готовые числа из JSON.
 
 Верни ТОЛЬКО валидный JSON без markdown-обёртки, строго по схеме:
 {
   "verdict": "attractive" | "neutral" | "cautious" | "high_risk",
   "verdict_label": "короткий русский заголовок, до 60 символов",
-  "summary": "2-4 предложения резюме о соотношении доходности и риска",
+  "summary": "2-4 предложения резюме по всей совокупности данных досье",
   "pros": ["1-5 сильных сторон строго по фактам"],
   "red_flags": ["0-5 рисков и ограничений"],
   "checklist": ["2-4 конкретных пункта, что проверить перед покупкой"]
@@ -368,7 +489,7 @@ neutral — риск соразмерен доходности; cautious — д�
 существенные ограничения; high_risk — риск дефолта или потерь высок. \
 Пиши строго на русском языке. Никаких дополнительных ключей в JSON."""
 
-_USER_PROMPT_PREFIX: Final = "Факты выпуска (единственный источник данных, JSON):\n"
+_USER_PROMPT_PREFIX: Final = "Досье эмитента и выпуска (единственный источник данных, JSON):\n"
 
 
 def build_ollama_messages(facts: AnalystFacts) -> list[dict[str, str]]:
@@ -416,6 +537,8 @@ def _choose_verdict(facts: AnalystFacts) -> Verdict:
     pd_pct = None if simulation is None else simulation.default_probability_pct
     if facts.risk_level is RiskLevel.HIGH:
         return "high_risk"
+    if facts.audit is not None and facts.audit.risk_level == "high":
+        return "cautious"
     if facts.financials is not None and facts.financials.negative_equity:
         return "high_risk"
     if pd_pct is not None and pd_pct >= Decimal("8"):
@@ -476,10 +599,37 @@ def _build_summary(facts: AnalystFacts, verdict: Verdict) -> str:
         period = f" за {year} год" if year is not None else ""
         parts.append(f"Отчётность ГИР БО{period} учтена в оценке.")
 
+    profile = facts.company_profile
+    if profile.status == "ok":
+        source = profile.source or "источник не указан"
+        parts.append(f"Краткая справка о компании получена из источника «{source}».")
+    elif profile.status == "unavailable":
+        reason = profile.reason or "причина не указана"
+        parts.append(f"Публичная справка о компании недоступна: {reason}.")
+    else:
+        parts.append("Краткая справка о компании в досье отсутствует.")
+
+    if facts.moex_bonds:
+        low_liquidity = sum(1 for bond in facts.moex_bonds if bond.liquidity_tier == "low")
+        parts.append(
+            f"В досье {len(facts.moex_bonds)} облигаций эмитента на Мосбирже"
+            + (f", из них {low_liquidity} с низкой ликвидностью" if low_liquidity else "")
+            + "."
+        )
+
+    if facts.audit is not None:
+        parts.append(
+            f"ИИ-аудит отчётности: уровень {facts.audit.risk_level}, "
+            f"красных флагов — {len(facts.audit.red_flags)}."
+        )
+
     if facts.moex_bond_gspread_bps is not None:
         parts.append(
             f"Рыночный G-spread облигаций эмитента к ОФЗ — {facts.moex_bond_gspread_bps:.0f} б.п."
         )
+
+    if facts.dossier_notes:
+        parts.append("Пробелы в данных: " + "; ".join(facts.dossier_notes[:2]) + ".")
 
     parts.append(_VERDICT_CLOSING[verdict])
     return " ".join(parts)[:MAX_SUMMARY_CHARS].rstrip()
@@ -528,6 +678,19 @@ def _build_pros(facts: AnalystFacts) -> tuple[str, ...]:
             pros.append(
                 f"Проценты покрываются прибылью с запасом: {financials.interest_coverage:.2f}x"
             )
+    if facts.company_profile.status == "ok":
+        source_note = (
+            f" (источник: {facts.company_profile.source})" if facts.company_profile.source else ""
+        )
+        pros.append("Есть подтверждённая справка о компании" + source_note)
+    if facts.audit is not None and facts.audit.risk_level == "low" and not facts.audit.red_flags:
+        pros.append("ИИ-аудит отчётности не выявил красных флагов")
+    if facts.moex_bonds:
+        liquid = [
+            bond for bond in facts.moex_bonds if bond.is_traded and bond.liquidity_tier != "low"
+        ]
+        if liquid:
+            pros.append(f"У эмитента есть ликвидные облигации на Мосбирже ({len(liquid)} шт.)")
     if facts.moex_bond_gspread_bps is not None and facts.moex_bond_gspread_bps <= Decimal("300"):
         pros.append(
             "Рынок оценивает кредитный риск умеренно: G-spread облигаций "
@@ -587,6 +750,11 @@ def _build_red_flags(facts: AnalystFacts) -> tuple[str, ...]:
             )
     if facts.risk_level is RiskLevel.HIGH:
         flags.append("Скоринг эмитента — высокий уровень риска")
+    if facts.audit is not None and facts.audit.risk_level in {"high", "medium"}:
+        flags.append(
+            f"ИИ-аудит отчётности: уровень {facts.audit.risk_level}, "
+            f"красных флагов {len(facts.audit.red_flags)}"
+        )
     if facts.legal.has_collateral is not True and len(flags) < 3:
         flags.append("Обеспечение (залог или поручительство) в документах не подтверждено")
     return tuple(flags[:MAX_RED_FLAGS])
@@ -617,6 +785,14 @@ def _build_checklist(facts: AnalystFacts) -> tuple[str, ...]:
         items.append(
             "Проверить стресс-сценарии симуляции: сдвиг ключевой ставки и падение выручки."
         )
+    if facts.company_profile.status != "ok":
+        items.append(
+            "Найти историю и профиль компании по открытым источникам: в досье справки нет."
+        )
+    if facts.moex_bonds:
+        items.append("Сверить облигации MOEX: ликвидность (сделки/оборот), спред к ОФЗ и выбросы.")
+    if facts.audit is not None and facts.audit.red_flags:
+        items.append("Проверить красные флаги ИИ-аудита отчётности и их цитаты.")
     items.append("Оценить ликвидность: объём выпуска и возможность выйти из позиции до погашения.")
     return tuple(items[:MAX_CHECKLIST])
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any
 
 from pydantic import Field
 
@@ -30,6 +31,13 @@ class RiskFactor(ApiModel):
     title: str | None = Field(default=None, description="Короткий заголовок фактора")
     detail: str | None = Field(
         default=None, description="Расшифровка: какие суммы, пороги и годы сработали"
+    )
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Наблюдаемые параметры факта (выпуски, даты, разрыв, ставки, суммы); "
+            "не влияют на уровень риска"
+        ),
     )
 
 

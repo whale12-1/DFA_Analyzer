@@ -8,6 +8,7 @@ from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
+from db.models.profile import IssuerProfileRecord
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.rating import IssuerRating
 from db.models.raw import RawDocument
@@ -23,6 +24,7 @@ __all__ = [
     "Issuer",
     "IssuerAudit",
     "IssuerFinancial",
+    "IssuerProfileRecord",
     "IssuerRating",
     "MoexBond",
     "OfzYieldCurve",
