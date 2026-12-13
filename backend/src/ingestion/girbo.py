@@ -74,8 +74,11 @@ BALANCE_CASH = "1250"
 BALANCE_EQUITY = "1300"
 BALANCE_LONG_TERM_DEBT = "1410"
 BALANCE_SHORT_TERM_DEBT = "1510"
+BALANCE_RECEIVABLES = "1230"
 INCOME_REVENUE = "2110"
 INCOME_NET_PROFIT = "2400"
+INCOME_PROFIT_BEFORE_TAX = "2300"
+INCOME_INTEREST_EXPENSE = "2330"
 
 _HTML_TAGS = re.compile(r"<[^>]+>")
 
@@ -109,6 +112,9 @@ class GirboFinancials:
     cash: Decimal | None = None
     current_assets: Decimal | None = None
     total_assets: Decimal | None = None
+    interest_expense: Decimal | None = None
+    profit_before_tax: Decimal | None = None
+    receivables: Decimal | None = None
     bfo_id: int | None = None
 
     @property
@@ -124,6 +130,9 @@ class GirboFinancials:
                 self.cash,
                 self.current_assets,
                 self.total_assets,
+                self.interest_expense,
+                self.profit_before_tax,
+                self.receivables,
             )
         )
 
@@ -340,6 +349,9 @@ def parse_bfo_reports(payload: object) -> tuple[GirboFinancials, ...]:
             cash=_amount(balance_map, BALANCE_CASH),
             current_assets=_amount(balance_map, BALANCE_CURRENT_ASSETS),
             total_assets=_amount(balance_map, BALANCE_TOTAL_ASSETS),
+            interest_expense=_amount(income_map, INCOME_INTEREST_EXPENSE),
+            profit_before_tax=_amount(income_map, INCOME_PROFIT_BEFORE_TAX),
+            receivables=_amount(balance_map, BALANCE_RECEIVABLES),
             bfo_id=bfo_id if isinstance(bfo_id, int) else None,
         )
     return tuple(reports.values())
@@ -653,6 +665,9 @@ async def upsert_issuer_financials(
     row.cash = financials.cash
     row.current_assets = financials.current_assets
     row.total_assets = financials.total_assets
+    row.interest_expense = financials.interest_expense
+    row.profit_before_tax = financials.profit_before_tax
+    row.receivables = financials.receivables
     row.source = GIRBO_SOURCE
     row.fetched_at = fetched_at
     await session.flush()

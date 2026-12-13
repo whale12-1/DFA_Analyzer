@@ -154,7 +154,7 @@ def test_prime_rated_issuer_with_serial_only_is_low() -> None:
 
 
 def test_prime_boundary_and_below_are_different() -> None:
-    """AA- (ГТЛК) — уже первоклассный рейтинг; A (ОЗОН) — ещё нет."""
+    """A (ОЗОН) — уже инвестиционный рейтинг (штрафа нет); BB+ — ещё спекулятивный."""
     prime = IssuerProfile(
         inn="7720261827",
         name="АО «ГТЛК»",
@@ -167,16 +167,26 @@ def test_prime_boundary_and_below_are_different() -> None:
         inn="6949003359",
         name="ООО «ОЗОН КАПИТАЛ»",
         short_name="ОЗОН Капитал",
-        ratings=(IssuerRatingSnapshot(agency="raexpert", rating="ruA", outlook="Стабильный"),),
+        ratings=(IssuerRatingSnapshot(agency="acra", rating="A(RU)", outlook="Стабильный"),),
+        issues=SERIAL_ONLY_ISSUES,
+        reference_date=REFERENCE_DATE,
+    )
+    speculative = IssuerProfile(
+        inn="7701234599",
+        name="ООО «Спекулятивный заёмщик»",
+        short_name="Спекулятивный",
+        ratings=(IssuerRatingSnapshot(agency="raexpert", rating="ruBB+", outlook="Стабильный"),),
         issues=SERIAL_ONLY_ISSUES,
         reference_date=REFERENCE_DATE,
     )
 
     assert _severity(prime, SERIAL_CODE) is RiskSeverity.INFO
     assert score_issuer(prime).level is RiskLevel.LOW
-    # «A» — уже не первоклассный рейтинг: серийные займы остаются medium.
-    assert _severity(below_prime, SERIAL_CODE) is RiskSeverity.MEDIUM
-    assert score_issuer(below_prime).level is RiskLevel.MEDIUM
+    # С v2 инвестиционный рейтинг (A и выше BBB-) уже снимает штраф за серийность.
+    assert _severity(below_prime, SERIAL_CODE) is RiskSeverity.INFO
+    assert score_issuer(below_prime).level is not RiskLevel.HIGH
+    # BB+ — спекулятивный рейтинг: серийные займы без рыночного бенчмарка остаются medium.
+    assert _severity(speculative, SERIAL_CODE) is RiskSeverity.MEDIUM
 
 
 def test_negative_outlook_adds_medium_factor() -> None:

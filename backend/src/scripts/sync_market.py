@@ -29,6 +29,7 @@ from ingestion.cbr import key_rate_history_window, sync_key_rates
 from ingestion.http import MarketHttpClient
 from ingestion.moex import sync_moex_bonds, sync_ofz_curve
 from ingestion.runs import SyncStepResult, run_sync_step
+from services.market_risk import recompute_issuer_gspreads
 from services.metrics import recompute_metrics
 
 logger = structlog.get_logger(__name__)
@@ -47,6 +48,7 @@ class SyncMarketReport:
     bonds_skipped: int
     bonds_stale_marked: int
     metrics_written: int
+    gspread_issuers: int = 0
 
     @property
     def ok(self) -> bool:
@@ -60,6 +62,7 @@ class SyncMarketReport:
             f"кривая ОФЗ: {self.curve_date}, точек {self.curve_points}",
             f"облигации MOEX: записано {self.bonds_saved}, "
             f"пропущено {self.bonds_skipped}, помечено неторгуемыми {self.bonds_stale_marked}",
+            f"рыночный G-spread эмитентов рассчитан: {self.gspread_issuers}",
             f"метрики выпусков пересчитаны: {self.metrics_written}",
         ]
         for step in self.steps:
@@ -106,12 +109,14 @@ async def run_sync_market(settings: Settings | None = None) -> SyncMarketReport:
         return curve.points_saved + bonds.bonds_saved
 
     async def recompute(session: AsyncSession) -> int:
+        gspreads = await recompute_issuer_gspreads(session, as_of=today)
         report = await recompute_metrics(session, as_of=today)
+        details["gspread_issuers"] = gspreads.issuers_with_gspread
         details["metrics_written"] = report.metrics_written
         details.setdefault("key_rate_percent", report.key_rate_percent)
         details.setdefault("curve_date", report.curve_date)
         details.setdefault("curve_points", report.curve_points)
-        return report.metrics_written
+        return report.metrics_written + gspreads.issuers_updated
 
     client = MarketHttpClient.from_settings(app_settings)
     try:
@@ -134,6 +139,7 @@ async def run_sync_market(settings: Settings | None = None) -> SyncMarketReport:
         bonds_skipped=int(details.get("bonds_skipped") or 0),
         bonds_stale_marked=int(details.get("bonds_stale_marked") or 0),
         metrics_written=int(details.get("metrics_written") or 0),
+        gspread_issuers=int(details.get("gspread_issuers") or 0),
     )
     logger.info("sync_market_finished", ok=report.ok)
     return report

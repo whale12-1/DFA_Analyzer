@@ -143,7 +143,7 @@ async def test_read_report_is_missing_before_generation(
     assert view is not None
     assert view.report is None
     assert view.is_stale is False
-    assert view.prompt_version == "v1"
+    assert view.prompt_version == "v2"
     facts = await build_issue_facts(db_session, issue.id)
     assert facts is not None
     assert view.input_hash == compute_facts_hash(facts)
@@ -383,7 +383,7 @@ async def test_fallback_rows_are_not_served_from_cache(
         IssueReport(
             issue_id=issue.id,
             input_hash=input_hash,
-            prompt_version="v1",
+            prompt_version="v2",
             source="fallback",
             model_name=FALLBACK_MODEL_NAME,
             report_json={

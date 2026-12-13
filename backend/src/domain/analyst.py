@@ -61,7 +61,7 @@ __all__ = [
 ]
 
 #: Версия промпта и схемы отчёта — часть ключа кэша (`issue_reports`).
-PROMPT_VERSION: Final = "v1"
+PROMPT_VERSION: Final = "v2"
 
 Verdict = Literal["attractive", "neutral", "cautious", "high_risk"]
 #: Допустимые значения `verdict` (порядок — от лучшего к худшему).
@@ -100,6 +100,14 @@ class AnalystFinancials:
     cash_to_short_term_debt: Decimal | None = None
     negative_equity: bool = False
     revenue_yoy_percent: Decimal | None = None
+    #: Покрытие процентов (EBIT / проценты к уплате), x.
+    interest_coverage: Decimal | None = None
+    #: Доля краткосрочного долга в совокупном, 0..1.
+    short_term_debt_share: Decimal | None = None
+    #: Дебиторская задолженность к выручке, доля.
+    receivables_to_revenue: Decimal | None = None
+    #: Динамика дебиторской задолженности год к году, %.
+    receivables_yoy_percent: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +155,10 @@ class AnalystFacts:
     legal: AnalystLegalTerms = field(default_factory=AnalystLegalTerms)
     simulation: AnalystSimulation | None = None
     simulation_unavailable_reason: str | None = None
+    #: Медианный G-spread биржевых облигаций эмитента к кривой ОФЗ, б.п.
+    moex_bond_gspread_bps: Decimal | None = None
+    #: Сколько облигаций участвовало в расчёте рыночного спреда.
+    moex_bond_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -437,6 +449,11 @@ def _build_summary(facts: AnalystFacts, verdict: Verdict) -> str:
         period = f" за {year} год" if year is not None else ""
         parts.append(f"Отчётность ГИР БО{period} учтена в оценке.")
 
+    if facts.moex_bond_gspread_bps is not None:
+        parts.append(
+            f"Рыночный G-spread облигаций эмитента к ОФЗ — {facts.moex_bond_gspread_bps:.0f} б.п."
+        )
+
     parts.append(_VERDICT_CLOSING[verdict])
     return " ".join(parts)[:MAX_SUMMARY_CHARS].rstrip()
 
@@ -478,6 +495,17 @@ def _build_pros(facts: AnalystFacts) -> tuple[str, ...]:
             )
         if financials.revenue_yoy_percent is not None and financials.revenue_yoy_percent > 0:
             pros.append(f"Выручка растёт год к году: +{financials.revenue_yoy_percent:.2f}%")
+        if financials.interest_coverage is not None and financials.interest_coverage >= Decimal(
+            "4"
+        ):
+            pros.append(
+                f"Проценты покрываются прибылью с запасом: {financials.interest_coverage:.2f}x"
+            )
+    if facts.moex_bond_gspread_bps is not None and facts.moex_bond_gspread_bps <= Decimal("300"):
+        pros.append(
+            "Рынок оценивает кредитный риск умеренно: G-spread облигаций "
+            f"{facts.moex_bond_gspread_bps:.0f} б.п. к ОФЗ"
+        )
     if not pros and facts.promised_xirr_pct is not None:
         pros.append(
             f"Обещанная доходность {facts.promised_xirr_pct:.2f}% годовых зафиксирована "
@@ -508,6 +536,11 @@ def _build_red_flags(facts: AnalystFacts) -> tuple[str, ...]:
         flags.append(f"Негативный прогноз по рейтингу {rating.code} — возможен пересмотр вниз")
     if facts.financials is not None and facts.financials.negative_equity:
         flags.append("Отрицательный собственный капитал эмитента по последней отчётности")
+    if facts.moex_bond_gspread_bps is not None and facts.moex_bond_gspread_bps >= Decimal("600"):
+        flags.append(
+            "Рынок оценивает риск высоко: G-spread облигаций эмитента "
+            f"{facts.moex_bond_gspread_bps:.0f} б.п. к ОФЗ"
+        )
     if facts.legal.has_call_option:
         flags.append(
             "Call-опцион: эмитент может выкупить выпуск досрочно — "

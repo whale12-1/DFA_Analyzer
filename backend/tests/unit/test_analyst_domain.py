@@ -223,3 +223,16 @@ def test_build_ollama_messages_contains_schema_and_facts() -> None:
     user = messages[1]["content"]
     assert "ATZ-TEST-01" in user
     assert PROMPT_VERSION
+
+
+def test_market_gspread_is_part_of_facts_and_fallback_report() -> None:
+    """G-spread входит в факты (меняет хэш) и в детерминированный отчёт."""
+    base = _full_facts()
+    stressed = replace(base, moex_bond_gspread_bps=Decimal("750"), moex_bond_count=2)
+
+    assert compute_facts_hash(base) != compute_facts_hash(stressed)
+    assert '"moex_bond_gspread_bps":"750"' in canonical_facts_json(stressed)
+
+    report = build_fallback_report(stressed)
+    assert any("G-spread" in flag for flag in report.red_flags)
+    assert "750 б.п." in report.summary

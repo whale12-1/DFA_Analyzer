@@ -10,7 +10,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -38,6 +47,24 @@ class Issuer(TimestampMixin, Base):
     ogrn: Mapped[str | None] = mapped_column(String(15), nullable=True, doc="ОГРН")
     credit_rating: Mapped[str | None] = mapped_column(
         String(32), nullable=True, doc="Кредитный рейтинг (АКРА/Эксперт РА), например ruAA+"
+    )
+    moex_bond_gspread_bps: Mapped[Decimal | None] = mapped_column(
+        Numeric(10, 2),
+        nullable=True,
+        doc=(
+            "Медианный G-spread биржевых облигаций эмитента к кривой ОФЗ, б.п. "
+            "(рыночный барометр кредитного риска, этап 5.1)"
+        ),
+    )
+    moex_bond_count: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        doc="Сколько облигаций эмитента участвовало в расчёте медианного G-spread",
+    )
+    moex_bond_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Момент расчёта рыночного G-spread облигаций (UTC)",
     )
     risk_level: Mapped[RiskLevel] = mapped_column(
         enum_column(RiskLevel, "risk_level", length=16),
@@ -135,6 +162,15 @@ class IssuerFinancial(TimestampMixin, Base):
     )
     total_assets: Mapped[Decimal | None] = mapped_column(
         MONEY, nullable=True, doc="Итого активы (строка 1600), ₽"
+    )
+    interest_expense: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Проценты к уплате (строка 2330), ₽ — знаменатель покрытия"
+    )
+    profit_before_tax: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Прибыль до налогообложения (строка 2300), ₽ — база EBIT"
+    )
+    receivables: Mapped[Decimal | None] = mapped_column(
+        MONEY, nullable=True, doc="Дебиторская задолженность (строка 1230), ₽"
     )
     active_lawsuits_sum: Mapped[Decimal] = mapped_column(
         MONEY, nullable=False, server_default="0", doc="Сумма активных судебных исков, ₽"

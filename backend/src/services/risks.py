@@ -82,6 +82,9 @@ def financial_year(financial: IssuerFinancial) -> FinancialYear:
         cash=financial.cash,
         current_assets=financial.current_assets,
         total_assets=financial.total_assets,
+        interest_expense=financial.interest_expense,
+        profit_before_tax=financial.profit_before_tax,
+        receivables=financial.receivables,
     )
 
 
@@ -123,6 +126,8 @@ def issuer_profile(issuer: Issuer, *, reference_date: date) -> IssuerProfile:
         has_moex_bonds=bool(issuer.moex_bonds),
         reference_date=reference_date,
         ratings=tuple(rating_snapshot(item) for item in issuer.ratings),
+        moex_gspread_bps=issuer.moex_bond_gspread_bps,
+        moex_bond_count=issuer.moex_bond_count,
     )
 
 

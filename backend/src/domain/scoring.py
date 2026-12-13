@@ -11,10 +11,20 @@
   (:mod:`domain.ratings`). Именно он материализуется в `issuers.risk_level` /
   `issuers.risk_reasons` и отдаётся в карточке эмитента.
 
-Калибровка «светофора» рейтингами (этап 3Б-2): для эмитента с действующим
-рейтингом ``AA-`` и выше серийные размещения ЦФА и высокий объём ЦФА — рутинное
-фондирование (``info``), а не долговая спираль; негативный прогноз и
-спекулятивный/преддефолтный рейтинг добавляют собственные факторы.
+Калибровка «светофора» рейтингами (этап 3Б-2) и пересборка v2 (этап 5.1):
+
+* наличие **инвестиционного рейтинга** (``BBB-``/``ruBBB-`` и выше) делает
+  серийные размещения ЦФА и высокий объём ЦФА рутинным фондированием (``info``):
+  крупный регулярный эмитент не должен получать штраф за сам факт частых
+  выпусков;
+* штраф за риск рефинансирования включается **только в связке**: частые выпуски
+  + отсутствие инвестиционного рейтинга + (слабая ликвидность / высокая доля
+  краткосрочного долга / рост стоимости новых выпусков);
+* добавлены кредитные коэффициенты ГИР БО v2: покрытие процентов
+  (``EBIT / проценты к уплате``), нагрузка дебиторской задолженностью;
+* добавлен **рыночный барометр** — медианный G-spread биржевых облигаций
+  эмитента к кривой ОФЗ (:mod:`domain.market_risk`): ``>= 600 б.п.`` — заметный
+  рыночный риск, ``>= 1000 б.п.`` — сильный рыночный стресс.
 
 Принципы:
 
@@ -36,6 +46,7 @@ from decimal import Decimal
 
 from domain.debt_spiral import (
     DFA_VOLUME_CODE,
+    FUNDING_COST_CODE,
     SERIAL_CODE,
     DebtSpiralAssessment,
     DfaIssueSnapshot,
@@ -44,11 +55,11 @@ from domain.debt_spiral import (
 from domain.money import ZERO, ensure_decimal, format_rub, safe_divide
 from domain.ratings import (
     GRADE_INVESTMENT_MAX,
-    GRADE_PRIME_MAX,
     GRADE_STRONG_MAX,
     IssuerRatingSnapshot,
     active_ratings,
     best_active_rating,
+    rating_grade,
     withdrawn_ratings,
     worst_active_rating,
 )
@@ -343,6 +354,28 @@ SHORT_TERM_DEBT_SHARE_HIGH = Decimal("0.7")
 #: Покрытие краткосрочного долга деньгами ниже этого уровня считается низким.
 CASH_COVERAGE_LOW = Decimal("0.5")
 
+#: Покрытие процентов (EBIT / проценты к уплате): предупреждение и критический уровень.
+INTEREST_COVERAGE_LOW = Decimal("1.5")
+INTEREST_COVERAGE_CRITICAL = Decimal("1.0")
+#: Покрытие процентов, при котором долг обслуживается с большим запасом.
+INTEREST_COVERAGE_STRONG = Decimal("4")
+
+#: Дебиторская задолженность к выручке, после которой нагрузка считается высокой.
+RECEIVABLES_TO_REVENUE_HIGH = Decimal("0.5")
+#: Опережение роста дебиторки над выручкой, п.п., при котором это аномалия.
+RECEIVABLES_GROWTH_GAP_PP = Decimal("30")
+
+#: Рыночный G-spread облигаций эмитента к ОФЗ: заметный риск и сильный стресс, б.п.
+MARKET_GSPREAD_ELEVATED_BPS = Decimal("600")
+MARKET_GSPREAD_STRESS_BPS = Decimal("1000")
+#: Спред, ниже которого рынок оценивает риск умеренно (справочный фактор).
+MARKET_GSPREAD_MONITORED_BPS = Decimal("300")
+
+#: Долг / собственный капитал, ниже которого покрытие считается сильным.
+STRONG_DEBT_TO_EQUITY = Decimal("0.5")
+#: Покрытие краткосрочного долга деньгами для «сильного» баланса.
+STRONG_CASH_COVERAGE = Decimal("1")
+
 #: Падение выручки год к году, % (отрицательное значение).
 REVENUE_DROP_PERCENT = Decimal("-20")
 
@@ -422,6 +455,10 @@ class IssuerProfile:
     reference_date: date | None = None
     #: Действующие и отозванные рейтинги из реестров АКРА / Эксперт РА.
     ratings: tuple[IssuerRatingSnapshot, ...] = ()
+    #: Медианный G-spread биржевых облигаций эмитента к кривой ОФЗ, б.п.
+    moex_gspread_bps: Decimal | None = None
+    #: Сколько облигаций участвовало в расчёте рыночного спреда.
+    moex_bond_count: int | None = None
 
     @property
     def best_rating(self) -> IssuerRatingSnapshot | None:
@@ -624,6 +661,68 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
             )
         )
 
+    if ratios.interest_coverage is not None:
+        if ratios.interest_coverage < INTEREST_COVERAGE_CRITICAL:
+            factors.append(
+                RiskFactor(
+                    code="interest_coverage_critical",
+                    severity=RiskSeverity.HIGH,
+                    title="Проценты по долгу не покрываются прибылью",
+                    detail=(
+                        f"покрытие процентов {ratios.interest_coverage:.2f}x "
+                        f"(порог {INTEREST_COVERAGE_CRITICAL:.1f}x) за {year} год, "
+                        f"проценты к уплате {format_rub(ratios.interest_expense)}"
+                    ),
+                )
+            )
+        elif ratios.interest_coverage < INTEREST_COVERAGE_LOW:
+            factors.append(
+                RiskFactor(
+                    code="interest_coverage_low",
+                    severity=RiskSeverity.MEDIUM,
+                    title="Низкое покрытие процентов по долгу",
+                    detail=(
+                        f"покрытие процентов {ratios.interest_coverage:.2f}x "
+                        f"(порог {INTEREST_COVERAGE_LOW:.1f}x) за {year} год, "
+                        f"проценты к уплате {format_rub(ratios.interest_expense)}"
+                    ),
+                )
+            )
+
+    if (
+        ratios.receivables_to_revenue is not None
+        and ratios.receivables_to_revenue > RECEIVABLES_TO_REVENUE_HIGH
+    ):
+        factors.append(
+            RiskFactor(
+                code="receivables_high",
+                severity=RiskSeverity.MEDIUM,
+                title="Высокая нагрузка дебиторской задолженностью",
+                detail=(
+                    f"дебиторка/выручка = {ratios.receivables_to_revenue:.1%} "
+                    f"(порог {RECEIVABLES_TO_REVENUE_HIGH:.0%}) за {year} год"
+                ),
+            )
+        )
+
+    if (
+        ratios.receivables_growth_gap is not None
+        and ratios.receivables_growth_gap > RECEIVABLES_GROWTH_GAP_PP
+    ):
+        factors.append(
+            RiskFactor(
+                code="receivables_growth_outpacing_revenue",
+                severity=RiskSeverity.MEDIUM,
+                title="Дебиторская задолженность растёт быстрее выручки",
+                detail=(
+                    f"дебиторка +{ratios.receivables_yoy_percent:.1f}% против выручки "
+                    f"+{ratios.revenue_yoy_percent:.1f}% год к году "
+                    f"(разрыв {ratios.receivables_growth_gap:.1f} п.п., "
+                    f"порог {RECEIVABLES_GROWTH_GAP_PP:.0f} п.п.)"
+                ),
+            )
+        )
+
     if not factors:
         factors.append(
             RiskFactor(
@@ -800,38 +899,108 @@ def _rating_factors(profile: IssuerProfile) -> list[RiskFactor]:
     return factors
 
 
-def _prime_rating_code(profile: IssuerProfile) -> str | None:
-    """Код рейтинга, если эмитент первоклассный (``AA-`` и выше), иначе ``None``.
+def _investment_rating_code(profile: IssuerProfile) -> str | None:
+    """Действующий инвестиционный рейтинг (``BBB-`` и выше) или ``None``.
 
-    Первоклассный эмитент фондируется на рынке регулярно: серийные выпуски и
-    высокий объём ЦФА для него — нормальная практика, а не долговая спираль.
+    Серийные размещения и высокий объём ЦФА для такого эмитента — рутинное
+    фондирование: штраф за саму частоту выпусков не применяется.
     """
     conservative = worst_active_rating(profile.ratings)
-    if conservative is None or conservative.grade is None:
+    grade = conservative.grade if conservative is not None else rating_grade(profile.credit_rating)
+    code = conservative.rating if conservative is not None else profile.credit_rating
+    if grade is None or code is None:
         return None
-    return conservative.rating if conservative.grade <= GRADE_PRIME_MAX else None
+    return code if grade <= GRADE_INVESTMENT_MAX else None
+
+
+def _strong_debt_coverage(ratios: FinancialRatios) -> bool:
+    """Долг обслуживается с запасом: покрытие процентов или деньги > краткосрочный долг.
+
+    Такой эмитент тоже не получает штраф за частые выпуски (требование v2):
+    сильное покрытие долга — самостоятельное основание, даже без рейтинга.
+    """
+    if (
+        ratios.interest_coverage is not None
+        and ratios.interest_coverage >= INTEREST_COVERAGE_STRONG
+    ):
+        return True
+    return (
+        ratios.debt_to_equity is not None
+        and ratios.debt_to_equity < STRONG_DEBT_TO_EQUITY
+        and ratios.cash_to_short_term_debt is not None
+        and ratios.cash_to_short_term_debt >= STRONG_CASH_COVERAGE
+    )
+
+
+def _refinancing_pressure(
+    profile: IssuerProfile, ratios: FinancialRatios, spiral: DebtSpiralAssessment
+) -> tuple[str, ...]:
+    """Причины, превращающие частые выпуски в реальный риск рефинансирования.
+
+    Пустой кортеж — признаков давления нет: сама серийность штрафа не даёт.
+    """
+    reasons: list[str] = []
+    if (
+        ratios.short_term_debt_share is not None
+        and ratios.short_term_debt_share > SHORT_TERM_DEBT_SHARE_HIGH
+    ):
+        reasons.append(f"доля краткосрочного долга {ratios.short_term_debt_share:.1%}")
+    if FUNDING_COST_CODE in spiral.codes:
+        reasons.append("рост стоимости новых выпусков")
+    if (
+        ratios.cash_to_short_term_debt is not None
+        and ratios.cash_to_short_term_debt < CASH_COVERAGE_LOW
+    ):
+        reasons.append(
+            f"покрытие краткосрочного долга деньгами {ratios.cash_to_short_term_debt:.2f}"
+        )
+    if not profile.has_moex_bonds and profile.moex_gspread_bps is None:
+        reasons.append("нет ликвидного рыночного бенчмарка по облигациям")
+    return tuple(reasons)
 
 
 def _spiral_factors(
-    spiral: DebtSpiralAssessment, *, prime_rating: str | None = None
+    spiral: DebtSpiralAssessment,
+    *,
+    investment_grade: str | None = None,
+    strong_coverage: bool = False,
+    refinancing_reasons: tuple[str, ...] = (),
 ) -> list[RiskFactor]:
-    """Факторы по сигналам долговой спирали (2+ сигнала → «красная» зона).
+    """Факторы по сигналам долговой спирали с калибровкой v2.
 
-    Для эмитента с рейтингом ``AA-`` и выше серийные займы и высокий объём ЦФА
-    понижаются до ``info``, а сочетание сигналов не даёт ``high``: регулярное
-    фондирование первоклассного заёмщика — не признак спирали. Прочие сигналы
-    (рефинансирование встык, рост стоимости фондирования) сохраняют вес.
+    Серийные займы и высокий объём ЦФА — **рутина** (``info``), если у эмитента
+    есть инвестиционный рейтинг (``BBB-`` и выше) или сильное покрытие долга.
+    Без них штраф включается только в связке с признаками давления
+    рефинансирования (высокая доля краткосрочного долга, рост стоимости
+    фондирования, слабая ликвидность). Сочетание двух и более значимых сигналов
+    по-прежнему поднимает уровень до ``high``.
     """
     factors: list[RiskFactor] = []
     for signal in spiral.signals:
         severity = signal.severity
         detail = signal.detail
-        if prime_rating is not None and signal.code in ROUTINE_FUNDING_CODES:
-            severity = RiskSeverity.INFO
-            detail = (
-                f"{detail}; у эмитента действующий рейтинг {prime_rating} — "
-                "регулярное фондирование без признаков спирали"
-            )
+        if signal.code in ROUTINE_FUNDING_CODES:
+            if investment_grade is not None:
+                severity = RiskSeverity.INFO
+                detail = (
+                    f"{detail}; у эмитента инвестиционный рейтинг {investment_grade} — "
+                    "регулярное фондирование без штрафа за частоту выпусков"
+                )
+            elif strong_coverage:
+                severity = RiskSeverity.INFO
+                detail = (
+                    f"{detail}; покрытие процентов и долга в норме — "
+                    "регулярное фондирование без штрафа за частоту выпусков"
+                )
+            elif refinancing_reasons:
+                severity = RiskSeverity.MEDIUM
+                detail = f"{detail}; риск рефинансирования: " + ", ".join(refinancing_reasons)
+            else:
+                severity = RiskSeverity.INFO
+                detail = (
+                    f"{detail}; признаков риска рефинансирования нет — "
+                    "штраф за частоту выпусков не применяется"
+                )
         factors.append(
             RiskFactor(
                 code=signal.code,
@@ -840,33 +1009,116 @@ def _spiral_factors(
                 detail=detail,
             )
         )
+    meaningful = [
+        factor for factor in factors if factor.severity in (RiskSeverity.MEDIUM, RiskSeverity.HIGH)
+    ]
     if spiral.signal_count >= SPIRAL_COMBO_SIGNALS:
-        if prime_rating is not None:
+        if investment_grade is not None or strong_coverage:
+            basis = (
+                f"у эмитента инвестиционный рейтинг {investment_grade}"
+                if investment_grade is not None
+                else "долг покрывается с запасом"
+            )
             factors.append(
                 RiskFactor(
                     code="debt_spiral_routine_funding",
                     severity=RiskSeverity.INFO,
-                    title="Регулярное фондирование эмитента с высоким рейтингом",
+                    title="Регулярное фондирование без штрафа",
                     detail=(
                         f"{spiral.signal_count} сигнала по выпускам ЦФА не поднимают уровень: "
-                        f"у эмитента действующий рейтинг {prime_rating} (AA- и выше) — "
-                        "серийные размещения объясняются программой фондирования"
+                        f"{basis} — серийные размещения объясняются программой фондирования"
                     ),
                 )
             )
-        else:
+        elif len(meaningful) >= SPIRAL_COMBO_SIGNALS:
             factors.append(
                 RiskFactor(
                     code="debt_spiral_combination",
                     severity=RiskSeverity.HIGH,
                     title="Сочетание сигналов долговой спирали",
                     detail=(
-                        f"{spiral.signal_count} независимых сигнала одновременно: "
+                        f"{len(meaningful)} значимых сигнала одновременно: "
                         + "; ".join(signal.title.lower() for signal in spiral.signals)
                     ),
                 )
             )
+        else:
+            factors.append(
+                RiskFactor(
+                    code="debt_spiral_routine_funding",
+                    severity=RiskSeverity.INFO,
+                    title="Фондирование без подтверждённых признаков спирали",
+                    detail=(
+                        f"{spiral.signal_count} сигнала по выпускам ЦФА, но значимых "
+                        "признаков рефинансирования меньше двух — уровень не поднимается"
+                    ),
+                )
+            )
     return factors
+
+
+def _market_factors(profile: IssuerProfile) -> list[RiskFactor]:
+    """Рыночный барометр: медианный G-spread облигаций эмитента к ОФЗ.
+
+    Спред отражает оценку кредитного риска рынком **раньше** годовой БФО:
+    ``>= 600 б.п.`` — заметный риск, ``>= 1000 б.п.`` — сильный стресс, даже
+    если баланс ГИР БО ещё выглядит спокойно. При отсутствии данных фактор
+    не добавляется (отсутствие оценки — не ноль).
+    """
+    if profile.moex_gspread_bps is None:
+        return []
+    spread = ensure_decimal(profile.moex_gspread_bps, field="moex_gspread_bps")
+    bonds_note = (
+        f"по {profile.moex_bond_count} облигациям"
+        if profile.moex_bond_count
+        else "по биржевым облигациям"
+    )
+    if spread >= MARKET_GSPREAD_STRESS_BPS:
+        return [
+            RiskFactor(
+                code="market_gspread_stress",
+                severity=RiskSeverity.HIGH,
+                title="Рыночный стресс: облигации эмитента торгуются с большим спредом",
+                detail=(
+                    f"медианный G-spread {spread:.0f} б.п. к кривой ОФЗ {bonds_note} "
+                    f"(порог {MARKET_GSPREAD_STRESS_BPS:.0f} б.п.) — рынок закладывает "
+                    "высокий кредитный риск"
+                ),
+            )
+        ]
+    if spread >= MARKET_GSPREAD_ELEVATED_BPS:
+        return [
+            RiskFactor(
+                code="market_gspread_elevated",
+                severity=RiskSeverity.MEDIUM,
+                title="Повышенный рыночный спред облигаций эмитента",
+                detail=(
+                    f"медианный G-spread {spread:.0f} б.п. к кривой ОФЗ {bonds_note} "
+                    f"(порог {MARKET_GSPREAD_ELEVATED_BPS:.0f} б.п.) — рынок видит "
+                    "заметный кредитный риск"
+                ),
+            )
+        ]
+    if spread >= MARKET_GSPREAD_MONITORED_BPS:
+        return [
+            RiskFactor(
+                code="market_gspread_monitored",
+                severity=RiskSeverity.INFO,
+                title="Умеренно повышенный рыночный спред",
+                detail=(
+                    f"медианный G-spread {spread:.0f} б.п. к кривой ОФЗ {bonds_note} — "
+                    "ниже порога заметного риска, но выше безрисковой базы"
+                ),
+            )
+        ]
+    return [
+        RiskFactor(
+            code="market_gspread_low",
+            severity=RiskSeverity.INFO,
+            title="Рынок оценивает кредитный риск эмитента умеренно",
+            detail=f"медианный G-spread {spread:.0f} б.п. к кривой ОФЗ {bonds_note}",
+        )
+    ]
 
 
 def _level_from_factors(factors: Sequence[RiskFactor]) -> RiskLevel:
@@ -885,10 +1137,12 @@ def _score_from_factors(factors: Sequence[RiskFactor]) -> int:
 
 
 def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
-    """Посчитать «светофор» эмитента по БФО ГИР БО и выпускам ЦФА.
+    """Посчитать «светофор» эмитента по БФО ГИР БО, выпускам ЦФА и рынку.
 
-    Шаги: коэффициенты последнего раскрытого года → сигналы долговой спирали →
-    набор объяснимых факторов → уровень как максимум подтверждённой серьёзности.
+    Шаги: коэффициенты последнего раскрытого года → калибровка серийности
+    (рейтинг / покрытие долга / давление рефинансирования) → сигналы долговой
+    спирали → рыночный G-spread облигаций → набор объяснимых факторов →
+    уровень как максимум подтверждённой серьёзности.
     """
     ratios = compute_financial_ratios(profile.financials)
     latest = ratios.latest
@@ -898,14 +1152,23 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
         equity=latest.equity if latest is not None else None,
         reference_date=profile.reference_date,
     )
+    investment_grade = _investment_rating_code(profile)
 
     factors: list[RiskFactor] = []
     if latest is None:
         factors.append(_missing_financials_factor(profile))
     else:
         factors.extend(_financial_factors(latest, ratios))
-    factors.extend(_spiral_factors(spiral, prime_rating=_prime_rating_code(profile)))
+    factors.extend(
+        _spiral_factors(
+            spiral,
+            investment_grade=investment_grade,
+            strong_coverage=_strong_debt_coverage(ratios),
+            refinancing_reasons=_refinancing_pressure(profile, ratios, spiral),
+        )
+    )
     factors.extend(_rating_factors(profile))
+    factors.extend(_market_factors(profile))
     factors.append(_credit_rating_factor(profile))
 
     return IssuerRiskScoring(

@@ -144,3 +144,72 @@ def test_no_financials_returns_empty_ratios() -> None:
 def test_float_is_rejected() -> None:
     with pytest.raises(MoneyError):
         single_year_ratios(FinancialYear(year=2025, revenue=1.5))  # type: ignore[arg-type]
+
+
+def test_interest_coverage_from_ebit_and_interest() -> None:
+    """Покрытие процентов: (прибыль до налога + проценты) / проценты = 4.0x."""
+    ratios = single_year_ratios(
+        FinancialYear(
+            year=2025,
+            revenue=Decimal("1000"),
+            net_profit=Decimal("240"),
+            interest_expense=Decimal("100"),
+            profit_before_tax=Decimal("300"),
+        )
+    )
+
+    assert ratios.interest_coverage == Decimal("4")
+    assert ratios.interest_expense == Decimal("100")
+
+
+def test_interest_coverage_none_and_zero_are_safe() -> None:
+    """Нет данных / нулевые / отрицательные проценты — коэффициент ``None``."""
+    assert single_year_ratios(FinancialYear(year=2025)).interest_coverage is None
+    assert (
+        single_year_ratios(
+            FinancialYear(year=2025, profit_before_tax=Decimal("100"), interest_expense=None)
+        ).interest_coverage
+        is None
+    )
+    assert (
+        single_year_ratios(
+            FinancialYear(
+                year=2025, profit_before_tax=Decimal("100"), interest_expense=Decimal("0")
+            )
+        ).interest_coverage
+        is None
+    )
+    assert (
+        single_year_ratios(
+            FinancialYear(
+                year=2025, profit_before_tax=Decimal("100"), interest_expense=Decimal("-5")
+            )
+        ).interest_coverage
+        is None
+    )
+
+
+def test_receivables_pressure_ratios() -> None:
+    """Доля дебиторки к выручке, динамика год к году и разрыв с ростом выручки."""
+    ratios = compute_financial_ratios(
+        [
+            FinancialYear(year=2024, revenue=Decimal("1000"), receivables=Decimal("200")),
+            FinancialYear(year=2025, revenue=Decimal("1100"), receivables=Decimal("400")),
+        ]
+    )
+
+    assert ratios.receivables_to_revenue == Decimal("0.3636")
+    assert ratios.receivables_yoy_percent == Decimal("100")
+    assert ratios.revenue_yoy_percent == Decimal("10")
+    assert ratios.receivables_growth_gap == Decimal("90")
+
+
+def test_receivables_gap_is_none_without_previous_year() -> None:
+    """Без соседнего года разрыв роста не выдумывается."""
+    ratios = single_year_ratios(
+        FinancialYear(year=2025, revenue=Decimal("1000"), receivables=Decimal("500"))
+    )
+
+    assert ratios.receivables_to_revenue == Decimal("0.5")
+    assert ratios.receivables_yoy_percent is None
+    assert ratios.receivables_growth_gap is None

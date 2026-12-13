@@ -253,8 +253,10 @@ cd ..
 ```powershell
 OLLAMA_BASE_URL=http://localhost:11434
 # Пустая строка — автоопределение через GET /api/tags (embedding/coder пропускаются)
-OLLAMA_MODEL=qwen2.5:3b
-OLLAMA_TIMEOUT_SEC=90
+# Этап 5.1: 14B-модель для качества русского языка (ollama pull qwen2.5:14b).
+OLLAMA_MODEL=qwen2.5:14b
+# Таймаут с запасом: 14B на локальном CPU генерирует отчёт 35–70 с.
+OLLAMA_TIMEOUT_SEC=240.0
 ```
 
 Пакетная генерация (идемпотентно, повторный прогон читает кэш):

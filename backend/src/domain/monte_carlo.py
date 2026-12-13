@@ -16,6 +16,10 @@
 * потеря при дефолте — неполученные купоны после момента дефолта
   ``tau ~ U(0.1T, T)`` плюс ``Recovery Rate`` от номинала; recovery — Beta-
   распределение с центром ~50% при обеспечении/поручительстве и ~20% без него;
+* рыночный барометр (этап 5.1): медианный G-spread биржевых облигаций эмитента
+  к ОФЗ ``>= 600 б.п.`` повышает PD в 1.25 раза, ``>= 1000 б.п.`` — в 1.5 раза;
+  для рейтингов ``AA-`` и выше поправка демпфируется (рейтинговый якорь
+  остаётся сильнее одномоментного рыночного стресса);
 * call-опцион: если ставка упала более чем на 200 б.п. ниже эффективного
   купона, эмитент выкупает выпуск, а остаток срока реинвестируется по более
   низкой ставке.
@@ -51,7 +55,7 @@ from typing import Final, Literal
 import numpy as np
 import numpy.typing as npt
 
-from domain.ratings import RATING_LEVELS
+from domain.ratings import GRADE_PRIME_MAX, RATING_LEVELS
 from domain.types import CouponType
 
 __all__ = [
@@ -128,6 +132,14 @@ KEY_RATE_STRESS_SENSITIVITY: Final = 4.0
 REVENUE_MULTIPLIER_BOUNDS: Final[tuple[float, float]] = (0.5, 3.0)
 KEY_RATE_MULTIPLIER_BOUNDS: Final[tuple[float, float]] = (0.7, 2.0)
 
+#: Рыночный G-spread облигаций эмитента к ОФЗ — дополнительный драйвер PD.
+MARKET_GSPREAD_ELEVATED_BPS: Final = 600.0
+MARKET_GSPREAD_STRESS_BPS: Final = 1000.0
+MARKET_GSPREAD_ELEVATED_MULTIPLIER: Final = 1.25
+MARKET_GSPREAD_STRESS_MULTIPLIER: Final = 1.5
+#: Доля рыночной поправки для первоклассных рейтингов (AA- и выше): якорь сильнее.
+PRIME_RATING_MARKET_DAMPING: Final = 0.4
+
 #: Call-опцион: досрочный выкуп при падении ставки ниже купона более чем на 2 п.п.
 CALL_TRIGGER_DROP: Final = 0.02
 #: Реинвестирование остатка срока после выкупа — по ставке на 2 п.п. ниже.
@@ -199,6 +211,8 @@ class SimulationInput:
     net_margin: Decimal | None = None
     negative_equity: bool = False
     revenue_yoy_pct: Decimal | None = None
+    #: Медианный G-spread биржевых облигаций эмитента к ОФЗ, б.п. — рыночный стресс.
+    market_gspread_bps: Decimal | None = None
 
     #: Юридические оговорки из PDF «Решение о выпуске».
     has_collateral: bool = False
@@ -375,6 +389,41 @@ def _financial_drivers(inputs: SimulationInput, drivers: list[SimulationDriver])
     return multiplier
 
 
+def _market_driver(
+    inputs: SimulationInput, pd_pct: float, drivers: list[SimulationDriver]
+) -> float:
+    """Поправка PD на рыночный стресс по G-spread облигаций эмитента к ОФЗ.
+
+    Рынок оценивает кредитный риск раньше годовой отчётности, поэтому спред
+    ``>= 600 б.п.`` повышает PD, а ``>= 1000 б.п.`` — усиливает. Для рейтингов
+    ``AA-`` и выше поправка демпфируется: подтверждённый рейтинговый якорь
+    не должен переворачиваться одномоментным рыночным движением.
+    """
+    gspread = inputs.market_gspread_bps
+    if gspread is None:
+        return pd_pct
+    spread = float(gspread)
+    multiplier = 1.0
+    if spread >= MARKET_GSPREAD_STRESS_BPS:
+        multiplier = MARKET_GSPREAD_STRESS_MULTIPLIER
+    elif spread >= MARKET_GSPREAD_ELEVATED_BPS:
+        multiplier = MARKET_GSPREAD_ELEVATED_MULTIPLIER
+    if multiplier == 1.0:
+        return pd_pct
+
+    prime = inputs.rating_grade is not None and 0 <= inputs.rating_grade <= GRADE_PRIME_MAX
+    applied = 1.0 + (multiplier - 1.0) * PRIME_RATING_MARKET_DAMPING if prime else multiplier
+    note = f"; рейтинг {inputs.rating_label or 'AA-/AAA'} ограничивает поправку" if prime else ""
+    drivers.append(
+        SimulationDriver(
+            code="market_gspread_stress",
+            label=(f"Рыночный G-spread облигаций {spread:.0f} б.п.: PD ×{applied:.2f}{note}"),
+            impact="negative",
+        )
+    )
+    return _clamp(pd_pct * applied, MIN_ANNUAL_PD_PCT, MAX_ANNUAL_PD_PCT)
+
+
 def _calibrate(inputs: SimulationInput) -> _Calibration:
     """Определить годовую PD: рейтинг → БФО ГИР БО → консервативная база МСБ."""
     drivers: list[SimulationDriver] = []
@@ -433,6 +482,7 @@ def _calibrate(inputs: SimulationInput) -> _Calibration:
             )
         )
 
+    pd_pct = _market_driver(inputs, pd_pct, drivers)
     pd_pct = _clamp(pd_pct, MIN_ANNUAL_PD_PCT, MAX_ANNUAL_PD_PCT)
     return _apply_stress(inputs, pd_pct, source, drivers)
 

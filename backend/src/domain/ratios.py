@@ -10,7 +10,11 @@
 * **только Decimal** — коэффициенты участвуют в риск-скоринге, результат должен
   быть воспроизводим бит-в-бит (никакого ``float``);
 * **честный YoY** — динамика год к году считается только между **соседними**
-  отчётными годами, иначе «рост» через пропущенный год выдавался бы за годовой.
+  отчётными годами, иначе «рост» через пропущенный год выдавался бы за годовой;
+* **кредитные коэффициенты v2** — покрытие процентов (``EBIT / проценты к уплате``)
+  и нагрузка дебиторской задолженностью (доля к выручке и разрыв роста с выручкой).
+  Если соответствующая строка формы не раскрыта, коэффициент остаётся ``None``:
+  он не подменяется «средним по рынку» значением.
 
 Модуль не знает ни про ORM, ни про API: на вход приходят значения
 :class:`FinancialYear`, на выходе — :class:`FinancialRatios`.
@@ -42,6 +46,12 @@ class FinancialYear:
     cash: Decimal | None = None
     current_assets: Decimal | None = None
     total_assets: Decimal | None = None
+    #: Проценты к уплате (ОФР, строка 2330) — знаменатель покрытия процентов.
+    interest_expense: Decimal | None = None
+    #: Прибыль до налогообложения (ОФР, строка 2300) — база EBIT.
+    profit_before_tax: Decimal | None = None
+    #: Дебиторская задолженность (баланс, строка 1230).
+    receivables: Decimal | None = None
 
     @property
     def balance_values(self) -> tuple[Decimal | None, ...]:
@@ -56,6 +66,9 @@ class FinancialYear:
             self.cash,
             self.current_assets,
             self.total_assets,
+            self.interest_expense,
+            self.profit_before_tax,
+            self.receivables,
         )
 
     @property
@@ -74,8 +87,10 @@ class FinancialRatios:
     """Коэффициенты эмитента по последнему раскрытому году + динамика год к году.
 
     Доли (``debt_to_equity``, ``debt_to_revenue``, ``short_term_debt_share``,
-    ``cash_to_short_term_debt``, ``net_margin``) — безразмерные коэффициенты;
-    ``revenue_yoy_percent`` / ``net_profit_yoy_percent`` — проценты со знаком.
+    ``cash_to_short_term_debt``, ``net_margin``, ``receivables_to_revenue``) —
+    безразмерные коэффициенты; ``interest_coverage`` — кратность покрытия
+    процентов (``x``); ``revenue_yoy_percent`` / ``net_profit_yoy_percent`` /
+    ``receivables_yoy_percent`` / ``receivables_growth_gap`` — проценты со знаком.
     """
 
     year: int | None = None
@@ -87,6 +102,16 @@ class FinancialRatios:
     net_margin: Decimal | None = None
     revenue_yoy_percent: Decimal | None = None
     net_profit_yoy_percent: Decimal | None = None
+    #: Покрытие процентов: EBIT (прибыль до налога + проценты) / проценты к уплате.
+    interest_coverage: Decimal | None = None
+    #: Проценты к уплате последнего года, ₽ (для текстовой расшифровки риска).
+    interest_expense: Decimal | None = None
+    #: Дебиторская задолженность к выручке (доля).
+    receivables_to_revenue: Decimal | None = None
+    #: Динамика дебиторской задолженности год к году, %.
+    receivables_yoy_percent: Decimal | None = None
+    #: Насколько рост дебиторки опережает рост выручки, п.п.
+    receivables_growth_gap: Decimal | None = None
     negative_equity: bool = False
     years_available: int = 0
 
@@ -120,6 +145,23 @@ def _yoy_percent(current: Decimal | None, previous: Decimal | None) -> Decimal |
     return _q((current - previous) / abs(previous) * HUNDRED)
 
 
+def _interest_coverage(
+    profit_before_tax: Decimal | None, interest_expense: Decimal | None
+) -> Decimal | None:
+    """Покрытие процентов ``EBIT / проценты к уплате`` (``None`` без данных).
+
+    EBIT восстанавливается как ``прибыль до налога + проценты к уплате``:
+    налог на прибыль в выгрузке ГИР БО отдельной строкой не сохраняется, поэтому
+    прибыль до налога — ближайшая корректная база (после процентов, но до налога).
+    Нулевые и отрицательные проценты к уплате дают ``None``: деление на ноль
+    запрещено, а отрицательные проценты — не экономический факт.
+    """
+    if profit_before_tax is None or interest_expense is None or interest_expense <= ZERO:
+        return None
+    ebit = profit_before_tax + interest_expense
+    return _q(ebit / interest_expense)
+
+
 def single_year_ratios(financial: FinancialYear) -> FinancialRatios:
     """Коэффициенты одного отчётного года (без динамики год к году)."""
     revenue = _normalize(financial.revenue, field="revenue")
@@ -128,6 +170,9 @@ def single_year_ratios(financial: FinancialYear) -> FinancialRatios:
     short_term_debt = _normalize(financial.short_term_debt, field="short_term_debt")
     equity = _normalize(financial.equity, field="equity")
     cash = _normalize(financial.cash, field="cash")
+    interest_expense = _normalize(financial.interest_expense, field="interest_expense")
+    profit_before_tax = _normalize(financial.profit_before_tax, field="profit_before_tax")
+    receivables = _normalize(financial.receivables, field="receivables")
 
     negative_equity = equity is not None and equity <= ZERO
     return FinancialRatios(
@@ -138,6 +183,9 @@ def single_year_ratios(financial: FinancialYear) -> FinancialRatios:
         short_term_debt_share=_ratio(short_term_debt, total_debt),
         cash_to_short_term_debt=_ratio(cash, short_term_debt),
         net_margin=_ratio(net_profit, revenue),
+        interest_coverage=_interest_coverage(profit_before_tax, interest_expense),
+        interest_expense=interest_expense,
+        receivables_to_revenue=_ratio(receivables, revenue),
         negative_equity=negative_equity,
         years_available=1,
     )
@@ -161,15 +209,26 @@ def compute_financial_ratios(years: Sequence[FinancialYear]) -> FinancialRatios:
         (item for item in reversed(meaningful[:-1]) if item.year == latest.year - 1),
         None,
     )
+    revenue_yoy = _yoy_percent(
+        _normalize(latest.revenue, field="revenue"),
+        _normalize(previous.revenue, field="revenue") if previous is not None else None,
+    )
+    receivables_yoy = _yoy_percent(
+        _normalize(latest.receivables, field="receivables"),
+        _normalize(previous.receivables, field="receivables") if previous is not None else None,
+    )
     return replace(
         base,
-        revenue_yoy_percent=_yoy_percent(
-            _normalize(latest.revenue, field="revenue"),
-            _normalize(previous.revenue, field="revenue") if previous is not None else None,
-        ),
+        revenue_yoy_percent=revenue_yoy,
         net_profit_yoy_percent=_yoy_percent(
             _normalize(latest.net_profit, field="net_profit"),
             _normalize(previous.net_profit, field="net_profit") if previous is not None else None,
+        ),
+        receivables_yoy_percent=receivables_yoy,
+        receivables_growth_gap=(
+            _q(receivables_yoy - revenue_yoy)
+            if receivables_yoy is not None and revenue_yoy is not None
+            else None
         ),
         years_available=len(ordered),
     )

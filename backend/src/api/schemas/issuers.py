@@ -86,6 +86,11 @@ class IssuerFinancialItem(ApiModel):
     cash: str | None = Field(default=None, description="Денежные средства (1250), ₽")
     current_assets: str | None = Field(default=None, description="Оборотные активы (1200), ₽")
     total_assets: str | None = Field(default=None, description="Итого активы (1600), ₽")
+    interest_expense: str | None = Field(default=None, description="Проценты к уплате (2330), ₽")
+    profit_before_tax: str | None = Field(
+        default=None, description="Прибыль до налогообложения (2300), ₽"
+    )
+    receivables: str | None = Field(default=None, description="Дебиторская задолженность (1230), ₽")
     active_lawsuits_sum: str = Field(description="Сумма активных судебных исков, ₽")
     source: str | None = Field(
         default=None, description="Источник данных: `girbo`; `null` — демо-данные seed"
@@ -115,6 +120,15 @@ class IssuerFinancialRatiosSchema(ApiModel):
     )
     net_profit_yoy_percent: str | None = Field(
         default=None, description="Динамика чистой прибыли год к году, %"
+    )
+    interest_coverage: str | None = Field(
+        default=None, description="Покрытие процентов (EBIT / проценты к уплате), x"
+    )
+    receivables_to_revenue: str | None = Field(
+        default=None, description="Дебиторская задолженность / выручка, 0..1"
+    )
+    receivables_yoy_percent: str | None = Field(
+        default=None, description="Динамика дебиторской задолженности год к году, %"
     )
     negative_equity: bool = Field(description="Собственный капитал отрицательный или нулевой")
     years_available: int = Field(default=0, description="Сколько отчётных лет есть в базе")
@@ -199,6 +213,19 @@ class IssuerCardResponse(ApiModel):
         default=None, description="Коэффициенты последнего раскрытого года и динамика год к году"
     )
     debt_spiral: DebtSpiralSchema = Field(description="Сигналы долговой спирали по выпускам ЦФА")
+    moex_bond_gspread_bps: str | None = Field(
+        default=None,
+        description=(
+            "Медианный G-spread биржевых облигаций эмитента к кривой ОФЗ, б.п. "
+            "(рыночный барометр риска); `null` — сопоставимых торгуемых бумаг нет"
+        ),
+    )
+    moex_bond_count: int | None = Field(
+        default=None, description="Сколько облигаций участвовало в расчёте медианного спреда"
+    )
+    moex_bond_updated_at: datetime | None = Field(
+        default=None, description="Момент расчёта рыночного G-spread (UTC)"
+    )
     issues: list[IssueListItem]
     moex_bonds: list[MoexBondItem]
     generated_at: datetime

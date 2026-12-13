@@ -234,6 +234,9 @@ async def simulate_issue(
             net_margin=ratios.net_margin,
             negative_equity=ratios.negative_equity,
             revenue_yoy_pct=ratios.revenue_yoy_percent,
+            market_gspread_bps=(
+                issue.issuer.moex_bond_gspread_bps if issue.issuer is not None else None
+            ),
             has_collateral=has_collateral,
             has_call_option=has_call_option,
             key_rate_shift_bps=key_rate_shift_bps,

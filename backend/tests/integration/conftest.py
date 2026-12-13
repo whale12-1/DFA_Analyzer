@@ -161,6 +161,9 @@ class DbFactory:
         cash: Decimal | None = None,
         current_assets: Decimal | None = None,
         total_assets: Decimal | None = None,
+        interest_expense: Decimal | None = None,
+        profit_before_tax: Decimal | None = None,
+        receivables: Decimal | None = None,
         source: str | None = "girbo",
     ) -> IssuerFinancial:
         """Создать строку отчётности ГИР БО (``None`` — строка не раскрыта)."""
@@ -176,6 +179,9 @@ class DbFactory:
             cash=cash,
             current_assets=current_assets,
             total_assets=total_assets,
+            interest_expense=interest_expense,
+            profit_before_tax=profit_before_tax,
+            receivables=receivables,
             source=source,
             fetched_at=now_utc(),
         )

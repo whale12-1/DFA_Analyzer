@@ -323,6 +323,10 @@ def _financial_facts(issuer: Issuer | None) -> AnalystFinancials | None:
         cash_to_short_term_debt=ratios.cash_to_short_term_debt,
         negative_equity=ratios.negative_equity,
         revenue_yoy_percent=ratios.revenue_yoy_percent,
+        interest_coverage=ratios.interest_coverage,
+        short_term_debt_share=ratios.short_term_debt_share,
+        receivables_to_revenue=ratios.receivables_to_revenue,
+        receivables_yoy_percent=ratios.receivables_yoy_percent,
     )
 
 
@@ -431,6 +435,8 @@ async def build_issue_facts(session: AsyncSession, issue_id: int) -> AnalystFact
         legal=_legal_facts(issue),
         simulation=simulation,
         simulation_unavailable_reason=simulation_reason,
+        moex_bond_gspread_bps=(issuer.moex_bond_gspread_bps if issuer is not None else None),
+        moex_bond_count=issuer.moex_bond_count if issuer is not None else None,
     )
 
 

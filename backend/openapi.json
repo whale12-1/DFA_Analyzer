@@ -2548,6 +2548,43 @@
             "$ref": "#/components/schemas/DebtSpiralSchema",
             "description": "Сигналы долговой спирали по выпускам ЦФА"
           },
+          "moex_bond_gspread_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Bond Gspread Bps",
+            "description": "Медианный G-spread биржевых облигаций эмитента к кривой ОФЗ, б.п. (рыночный барометр риска); `null` — сопоставимых торгуемых бумаг нет"
+          },
+          "moex_bond_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Bond Count",
+            "description": "Сколько облигаций участвовало в расчёте медианного спреда"
+          },
+          "moex_bond_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Bond Updated At",
+            "description": "Момент расчёта рыночного G-spread (UTC)"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/IssueListItem"
@@ -2700,6 +2737,42 @@
             ],
             "title": "Total Assets",
             "description": "Итого активы (1600), ₽"
+          },
+          "interest_expense": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Expense",
+            "description": "Проценты к уплате (2330), ₽"
+          },
+          "profit_before_tax": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Before Tax",
+            "description": "Прибыль до налогообложения (2300), ₽"
+          },
+          "receivables": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receivables",
+            "description": "Дебиторская задолженность (1230), ₽"
           },
           "active_lawsuits_sum": {
             "type": "string",
@@ -2862,6 +2935,42 @@
             ],
             "title": "Net Profit Yoy Percent",
             "description": "Динамика чистой прибыли год к году, %"
+          },
+          "interest_coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Coverage",
+            "description": "Покрытие процентов (EBIT / проценты к уплате), x"
+          },
+          "receivables_to_revenue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receivables To Revenue",
+            "description": "Дебиторская задолженность / выручка, 0..1"
+          },
+          "receivables_yoy_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receivables Yoy Percent",
+            "description": "Динамика дебиторской задолженности год к году, %"
           },
           "negative_equity": {
             "type": "boolean",

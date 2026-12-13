@@ -461,3 +461,50 @@ DTO кандидатных параметров, извлечённых из PDF
 - Домен: `domain/names.py::normalize_company_name`, `company_names_match`
 - Коннектор: `ingestion/moex.py::resolve_issuer_inn` / `resolve_issuer_inns`
 - Шаг синхронизации: `sync_runs.source = moex_issuer_link`
+
+### Рыночный G-spread эмитента (`moex_bond_gspread_bps`)
+Медианный спред доходности **ликвидных биржевых облигаций эмитента** к кривой
+бескупонной доходности ОФЗ на сопоставимом сроке, в базисных пунктах. Показывает,
+как рынок оценивает кредитный риск эмитента **раньше** годовой БФО; в скоринге
+`>= 600 б.п.` — заметный рыночный риск (`medium`), `>= 1000 б.п.` — сильный
+стресс (`high`), в Монте-Карло — дополнительный драйвер PD (×1.25/×1.5, с
+демпфированием 40% для рейтингов `AA-`/`AAA`).
+
+- Поля: `issuers.moex_bond_gspread_bps`, `issuers.moex_bond_count`,
+  `issuers.moex_bond_updated_at`
+- Домен: `domain/market_risk.py::compute_issuer_gspread`
+- Сервис: `services/market_risk.py::recompute_issuer_gspreads` (в `recompute` и
+  шаге METRICS `sync-market`)
+- Факторы скоринга: `market_gspread_low` / `market_gspread_monitored` /
+  `market_gspread_elevated` / `market_gspread_stress`
+
+### Покрытие процентов (`interest_coverage`)
+Кратность покрытия процентов по долгу: `EBIT / проценты к уплате`, где
+`EBIT = прибыль до налогообложения (строка 2300) + проценты к уплате (2330)`.
+`< 1.5x` — повышенный риск (`interest_coverage_low`, `medium`), `< 1.0x` —
+критический (`interest_coverage_critical`, `high`); `>= 4x` — сильное покрытие
+(снимает штраф за частые выпуски ЦФА).
+
+- Поля: `issuer_financials.profit_before_tax`, `issuer_financials.interest_expense`
+- Домен: `domain/ratios.py::FinancialRatios.interest_coverage`
+
+### Нагрузка дебиторской задолженностью (`receivables_*`)
+Доля дебиторской задолженности (строка 1230) к выручке и опережение её роста над
+ростом выручки: `> 50%` выручки — `receivables_high` (`medium`), рост быстрее
+выручки более чем на 30 п.п. — `receivables_growth_outpacing_revenue` (`medium`).
+
+- Поля: `issuer_financials.receivables`
+- Домен: `domain/ratios.py::receivables_to_revenue`,
+  `receivables_yoy_percent`, `receivables_growth_gap`
+
+### Риск рефинансирования серийных выпусков
+Сам факт частых выпусков ЦФА **не является штрафом**, если у эмитента есть
+инвестиционный рейтинг (`BBB-`/`ruBBB-` и выше) или сильное покрытие долга.
+Штраф включается только в связке «частые выпуски + нет инвестиционного рейтинга +
+(высокая доля краткосрочного долга / покрытие деньгами < 0.5 / рост стоимости
+новых выпусков / нет ликвидного рыночного бенчмарка)».
+
+- Домен: `domain/scoring.py::_spiral_factors`, `_refinancing_pressure`
+- Фактор: `serial_borrowing` (`medium` только при давлении рефинансирования),
+  `debt_spiral_routine_funding` (`info` — регулярное фондирование без штрафа)
+

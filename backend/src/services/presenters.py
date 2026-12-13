@@ -267,6 +267,9 @@ def financial_item(financials: IssuerFinancial) -> IssuerFinancialItem:
         cash=money_to_str(financials.cash),
         current_assets=money_to_str(financials.current_assets),
         total_assets=money_to_str(financials.total_assets),
+        interest_expense=money_to_str(financials.interest_expense),
+        profit_before_tax=money_to_str(financials.profit_before_tax),
+        receivables=money_to_str(financials.receivables),
         active_lawsuits_sum=money_to_str(financials.active_lawsuits_sum) or "0.00",
         source=financials.source,
         fetched_at=financials.fetched_at,
@@ -293,6 +296,9 @@ def financial_ratios_schema(ratios: FinancialRatios) -> IssuerFinancialRatiosSch
         net_margin_percent=_percent_from_fraction(ratios.net_margin),
         revenue_yoy_percent=percent_to_str(ratios.revenue_yoy_percent),
         net_profit_yoy_percent=percent_to_str(ratios.net_profit_yoy_percent),
+        interest_coverage=percent_to_str(ratios.interest_coverage),
+        receivables_to_revenue=percent_to_str(ratios.receivables_to_revenue),
+        receivables_yoy_percent=percent_to_str(ratios.receivables_yoy_percent),
         negative_equity=ratios.negative_equity,
         years_available=ratios.years_available,
     )
@@ -368,6 +374,9 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         financials=[financial_item(item) for item in issuer.financials],
         financial_ratios=financial_ratios_schema(scoring.ratios),
         debt_spiral=debt_spiral_schema(scoring.debt_spiral),
+        moex_bond_gspread_bps=bps_to_str(issuer.moex_bond_gspread_bps),
+        moex_bond_count=issuer.moex_bond_count,
+        moex_bond_updated_at=issuer.moex_bond_updated_at,
         issues=[issue_list_item(row) for row in data.issue_rows],
         moex_bonds=[
             moex_bond_item(bond, benchmarks)

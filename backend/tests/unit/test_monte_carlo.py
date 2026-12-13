@@ -181,3 +181,39 @@ def test_rating_pd_table_is_monotone() -> None:
     assert all(later >= earlier for earlier, later in pairwise(values))
     assert values[0] < 0.1
     assert values[-1] > 80
+
+
+def test_market_gspread_raises_pd_for_unrated_borrower() -> None:
+    """Рыночный стресс 1200 б.п. повышает PD безрейтингового МСБ в 1.5 раза."""
+    calm = run_monte_carlo(_sme())
+    stressed = run_monte_carlo(_sme(market_gspread_bps=Decimal("1200")))
+
+    assert stressed.assumed_annual_pd_pct > calm.assumed_annual_pd_pct
+    assert stressed.assumed_annual_pd_pct == Decimal("7.50")
+    assert any(driver.code == "market_gspread_stress" for driver in stressed.drivers)
+    assert stressed.default_probability_pct > calm.default_probability_pct
+
+
+def test_market_gspread_below_threshold_does_not_change_pd() -> None:
+    """Спред 400 б.п. — ниже порога заметного риска, PD не меняется."""
+    calm = run_monte_carlo(_sme())
+    moderate = run_monte_carlo(_sme(market_gspread_bps=Decimal("400")))
+
+    assert moderate.assumed_annual_pd_pct == calm.assumed_annual_pd_pct
+    assert not any(driver.code == "market_gspread_stress" for driver in moderate.drivers)
+
+
+def test_prime_rating_dampens_market_stress() -> None:
+    """AAA/AA: рыночная поправка ограничена — рейтинговый якорь остаётся сильнее."""
+    prime_calm = run_monte_carlo(_rating(rating_grade=0, rating_label="AAA(RU)"))
+    prime_stressed = run_monte_carlo(
+        _rating(rating_grade=0, rating_label="AAA(RU)", market_gspread_bps=Decimal("1200"))
+    )
+    unrated_stressed = run_monte_carlo(_sme(market_gspread_bps=Decimal("1200")))
+
+    assert prime_stressed.assumed_annual_pd_pct > prime_calm.assumed_annual_pd_pct
+    # 0.05% * 1.2 = 0.06% — демпфирование 40% от поправки 1.5x.
+    assert prime_stressed.assumed_annual_pd_pct == Decimal("0.06")
+    assert prime_stressed.assumed_annual_pd_pct < unrated_stressed.assumed_annual_pd_pct
+    driver = next(d for d in prime_stressed.drivers if d.code == "market_gspread_stress")
+    assert "ограничивает" in driver.label
