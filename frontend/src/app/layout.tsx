@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Providers } from "@/app/providers";
+import { UpcomingNavLink } from "@/components/upcoming-nav-link";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                 <Link href="/" className="text-muted transition-colors hover:text-accent">
                   Скринер
                 </Link>
+                <UpcomingNavLink />
                 <a
                   href={`${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"}/docs`}
                   target="_blank"

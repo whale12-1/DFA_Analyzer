@@ -164,6 +164,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/upcoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Радар скорых размещений ЦФА
+         * @description Единая лента скорых размещений из двух источников без дублей: (1) подтверждённые открытые/будущие выпуски ОИС (`dfa_issues`, стадия `open_book`/`scheduled`) с прикреплёнными ссылками на ранние анонсы; (2) ранние неподтверждённые анонсы из публичных Telegram-каналов и RSS-лент (`placement_announcements`). Каждая карточка обогащена данными эмитента из нашей БД: ИНН, кредитный рейтинг, уровень и вес риска, медианный G-spread облигаций Мосбиржи, наличие кэша ИИ-аудита. Счётчики `counts` считаются по фильтрованной выборке (до пагинации), `sources_status[]` показывает свежесть и доступность каждого источника анонсов. `days_left`/`hours_left` — остаток до конца сбора заявок (для `open_book`) или до его начала (для `scheduled`).
+         */
+        get: operations["get_upcoming_api_v1_upcoming_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/upcoming/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Обновить радар скорых размещений (ручной рефреш)
+         * @description Быстрый детерминированный сбор анонсов из публичных источников (Telegram-каналы и RSS-ленты из `UPCOMING_TG_CHANNELS` / `UPCOMING_RSS_FEEDS`): без LLM, секунды на все источники. Повторный вызов идемпотентен (ключ `(source_name, external_id)`). Сбой одного источника не роняет запрос: он возвращается со статусом `http_error`/`unavailable`/`parse_error`. `dry_run=true` — разобрать и сматчить, но ничего не записывать. 503 — сбор отключён настройками (в том числе в окружении `ci`), 422 — неизвестный источник.
+         */
+        post: operations["post_upcoming_sync_api_v1_upcoming_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/issuers/{inn}": {
         parameters: {
             query?: never;
@@ -288,6 +328,29 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AnnouncementCouponKind
+         * @description Тип купона, распознанный в тексте анонса.
+         *
+         *     Отдельное перечисление, потому что ``unknown`` — валидное состояние
+         *     анонса (в тексте ставка не указана), а ``CouponType`` описывает только
+         *     подтверждённые выпуски и колонку ``dfa_issues.coupon_type``.
+         * @enum {string}
+         */
+        AnnouncementCouponKind: "fixed" | "floater" | "discount" | "unknown";
+        /**
+         * AnnouncementStage
+         * @description Стадия анонса размещения в радаре скорых выпусков.
+         *
+         *     ``open_book`` — сбор заявок уже идёт (дата начала в прошлом, окончания — в
+         *     будущем); ``scheduled`` — дата начала сбора объявлена и ещё впереди;
+         *     ``early_announcement`` — ранний анонс без подтверждённых сроков;
+         *     ``confirmed_by_ois`` — анонс сматчился с официальным выпуском ОИС (в
+         *     объединённую выдачу не дублируется, а прикрепляется ссылкой к выпуску);
+         *     ``expired`` — сбор заявок уже закончился.
+         * @enum {string}
+         */
+        AnnouncementStage: "open_book" | "scheduled" | "early_announcement" | "confirmed_by_ois" | "expired";
         /**
          * ComponentHealth
          * @description Состояние отдельной зависимости.
@@ -2394,6 +2457,337 @@ export interface components {
          * @enum {string}
          */
         SyncStatus: "running" | "success" | "failed";
+        /**
+         * UpcomingAnnouncementLink
+         * @description Ссылка на ранний анонс, прикреплённая к подтверждённому выпуску ОИС.
+         */
+        UpcomingAnnouncementLink: {
+            /**
+             * Source Kind
+             * @description Тип источника: telegram / rss / web
+             */
+            source_kind: string;
+            /**
+             * Source Name
+             * @description Идентификатор источника: tg:cfa_rf
+             */
+            source_name: string;
+            /**
+             * Source Url
+             * @description Адрес публикации
+             */
+            source_url?: string | null;
+            /**
+             * Published At
+             * @description Момент публикации (UTC)
+             */
+            published_at?: string | null;
+            /** @description Стадия анонса */
+            stage: components["schemas"]["AnnouncementStage"];
+        };
+        /**
+         * UpcomingCountsSchema
+         * @description Счётчики стадий по фильтрованной выборке (без пагинации).
+         */
+        UpcomingCountsSchema: {
+            /** Total */
+            total: number;
+            /** Open Book */
+            open_book: number;
+            /** Scheduled */
+            scheduled: number;
+            /** Early Announcement */
+            early_announcement: number;
+        };
+        /**
+         * UpcomingIssuerSchema
+         * @description Обогащение карточки радара данными эмитента из нашей БД.
+         */
+        UpcomingIssuerSchema: {
+            /**
+             * Issuer Id
+             * @description `issuers.id`; null — не сматчен
+             */
+            issuer_id?: number | null;
+            /**
+             * Issuer Inn
+             * @description ИНН эмитента
+             */
+            issuer_inn?: string | null;
+            /**
+             * Issuer Name
+             * @description Наименование для отображения
+             */
+            issuer_name?: string | null;
+            /**
+             * Credit Rating
+             * @description Актуальный рейтинг АКРА / Эксперт РА (или legacy-колонка)
+             */
+            credit_rating?: string | null;
+            /** @description Уровень риска эмитента */
+            risk_level?: components["schemas"]["RiskLevel"] | null;
+            /**
+             * Risk Score
+             * @description Суммарный вес причин риска (`risk_reasons[].points`)
+             */
+            risk_score?: number | null;
+            /**
+             * Moex Bond Gspread Bps
+             * @description Медианный G-spread облигаций эмитента к ОФЗ, б.п.
+             */
+            moex_bond_gspread_bps?: string | null;
+            /**
+             * Has Cached Audit
+             * @description Есть сохранённый ИИ-аудит отчётности (`issuer_audits`)
+             * @default false
+             */
+            has_cached_audit: boolean;
+        };
+        /**
+         * UpcomingItem
+         * @description Карточка единой ленты: выпуск ОИС или ранний анонс.
+         */
+        UpcomingItem: {
+            /** @description open_book / scheduled / early_announcement (подтверждённые — отдельно) */
+            stage: components["schemas"]["AnnouncementStage"];
+            /**
+             * Source Kind
+             * @description Источник карточки: ois — каталог площадки, telegram/rss — ранний анонс
+             * @enum {string}
+             */
+            source_kind: "ois" | "telegram" | "rss" | "web";
+            /**
+             * Source Name
+             * @description Имя ОИС или идентификатор источника анонса
+             */
+            source_name: string;
+            /**
+             * Source Url
+             * @description Адрес страницы выпуска/публикации
+             */
+            source_url?: string | null;
+            /** Title */
+            title: string;
+            issuer: components["schemas"]["UpcomingIssuerSchema"];
+            /**
+             * Ois Slug
+             * @description Слаг площадки ОИС (tokeon, sber, …)
+             */
+            ois_slug?: string | null;
+            /**
+             * Ois Name
+             * @description Имя площадки ОИС
+             */
+            ois_name?: string | null;
+            /**
+             * Issue Id
+             * @description `dfa_issues.id`, если выпуск есть
+             */
+            issue_id?: number | null;
+            /**
+             * Announcement Id
+             * @description `placement_announcements.id` для раннего анонса
+             */
+            announcement_id?: number | null;
+            /**
+             * External Id
+             * @description Идентификатор выпуска/публикации
+             */
+            external_id?: string | null;
+            /** @description Тип купона анонса; null — у подтверждённого выпуска */
+            coupon_type?: components["schemas"]["AnnouncementCouponKind"] | null;
+            /**
+             * Rate Text
+             * @description Ставка как в тексте: «КС + 3%»
+             */
+            rate_text?: string | null;
+            /**
+             * Expected Rate Pct
+             * @description Ожидаемая фиксированная ставка, % годовых
+             */
+            expected_rate_pct?: string | null;
+            /**
+             * Coupon Rate
+             * @description Ставка купона выпуска, % годовых
+             */
+            coupon_rate?: string | null;
+            /**
+             * Volume Rub
+             * @description Объявленный объём, ₽
+             */
+            volume_rub?: string | null;
+            /**
+             * Qualified Only
+             * @description Только для квалифицированных; null — не указано
+             */
+            qualified_only?: boolean | null;
+            /**
+             * Book Start At
+             * @description Начало сбора заявок (UTC)
+             */
+            book_start_at?: string | null;
+            /**
+             * Book End At
+             * @description Окончание сбора заявок (UTC)
+             */
+            book_end_at?: string | null;
+            /**
+             * Maturity Date
+             * @description Дата погашения (МСК)
+             */
+            maturity_date?: string | null;
+            /**
+             * Term Days
+             * @description Срок выпуска, дней
+             */
+            term_days?: number | null;
+            /**
+             * Published At
+             * @description Публикация анонса (UTC)
+             */
+            published_at?: string | null;
+            /**
+             * Match Confidence
+             * @description Уверенность матчинга с выпуском ОИС (0.000…0.950)
+             */
+            match_confidence?: string | null;
+            /**
+             * Days Left
+             * @description Полных дней до конца/начала сбора
+             */
+            days_left?: number | null;
+            /**
+             * Hours Left
+             * @description Часов сверх `days_left`
+             */
+            hours_left?: number | null;
+            /**
+             * Announcement Links
+             * @description Ранние анонсы, подтверждённые этим выпуском
+             */
+            announcement_links?: components["schemas"]["UpcomingAnnouncementLink"][];
+        };
+        /**
+         * UpcomingResponse
+         * @description Единая лента скорых размещений + счётчики + статус источников.
+         */
+        UpcomingResponse: {
+            /** Items */
+            items: components["schemas"]["UpcomingItem"][];
+            counts: components["schemas"]["UpcomingCountsSchema"];
+            /** Sources Status */
+            sources_status: components["schemas"]["UpcomingSourceStatusSchema"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
+        /**
+         * UpcomingSourceStatusSchema
+         * @description Свежесть и доступность источника радара.
+         */
+        UpcomingSourceStatusSchema: {
+            /**
+             * Source Kind
+             * @description telegram / rss
+             */
+            source_kind: string;
+            /**
+             * Source Name
+             * @description Идентификатор источника: tg:cfa_rf
+             */
+            source_name: string;
+            /**
+             * Status
+             * @description ok / failed / missing (источник ещё не собирался)
+             */
+            status: string;
+            /**
+             * Last Run At
+             * @description Последний прогон (UTC)
+             */
+            last_run_at?: string | null;
+            /**
+             * Records Processed
+             * @description Сколько анонсов извлечено в прогоне
+             * @default 0
+             */
+            records_processed: number;
+            /**
+             * Error Message
+             * @description Причина сбоя источника
+             */
+            error_message?: string | null;
+        };
+        /**
+         * UpcomingSyncResponse
+         * @description Итог ручного обновления радара.
+         */
+        UpcomingSyncResponse: {
+            /**
+             * Dry Run
+             * @description true — ничего не записано в БД
+             */
+            dry_run: boolean;
+            /** Sources */
+            sources: components["schemas"]["UpcomingSyncSourceResult"][];
+            /** Posts Checked */
+            posts_checked: number;
+            /** Announcements */
+            announcements: number;
+            /** New Saved */
+            new_saved: number;
+            /** Updated */
+            updated: number;
+            /** Matched Issuers */
+            matched_issuers: number;
+            /** Matched Issues */
+            matched_issues: number;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+        };
+        /**
+         * UpcomingSyncSourceResult
+         * @description Итог сбора одного источника (`POST /upcoming/sync`).
+         */
+        UpcomingSyncSourceResult: {
+            /** Source Kind */
+            source_kind: string;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Available
+             * @description Источник ответил и разобран
+             */
+            available: boolean;
+            /**
+             * Status
+             * @description ok / http_error / unavailable / parse_error
+             */
+            status: string;
+            /** Error */
+            error?: string | null;
+            /** Posts Checked */
+            posts_checked: number;
+            /** Announcements */
+            announcements: number;
+            /** New Saved */
+            new_saved: number;
+            /** Updated */
+            updated: number;
+            /** Matched Issuers */
+            matched_issuers: number;
+            /** Matched Issues */
+            matched_issues: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2737,6 +3131,91 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_upcoming_api_v1_upcoming_get: {
+        parameters: {
+            query?: {
+                /** @description Стадия: all / open_book / scheduled / early_announcement */
+                stage?: "all" | "open_book" | "scheduled" | "early_announcement";
+                /** @description Источник: all / ois (каталог ОИС) / telegram / rss */
+                source_kind?: "all" | "ois" | "telegram" | "rss";
+                /** @description Площадка ОИС: слаг (`tokeon`) или имя (`Токеон`) */
+                ois?: string | null;
+                /** @description true — только доступные неквалифицированным инвесторам */
+                only_non_qual?: boolean;
+                /** @description Поиск по названию, эмитенту, ИНН и ставке */
+                search?: string | null;
+                /** @description Размер страницы */
+                limit?: number;
+                /** @description Смещение от начала выборки */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_upcoming_sync_api_v1_upcoming_sync_post: {
+        parameters: {
+            query?: {
+                /** @description Источники через запятую (`tg:cfa_rf`, `rss:cbr.ru` или просто `cfa_rf`); пусто — все из настроек */
+                source?: string;
+                /** @description Предел публикаций на источник; null — из настроек */
+                limit_posts?: number | null;
+                /** @description true — только разбор и матчинг, без записи в БД */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingSyncResponse"];
+                };
+            };
+            /** @description Неизвестный источник */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Сбор анонсов отключён */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

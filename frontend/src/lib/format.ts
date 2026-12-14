@@ -364,6 +364,90 @@ export const SYNC_STATUS_LABELS: Record<string, string> = {
   failed: "ошибка",
 };
 
+/** Стадии радара скорых размещений (`AnnouncementStage` из API). */
+export const ANNOUNCEMENT_STAGE_LABELS: Record<string, string> = {
+  open_book: "Идёт сбор заявок",
+  scheduled: "Скоро старт",
+  early_announcement: "Ранние анонсы",
+  confirmed_by_ois: "Подтверждён ОИС",
+  expired: "Сбор завершён",
+};
+
+/** Тип источника карточки радара (`source_kind` из API). */
+export const UPCOMING_SOURCE_KIND_LABELS: Record<string, string> = {
+  ois: "ОИС",
+  telegram: "Telegram",
+  rss: "RSS",
+  web: "Web",
+};
+
+/**
+ * Статус источника анонсов (`sources_status[].status` из API).
+ *
+ * Backend отдаёт либо `ok`, либо статус последнего прогона `sync_runs`
+ * (`success`/`failed`/`running`); `missing` — источник ещё ни разу не собирался.
+ */
+export const UPCOMING_SOURCE_STATUS_LABELS: Record<string, string> = {
+  ok: "доступен",
+  success: "доступен",
+  running: "выполняется",
+  failed: "ошибка",
+  missing: "не собирался",
+};
+
+/** Источник анонсов доступен: `ok` из схемы или `success` из `sync_runs`. */
+export function isUpcomingSourceAvailable(status: string): boolean {
+  return status === "ok" || status === "success";
+}
+
+/**
+ * Тип купона, распознанный в тексте анонса (`AnnouncementCouponKind`).
+ * `unknown` — валидное состояние: ставка в тексте анонса не указана.
+ */
+export const ANNOUNCEMENT_COUPON_KIND_LABELS: Record<string, string> = {
+  fixed: "Фикс",
+  floater: "Флоатер",
+  discount: "Дисконт",
+  unknown: "Тип не указан",
+};
+
+/** Подпись обратного отсчёта радара: текст и признак срочности (< 24 ч). */
+export interface UpcomingCountdown {
+  /** Готовая подпись: «Осталось 3 ч», «До старта 8 дн». */
+  label: string;
+  /** Осталось меньше суток — нужен акцентный бейдж срочности. */
+  urgent: boolean;
+}
+
+/**
+ * Обратный отсчёт до конца сбора заявок (`open_book`) или до его старта
+ * (`scheduled`). `days_left`/`hours_left` приходят из API уже посчитанными:
+ * UI только складывает их в подпись и помечает срочность (< 24 ч).
+ */
+export function upcomingCountdown(item: {
+  stage: string;
+  days_left?: number | null;
+  hours_left?: number | null;
+}): UpcomingCountdown | null {
+  const days = item.days_left ?? null;
+  const hours = item.hours_left ?? null;
+  if (days === null && hours === null) {
+    return null;
+  }
+  const totalHours = (days ?? 0) * 24 + (hours ?? 0);
+  const prefix = item.stage === "open_book" ? "Осталось" : "До старта";
+  if (totalHours <= 0) {
+    return {
+      label: item.stage === "open_book" ? "Сбор закрывается" : "Старт сегодня",
+      urgent: true,
+    };
+  }
+  if (totalHours < 24) {
+    return { label: `${prefix} ${hours ?? 0} ч`, urgent: true };
+  }
+  return { label: `${prefix} ${days ?? 0} дн`, urgent: false };
+}
+
 export function couponDescription(item: {
   coupon_type?: CouponType | null;
   coupon_rate?: string | null;

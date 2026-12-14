@@ -73,6 +73,35 @@ export type AuditRiskLevel = IssuerAuditDetails["risk_level"];
 /** Источник аудита: `ollama` — локальная LLM, `fallback` — детерминированные правила. */
 export type AuditSourceKind = IssuerAuditDetails["source"];
 
+/** Радар скорых размещений (`GET /api/v1/upcoming`): единая лента, счётчики, статусы источников. */
+export type UpcomingResponse = components["schemas"]["UpcomingResponse"];
+/** Карточка ленты: выпуск ОИС или ранний анонс из Telegram/RSS. */
+export type UpcomingItem = components["schemas"]["UpcomingItem"];
+/** Счётчики стадий по фильтрованной выборке (без пагинации). */
+export type UpcomingCounts = components["schemas"]["UpcomingCountsSchema"];
+/** Обогащение карточки радара данными эмитента из нашей БД. */
+export type UpcomingIssuer = components["schemas"]["UpcomingIssuerSchema"];
+/** Свежесть и доступность источника анонсов. */
+export type UpcomingSourceStatus = components["schemas"]["UpcomingSourceStatusSchema"];
+/** Ссылка на ранний анонс, прикреплённая к подтверждённому выпуску ОИС. */
+export type UpcomingAnnouncementLink = components["schemas"]["UpcomingAnnouncementLink"];
+/** Итог ручного обновления радара (`POST /api/v1/upcoming/sync`). */
+export type UpcomingSyncResponse = components["schemas"]["UpcomingSyncResponse"];
+/** Итог сбора одного источника анонсов. */
+export type UpcomingSyncSourceResult = components["schemas"]["UpcomingSyncSourceResult"];
+/** Стадия анонса в радаре скорых выпусков. */
+export type AnnouncementStage = components["schemas"]["AnnouncementStage"];
+/** Тип купона, распознанный в тексте анонса (`unknown` — ставка не указана). */
+export type AnnouncementCouponKind = components["schemas"]["AnnouncementCouponKind"];
+
+type UpcomingQueryParamsGenerated = NonNullable<
+  paths["/api/v1/upcoming"]["get"]["parameters"]["query"]
+>;
+/** Фильтр стадии радара: all / open_book / scheduled / early_announcement. */
+export type UpcomingStageFilter = NonNullable<UpcomingQueryParamsGenerated["stage"]>;
+/** Фильтр источника: all / ois (каталог ОИС) / telegram / rss. */
+export type UpcomingSourceKindFilter = NonNullable<UpcomingQueryParamsGenerated["source_kind"]>;
+
 type IssueQueryParamsGenerated = NonNullable<
   paths["/api/v1/issues"]["get"]["parameters"]["query"]
 >;
@@ -488,4 +517,92 @@ export async function generateIssuerAudit(
  */
 export function issueDocumentUrl(issueId: number): string {
   return `${PUBLIC_BASE_URL}/api/v1/issues/${issueId}/document`;
+}
+
+/**
+ * Фильтры радара скорых размещений (`GET /api/v1/upcoming`).
+ *
+ * `stage` и `sourceKind` уходят в API всегда (значение по умолчанию — `all`):
+ * так URL однозначен, а backend сам применяет отсечку. `counts` в ответе
+ * считаются по фильтрованной выборке до пагинации.
+ */
+export interface UpcomingQuery {
+  stage?: UpcomingStageFilter;
+  sourceKind?: UpcomingSourceKindFilter;
+  /** Площадка ОИС: слаг (`tokeon`) или имя (`Токеон`). */
+  ois?: string;
+  /** `true` — только доступные неквалифицированным инвесторам. */
+  onlyNonQual?: boolean;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Размер ленты радара по умолчанию: API отдаёт до 200 записей за раз, радар короткий. */
+export const UPCOMING_FEED_LIMIT = 200;
+
+/** Собрать query string радара из человекочитаемых параметров. */
+export function buildUpcomingQuery(query: UpcomingQuery = {}): string {
+  const search = new URLSearchParams();
+  search.set("stage", query.stage ?? "all");
+  search.set("source_kind", query.sourceKind ?? "all");
+  if (query.ois) {
+    search.set("ois", query.ois);
+  }
+  if (query.onlyNonQual) {
+    search.set("only_non_qual", "true");
+  }
+  if (query.search) {
+    search.set("search", query.search);
+  }
+  if (query.limit !== undefined) {
+    search.set("limit", String(query.limit));
+  }
+  if (query.offset !== undefined) {
+    search.set("offset", String(query.offset));
+  }
+  return `?${search.toString()}`;
+}
+
+/** Единая лента скорых размещений: подтверждённые ОИС + ранние анонсы. */
+export async function fetchUpcoming(query: UpcomingQuery = {}): Promise<UpcomingResponse> {
+  return requestJson<UpcomingResponse>(`/api/v1/upcoming${buildUpcomingQuery(query)}`);
+}
+
+/** Параметры ручного обновления радара (`POST /api/v1/upcoming/sync`). */
+export interface UpcomingSyncOptions {
+  /** Источники через запятую (`tg:cfa_rf`, `rss:cbr.ru`); пусто — все из настроек. */
+  source?: string;
+  /** Предел публикаций на источник; не задан — из настроек backend. */
+  limitPosts?: number;
+  /** `true` — только разбор и матчинг, без записи в БД. */
+  dryRun?: boolean;
+}
+
+/**
+ * Ручной рефреш радара (`POST /api/v1/upcoming/sync`): быстрый детерминированный
+ * сбор анонсов из публичных источников без LLM (секунды на все источники).
+ *
+ * `503` — сбор отключён настройками (`UPCOMING_RADAR_ENABLED=false` или
+ * окружение `ci`), `422` — неизвестный источник; оба случая приходят как
+ * {@link ApiError} и показываются пользователю понятным текстом.
+ */
+export async function syncUpcoming(
+  options: UpcomingSyncOptions = {},
+): Promise<UpcomingSyncResponse> {
+  const search = new URLSearchParams();
+  if (options.source) {
+    search.set("source", options.source);
+  }
+  if (options.limitPosts !== undefined) {
+    search.set("limit_posts", String(options.limitPosts));
+  }
+  if (options.dryRun) {
+    search.set("dry_run", "true");
+  }
+  const queryString = search.toString();
+  return requestJson<UpcomingSyncResponse>(
+    `/api/v1/upcoming/sync${queryString ? `?${queryString}` : ""}`,
+    { method: "POST" },
+  );
 }
