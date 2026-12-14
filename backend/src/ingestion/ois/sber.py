@@ -178,6 +178,8 @@ class SberContract:
     issue_volume: Decimal | None
     placement_date: date | None
     maturity_date: date | None
+    #: Момент окончания сбора заявок (``subscriptionEndDate``), UTC.
+    subscription_end_date: datetime | None
     title: str
     source_url: str
     pdf_url: str
@@ -209,6 +211,11 @@ class SberContract:
             "maturity_date": (
                 self.maturity_date.isoformat() if self.maturity_date is not None else None
             ),
+            "subscription_end_date": (
+                self.subscription_end_date.isoformat()
+                if self.subscription_end_date is not None
+                else None
+            ),
             "source_url": self.source_url,
             "decision_url": self.pdf_url,
         }
@@ -228,6 +235,7 @@ class SberContract:
             issue_volume=self.issue_volume,
             placement_date=self.placement_date,
             maturity_date=self.maturity_date,
+            subscription_end_date=self.subscription_end_date,
             is_qualified_only=bool(self.is_qualified_only),
             status=self.status,
             payload=self.as_payload(),
@@ -434,6 +442,9 @@ def parse_contract(payload: Any) -> SberContract | None:
             attributes.get("subscriptionStartDate") or extra.get("subscriptionStartDate")
         ),
         maturity_date=maturity_date,
+        subscription_end_date=parse_iso_datetime(
+            attributes.get("subscriptionEndDate") or extra.get("subscriptionEndDate")
+        ),
         title=_title(issuer_name, description, short_id),
         source_url=ISSUE_PAGE_URL.format(contract_id=contract_id),
         pdf_url=f"{DECISION_URL}?{urlencode({'smartContractId': contract_id})}",

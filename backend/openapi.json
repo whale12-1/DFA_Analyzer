@@ -707,6 +707,225 @@
         }
       }
     },
+    "/api/v1/upcoming": {
+      "get": {
+        "tags": [
+          "upcoming"
+        ],
+        "summary": "Радар скорых размещений ЦФА",
+        "description": "Единая лента скорых размещений из двух источников без дублей: (1) подтверждённые открытые/будущие выпуски ОИС (`dfa_issues`, стадия `open_book`/`scheduled`) с прикреплёнными ссылками на ранние анонсы; (2) ранние неподтверждённые анонсы из публичных Telegram-каналов и RSS-лент (`placement_announcements`). Каждая карточка обогащена данными эмитента из нашей БД: ИНН, кредитный рейтинг, уровень и вес риска, медианный G-spread облигаций Мосбиржи, наличие кэша ИИ-аудита. Счётчики `counts` считаются по фильтрованной выборке (до пагинации), `sources_status[]` показывает свежесть и доступность каждого источника анонсов. `days_left`/`hours_left` — остаток до конца сбора заявок (для `open_book`) или до его начала (для `scheduled`).",
+        "operationId": "get_upcoming_api_v1_upcoming_get",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "open_book",
+                "scheduled",
+                "early_announcement"
+              ],
+              "type": "string",
+              "description": "Стадия: all / open_book / scheduled / early_announcement",
+              "default": "all",
+              "title": "Stage"
+            },
+            "description": "Стадия: all / open_book / scheduled / early_announcement"
+          },
+          {
+            "name": "source_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "ois",
+                "telegram",
+                "rss"
+              ],
+              "type": "string",
+              "description": "Источник: all / ois (каталог ОИС) / telegram / rss",
+              "default": "all",
+              "title": "Source Kind"
+            },
+            "description": "Источник: all / ois (каталог ОИС) / telegram / rss"
+          },
+          {
+            "name": "ois",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Площадка ОИС: слаг (`tokeon`) или имя (`Токеон`)",
+              "title": "Ois"
+            },
+            "description": "Площадка ОИС: слаг (`tokeon`) или имя (`Токеон`)"
+          },
+          {
+            "name": "only_non_qual",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true — только доступные неквалифицированным инвесторам",
+              "default": false,
+              "title": "Only Non Qual"
+            },
+            "description": "true — только доступные неквалифицированным инвесторам"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Поиск по названию, эмитенту, ИНН и ставке",
+              "title": "Search"
+            },
+            "description": "Поиск по названию, эмитенту, ИНН и ставке"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Размер страницы",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Размер страницы"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Смещение от начала выборки",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Смещение от начала выборки"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpcomingResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/upcoming/sync": {
+      "post": {
+        "tags": [
+          "upcoming"
+        ],
+        "summary": "Обновить радар скорых размещений (ручной рефреш)",
+        "description": "Быстрый детерминированный сбор анонсов из публичных источников (Telegram-каналы и RSS-ленты из `UPCOMING_TG_CHANNELS` / `UPCOMING_RSS_FEEDS`): без LLM, секунды на все источники. Повторный вызов идемпотентен (ключ `(source_name, external_id)`). Сбой одного источника не роняет запрос: он возвращается со статусом `http_error`/`unavailable`/`parse_error`. `dry_run=true` — разобрать и сматчить, но ничего не записывать. 503 — сбор отключён настройками (в том числе в окружении `ci`), 422 — неизвестный источник.",
+        "operationId": "post_upcoming_sync_api_v1_upcoming_sync_post",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Источники через запятую (`tg:cfa_rf`, `rss:cbr.ru` или просто `cfa_rf`); пусто — все из настроек",
+              "default": "",
+              "title": "Source"
+            },
+            "description": "Источники через запятую (`tg:cfa_rf`, `rss:cbr.ru` или просто `cfa_rf`); пусто — все из настроек"
+          },
+          {
+            "name": "limit_posts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 200,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Предел публикаций на источник; null — из настроек",
+              "title": "Limit Posts"
+            },
+            "description": "Предел публикаций на источник; null — из настроек"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true — только разбор и матчинг, без записи в БД",
+              "default": false,
+              "title": "Dry Run"
+            },
+            "description": "true — только разбор и матчинг, без записи в БД"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpcomingSyncResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Неизвестный источник"
+          },
+          "503": {
+            "description": "Сбор анонсов отключён"
+          }
+        }
+      }
+    },
     "/api/v1/issuers/{inn}": {
       "get": {
         "tags": [
@@ -994,6 +1213,29 @@
   },
   "components": {
     "schemas": {
+      "AnnouncementCouponKind": {
+        "type": "string",
+        "enum": [
+          "fixed",
+          "floater",
+          "discount",
+          "unknown"
+        ],
+        "title": "AnnouncementCouponKind",
+        "description": "Тип купона, распознанный в тексте анонса.\n\nОтдельное перечисление, потому что ``unknown`` — валидное состояние\nанонса (в тексте ставка не указана), а ``CouponType`` описывает только\nподтверждённые выпуски и колонку ``dfa_issues.coupon_type``."
+      },
+      "AnnouncementStage": {
+        "type": "string",
+        "enum": [
+          "open_book",
+          "scheduled",
+          "early_announcement",
+          "confirmed_by_ois",
+          "expired"
+        ],
+        "title": "AnnouncementStage",
+        "description": "Стадия анонса размещения в радаре скорых выпусков.\n\n``open_book`` — сбор заявок уже идёт (дата начала в прошлом, окончания — в\nбудущем); ``scheduled`` — дата начала сбора объявлена и ещё впереди;\n``early_announcement`` — ранний анонс без подтверждённых сроков;\n``confirmed_by_ois`` — анонс сматчился с официальным выпуском ОИС (в\nобъединённую выдачу не дублируется, а прикрепляется ссылкой к выпуску);\n``expired`` — сбор заявок уже закончился."
+      },
       "ComponentHealth": {
         "properties": {
           "status": {
@@ -5233,6 +5475,716 @@
         "title": "SyncStatus",
         "description": "Статус запуска синхронизации с источником (`sync_runs.status`)."
       },
+      "UpcomingAnnouncementLink": {
+        "properties": {
+          "source_kind": {
+            "type": "string",
+            "title": "Source Kind",
+            "description": "Тип источника: telegram / rss / web"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name",
+            "description": "Идентификатор источника: tg:cfa_rf"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "Адрес публикации"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At",
+            "description": "Момент публикации (UTC)"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/AnnouncementStage",
+            "description": "Стадия анонса"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_kind",
+          "source_name",
+          "stage"
+        ],
+        "title": "UpcomingAnnouncementLink",
+        "description": "Ссылка на ранний анонс, прикреплённая к подтверждённому выпуску ОИС."
+      },
+      "UpcomingCountsSchema": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "open_book": {
+            "type": "integer",
+            "title": "Open Book"
+          },
+          "scheduled": {
+            "type": "integer",
+            "title": "Scheduled"
+          },
+          "early_announcement": {
+            "type": "integer",
+            "title": "Early Announcement"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total",
+          "open_book",
+          "scheduled",
+          "early_announcement"
+        ],
+        "title": "UpcomingCountsSchema",
+        "description": "Счётчики стадий по фильтрованной выборке (без пагинации)."
+      },
+      "UpcomingIssuerSchema": {
+        "properties": {
+          "issuer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Id",
+            "description": "`issuers.id`; null — не сматчен"
+          },
+          "issuer_inn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Inn",
+            "description": "ИНН эмитента"
+          },
+          "issuer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer Name",
+            "description": "Наименование для отображения"
+          },
+          "credit_rating": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Rating",
+            "description": "Актуальный рейтинг АКРА / Эксперт РА (или legacy-колонка)"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Уровень риска эмитента"
+          },
+          "risk_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Score",
+            "description": "Суммарный вес причин риска (`risk_reasons[].points`)"
+          },
+          "moex_bond_gspread_bps": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Bond Gspread Bps",
+            "description": "Медианный G-spread облигаций эмитента к ОФЗ, б.п."
+          },
+          "has_cached_audit": {
+            "type": "boolean",
+            "title": "Has Cached Audit",
+            "description": "Есть сохранённый ИИ-аудит отчётности (`issuer_audits`)",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UpcomingIssuerSchema",
+        "description": "Обогащение карточки радара данными эмитента из нашей БД."
+      },
+      "UpcomingItem": {
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/AnnouncementStage",
+            "description": "open_book / scheduled / early_announcement (подтверждённые — отдельно)"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "ois",
+              "telegram",
+              "rss",
+              "web"
+            ],
+            "title": "Source Kind",
+            "description": "Источник карточки: ois — каталог площадки, telegram/rss — ранний анонс"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name",
+            "description": "Имя ОИС или идентификатор источника анонса"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "Адрес страницы выпуска/публикации"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/UpcomingIssuerSchema"
+          },
+          "ois_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ois Slug",
+            "description": "Слаг площадки ОИС (tokeon, sber, …)"
+          },
+          "ois_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ois Name",
+            "description": "Имя площадки ОИС"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id",
+            "description": "`dfa_issues.id`, если выпуск есть"
+          },
+          "announcement_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Announcement Id",
+            "description": "`placement_announcements.id` для раннего анонса"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id",
+            "description": "Идентификатор выпуска/публикации"
+          },
+          "coupon_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnnouncementCouponKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Тип купона анонса; null — у подтверждённого выпуска"
+          },
+          "rate_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Text",
+            "description": "Ставка как в тексте: «КС + 3%»"
+          },
+          "expected_rate_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Rate Pct",
+            "description": "Ожидаемая фиксированная ставка, % годовых"
+          },
+          "coupon_rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coupon Rate",
+            "description": "Ставка купона выпуска, % годовых"
+          },
+          "volume_rub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Rub",
+            "description": "Объявленный объём, ₽"
+          },
+          "qualified_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qualified Only",
+            "description": "Только для квалифицированных; null — не указано"
+          },
+          "book_start_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Start At",
+            "description": "Начало сбора заявок (UTC)"
+          },
+          "book_end_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book End At",
+            "description": "Окончание сбора заявок (UTC)"
+          },
+          "maturity_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maturity Date",
+            "description": "Дата погашения (МСК)"
+          },
+          "term_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term Days",
+            "description": "Срок выпуска, дней"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At",
+            "description": "Публикация анонса (UTC)"
+          },
+          "match_confidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Confidence",
+            "description": "Уверенность матчинга с выпуском ОИС (0.000…0.950)"
+          },
+          "days_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Left",
+            "description": "Полных дней до конца/начала сбора"
+          },
+          "hours_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours Left",
+            "description": "Часов сверх `days_left`"
+          },
+          "announcement_links": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingAnnouncementLink"
+            },
+            "type": "array",
+            "title": "Announcement Links",
+            "description": "Ранние анонсы, подтверждённые этим выпуском"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stage",
+          "source_kind",
+          "source_name",
+          "title",
+          "issuer"
+        ],
+        "title": "UpcomingItem",
+        "description": "Карточка единой ленты: выпуск ОИС или ранний анонс."
+      },
+      "UpcomingResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/UpcomingCountsSchema"
+          },
+          "sources_status": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingSourceStatusSchema"
+            },
+            "type": "array",
+            "title": "Sources Status"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "counts",
+          "sources_status",
+          "limit",
+          "offset",
+          "generated_at"
+        ],
+        "title": "UpcomingResponse",
+        "description": "Единая лента скорых размещений + счётчики + статус источников."
+      },
+      "UpcomingSourceStatusSchema": {
+        "properties": {
+          "source_kind": {
+            "type": "string",
+            "title": "Source Kind",
+            "description": "telegram / rss"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name",
+            "description": "Идентификатор источника: tg:cfa_rf"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "ok / failed / missing (источник ещё не собирался)"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At",
+            "description": "Последний прогон (UTC)"
+          },
+          "records_processed": {
+            "type": "integer",
+            "title": "Records Processed",
+            "description": "Сколько анонсов извлечено в прогоне",
+            "default": 0
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "Причина сбоя источника"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_kind",
+          "source_name",
+          "status"
+        ],
+        "title": "UpcomingSourceStatusSchema",
+        "description": "Свежесть и доступность источника радара."
+      },
+      "UpcomingSyncResponse": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "description": "true — ничего не записано в БД"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingSyncSourceResult"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "posts_checked": {
+            "type": "integer",
+            "title": "Posts Checked"
+          },
+          "announcements": {
+            "type": "integer",
+            "title": "Announcements"
+          },
+          "new_saved": {
+            "type": "integer",
+            "title": "New Saved"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "matched_issuers": {
+            "type": "integer",
+            "title": "Matched Issuers"
+          },
+          "matched_issues": {
+            "type": "integer",
+            "title": "Matched Issues"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dry_run",
+          "sources",
+          "posts_checked",
+          "announcements",
+          "new_saved",
+          "updated",
+          "matched_issuers",
+          "matched_issues",
+          "generated_at"
+        ],
+        "title": "UpcomingSyncResponse",
+        "description": "Итог ручного обновления радара."
+      },
+      "UpcomingSyncSourceResult": {
+        "properties": {
+          "source_kind": {
+            "type": "string",
+            "title": "Source Kind"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "Источник ответил и разобран"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "ok / http_error / unavailable / parse_error"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "posts_checked": {
+            "type": "integer",
+            "title": "Posts Checked"
+          },
+          "announcements": {
+            "type": "integer",
+            "title": "Announcements"
+          },
+          "new_saved": {
+            "type": "integer",
+            "title": "New Saved"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "matched_issuers": {
+            "type": "integer",
+            "title": "Matched Issuers"
+          },
+          "matched_issues": {
+            "type": "integer",
+            "title": "Matched Issues"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_kind",
+          "source_name",
+          "available",
+          "status",
+          "posts_checked",
+          "announcements",
+          "new_saved",
+          "updated",
+          "matched_issuers",
+          "matched_issues"
+        ],
+        "title": "UpcomingSyncSourceResult",
+        "description": "Итог сбора одного источника (`POST /upcoming/sync`)."
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -5294,6 +6246,10 @@
     {
       "name": "issues",
       "description": "Выпуски ЦФА: скринер, метрики и спреды"
+    },
+    {
+      "name": "upcoming",
+      "description": "Радар скорых размещений: открытые книги ОИС и ранние анонсы"
     },
     {
       "name": "issuers",

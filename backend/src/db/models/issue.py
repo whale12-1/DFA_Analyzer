@@ -107,6 +107,14 @@ class DfaIssue(TimestampMixin, Base):
     placement_date: Mapped[date | None] = mapped_column(
         Date, nullable=True, doc="Дата размещения (МСК)"
     )
+    subscription_end_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc=(
+            "Момент окончания сбора заявок из каталога ОИС (UTC), этап 6.1: "
+            "радар скорых размещений показывает по нему остаток времени"
+        ),
+    )
     maturity_date: Mapped[date | None] = mapped_column(
         Date, nullable=True, doc="Дата погашения (МСК)"
     )

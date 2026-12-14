@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from db.models.announcement import PlacementAnnouncement
 from db.models.audit import IssuerAudit
 from db.models.cashflow import CashFlowRecord
 from db.models.issue import DfaIssue
@@ -28,6 +29,7 @@ __all__ = [
     "IssuerRating",
     "MoexBond",
     "OfzYieldCurve",
+    "PlacementAnnouncement",
     "RawDocument",
     "SyncRun",
 ]

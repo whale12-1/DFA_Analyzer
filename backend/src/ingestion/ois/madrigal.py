@@ -30,6 +30,7 @@ from urllib.parse import unquote
 from ingestion.html import ExtractedLink, TableRow, extract_table_rows, normalize_whitespace
 from ingestion.ois.base import OisCatalog, RawOisIssue, parse_ru_date
 from ingestion.ois.documents import DOCUMENT_PRIORITY, ArchiveDocumentConnector, document_kind
+from ingestion.ois.status import normalize_disclosure_status
 
 #: Страница раскрытия информации ООО «Мадригал ОИС» (IDN-домен в punycode).
 MADRIGAL_DISCLOSURE_URL: Final = "https://xn----7sbbaof2a0ad6bzbx.xn--p1ai/disclosure"
@@ -243,6 +244,7 @@ class MadrigalConnector(ArchiveDocumentConnector):
             # Срок обращения («91 день») не пересчитывается в дату погашения:
             # вторая дата в ячейке — конец размещения, а не погашение.
             placement_date=document.placement_date,
+            status=normalize_disclosure_status(document.status),
             payload={
                 "code": document.code,
                 "document_kind": document.kind,

@@ -16,6 +16,7 @@ Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 sync-market      # ЦБ РФ → MOEX ISS → пересчёт метрик
 ./scripts/dev.ps1 extract-pdfs     # разбор PDF «Решений о выпуске» (PyMuPDF) → метрики
 ./scripts/dev.ps1 recompute        # метрики выпусков + риски эмитентов (без сети)
+cd backend; uv run python -m scripts.sync_upcoming   # радар: анонсы из Telegram/RSS → БД
 ./scripts/dev.ps1 backend          # API на http://127.0.0.1:8000
 ./scripts/dev.ps1 frontend         # Next.js на http://localhost:3000
 ```
@@ -112,6 +113,27 @@ cd backend; uv run python -m scripts.extract_pdfs --source atoken --limit 0
 ```
 
 
+## Радар скорых размещений ЦФА (этап 6.1)
+
+Детерминированный сбор ранних анонсов (без LLM) из публичных источников:
+Telegram-каналы через веб-превью `https://t.me/s/<channel>` и RSS/Atom-ленты.
+Анонсы сохраняются в `placement_announcements`, матчатся с `issuers` и
+`dfa_issues` (подтверждённый анонс помечается `confirmed_by_ois` и в ленте не
+дублируется), результат отдаёт `GET /api/v1/upcoming`.
+
+```powershell
+cd backend; uv run python -m scripts.sync_upcoming                 # все источники
+cd backend; uv run python -m scripts.sync_upcoming --source cfa_rf --limit-posts 20
+cd backend; uv run python -m scripts.sync_upcoming --dry-run        # разбор без записи
+```
+
+Флаги: `--source` (слаги через запятую: `cfa_rf`, `tg:cfa_rf`,
+`rss:cbr.ru/RssNews`), `--limit-posts N` (`0` — без лимита), `--dry-run`.
+Настройки (`.env`): `UPCOMING_RADAR_ENABLED`, `UPCOMING_TG_CHANNELS`,
+`UPCOMING_RSS_FEEDS`, `UPCOMING_REQUEST_PAUSE_SECONDS`, `UPCOMING_LIMIT_POSTS`,
+`UPCOMING_MAX_AGE_DAYS`. Ручной рефреш из UI — `POST /api/v1/upcoming/sync`
+(503 в окружении `ci`: сеть в тестах запрещена).
+
 ## Первичная установка
 
 ```powershell
@@ -158,6 +180,8 @@ cd ..
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |
+| Радар: анонсы размещений (Telegram + RSS) | `cd backend; uv run python -m scripts.sync_upcoming` |
+| Радар: только Telegram-канал ЦФА.РФ | `cd backend; uv run python -m scripts.sync_upcoming --source cfa_rf` |
 | Аналитические отчёты по выпускам (Ollama / fallback) | `cd backend; uv run python -m scripts.issue_reports --limit 15` (флаги `--force`, `--no-llm`, `--all-statuses`; `--limit 0` — все) |
 | Полное досье эмитента (+ ИИ-отчёт по выпуску) | `cd backend; uv run python -m scripts.issuer_dossier --inn 7710140679,7703104630` (флаги `--report`, `--force`, `--refresh-profile`, `--no-public`) |
 | Разведка площадок ОИС (1–2 запроса на площадку, без записи в БД) | `cd backend; uv run python -m scripts.recon_ois` (флаги `--only slug1,slug2`, `--remaining` — 20 неподключённых ОИС реестра ЦБ, `--skip-pdf`, `--timeout 15`) |

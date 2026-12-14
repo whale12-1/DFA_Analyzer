@@ -36,6 +36,7 @@ from urllib.parse import unquote, urlsplit
 from ingestion.html import ExtractedLink, TableRow, extract_table_rows, normalize_whitespace
 from ingestion.ois.base import OisCatalog, RawOisIssue, parse_ru_date
 from ingestion.ois.documents import DOCUMENT_PRIORITY, ArchiveDocumentConnector, document_kind
+from ingestion.ois.status import normalize_disclosure_status
 
 #: Страница раскрытия решений о выпуске ЦФА АО «МРЦ».
 MRZ_DISCLOSURE_URL: Final = "https://mrz.ru/company/raskrytie-informatsii-o-platforme-tsfa/"
@@ -283,6 +284,7 @@ class MrzConnector(ArchiveDocumentConnector):
             issuer_name=document.issuer_name,
             # Даты размещения на странице нет: дата решения — единственная опорная дата.
             placement_date=document.decision_date,
+            status=normalize_disclosure_status(document.status),
             payload={
                 "code": document.code,
                 "document_kind": document.kind,

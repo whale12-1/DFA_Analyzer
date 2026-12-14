@@ -159,7 +159,7 @@ async def test_process_issuers_resilient_to_one_failure(
         db_session,
         storage,
         broken_issuer,
-        content="Аудиторское заключение. Ковенант по кредиту.".encode("utf-8"),
+        content="Аудиторское заключение. Ковенант по кредиту.".encode(),
         file_name="broken.txt",
         kind="local_text",
         period_key="2025",

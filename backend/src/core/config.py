@@ -115,6 +115,31 @@ class Settings(BaseSettings):
     #: Сколько дней считать сохранённую публичную справку актуальной.
     company_profile_cache_days: int = 90
 
+    # --- Радар скорых размещений ЦФА: публичные анонсы (этап 6.1) -------------
+    #: Разрешить сбор анонсов из публичных источников (`sync-upcoming`,
+    #: `POST /api/v1/upcoming/sync`). В окружении `ci` всегда отключено.
+    upcoming_radar_enabled: bool = True
+    #: Публичные Telegram-каналы (`https://t.me/s/<channel>`), из которых радар
+    #: читает анонсы. Живая проверка 14.12.2026: публичное веб-превью отдают
+    #: только профильные ленты ЦФА; каналы площадок (`atomyze`, `tokeon`,
+    #: `cfahub`, `sber`, `vtb`, `spbexchange`) публичных постов не публикуют.
+    upcoming_tg_channels: list[str] = Field(default_factory=lambda: ["cfa_rf"])
+    #: RSS/Atom-ленты финансовых СМИ и регулятора (ЦБ РФ, Интерфакс). Ленты ОИС
+    #: (`tokeon.ru/rss`, `cfahub.ru/rss`) отдают HTML SPA, а не RSS — их в списке нет.
+    upcoming_rss_feeds: list[str] = Field(
+        default_factory=lambda: [
+            "https://www.cbr.ru/rss/RssNews",
+            "https://www.cbr.ru/rss/eventrss",
+            "https://www.interfax.ru/rss.asp",
+        ]
+    )
+    #: Вежливая пауза между запросами к источникам радара, секунды.
+    upcoming_request_pause_seconds: float = 0.5
+    #: Сколько последних постов/новостей просматривать в одном источнике.
+    upcoming_limit_posts: int = 40
+    #: Публикации старше стольких дней в радар не попадают (кроме подтверждённых).
+    upcoming_max_age_days: int = 45
+
     # --- Финансовые константы (используются в расчётах и подписях UI) ---
     ndfl_base_rate: Decimal = Decimal("0.13")
     ndfl_progressive_rate: Decimal = Decimal("0.15")
@@ -134,6 +159,27 @@ class Settings(BaseSettings):
         В CI сеть запрещена: тесты должны быть быстрыми и детерминированными.
         """
         return self.company_profile_fetch_enabled and self.environment != "ci"
+
+    @property
+    def upcoming_radar_fetch_enabled(self) -> bool:
+        """Можно ли собирать анонсы радара из сети (в CI — никогда)."""
+        return self.upcoming_radar_enabled and self.environment != "ci"
+
+    @property
+    def upcoming_sources(self) -> list[tuple[str, str]]:
+        """Список источников радара: ``[(source_kind, locator), …]``.
+
+        Первый элемент — тип источника (``telegram`` / ``rss``), второй — канал
+        или адрес ленты. Идентификатор строки в БД строится как ``tg:<канал>``
+        или ``rss:<хост>``.
+        """
+        sources: list[tuple[str, str]] = [
+            ("telegram", channel.strip().lstrip("@"))
+            for channel in self.upcoming_tg_channels
+            if channel.strip()
+        ]
+        sources.extend(("rss", feed.strip()) for feed in self.upcoming_rss_feeds if feed.strip())
+        return sources
 
     @property
     def resolved_storage_dir(self) -> Path:

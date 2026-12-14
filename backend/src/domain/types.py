@@ -120,6 +120,46 @@ class RatingQuality(StrEnum):
     DISTRESSED = "distressed"  # CCC..D
 
 
+class AnnouncementSourceKind(StrEnum):
+    """Тип публичного источника ранних анонсов размещений ЦФА (этап 6.1)."""
+
+    TELEGRAM = "telegram"
+    RSS = "rss"
+    WEB = "web"
+
+
+class AnnouncementStage(StrEnum):
+    """Стадия анонса размещения в радаре скорых выпусков.
+
+    ``open_book`` — сбор заявок уже идёт (дата начала в прошлом, окончания — в
+    будущем); ``scheduled`` — дата начала сбора объявлена и ещё впереди;
+    ``early_announcement`` — ранний анонс без подтверждённых сроков;
+    ``confirmed_by_ois`` — анонс сматчился с официальным выпуском ОИС (в
+    объединённую выдачу не дублируется, а прикрепляется ссылкой к выпуску);
+    ``expired`` — сбор заявок уже закончился.
+    """
+
+    OPEN_BOOK = "open_book"
+    SCHEDULED = "scheduled"
+    EARLY_ANNOUNCEMENT = "early_announcement"
+    CONFIRMED_BY_OIS = "confirmed_by_ois"
+    EXPIRED = "expired"
+
+
+class AnnouncementCouponKind(StrEnum):
+    """Тип купона, распознанный в тексте анонса.
+
+    Отдельное перечисление, потому что ``unknown`` — валидное состояние
+    анонса (в тексте ставка не указана), а ``CouponType`` описывает только
+    подтверждённые выпуски и колонку ``dfa_issues.coupon_type``.
+    """
+
+    FIXED = "fixed"
+    FLOATER = "floater"
+    DISCOUNT = "discount"
+    UNKNOWN = "unknown"
+
+
 class SyncStatus(StrEnum):
     """Статус запуска синхронизации с источником (`sync_runs.status`)."""
 

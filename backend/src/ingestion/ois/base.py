@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar, Final
 from urllib.parse import unquote, urlsplit
@@ -109,6 +109,9 @@ class RawOisIssue:
     floater_spread: Decimal | None = None
     placement_date: date | None = None
     maturity_date: date | None = None
+    #: Момент окончания сбора заявок из каталога ОИС (UTC), если площадка его
+    #: публикует (Сбер — ``subscriptionEndDate``, Токеон — ``dfa_listing_end_date``).
+    subscription_end_date: datetime | None = None
     payment_dates: tuple[date, ...] = ()
     is_qualified_only: bool = False
     has_call_option: bool = False

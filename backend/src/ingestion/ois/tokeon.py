@@ -21,6 +21,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
+from core.time import ensure_utc
 from domain.money import HUNDRED, RATE_QUANT, ZERO, ensure_decimal
 from domain.types import CouponType
 from ingestion.ois.base import (
@@ -35,8 +36,19 @@ TOKEON_API_BASE = "https://partnerapi.tokeon.ru"
 TOKEON_SITE_BASE = "https://tokeon.ru"
 TOKEON_FILES_BASE = "https://userapi.tokeon.ru"
 
-#: Состояния, при которых выпуск существует на рынке (погашенные не нужны скринеру).
-ACTIVE_STATES = frozenset({"issued"})
+#: Состояния, при которых выпуск существует на рынке или идёт сбор заявок.
+#: ``registered`` — выпуск зарегистрирован и сбор заявок открыт (``dfa_listing_*``):
+#: раньше такие выпуски отбрасывались, поэтому Токеон не попадал в «скорые
+#: размещения». ``unissued`` не берём: это старые выпуски, которые так и не
+#: состоялись.
+ACTIVE_STATES = frozenset({"issued", "registered"})
+#: Состояние площадки → нормализованный статус проекта. ``issued`` остаётся как
+#: есть (историческое значение в `dfa_issues.status`, на нём завязаны тесты и
+#: фильтры жизненного цикла).
+TOKEON_STATUS_MAP: dict[str, str] = {"registered": "open"}
+#: Минимальный осмысленный год даты источника: ``0001-01-01`` у Токеона —
+#: заглушка «дата ещё не наступила», а не дата размещения.
+MIN_PLATFORM_YEAR = 2000
 #: Долговые инструменты: у них есть график выплат и доходность.
 DEBT_KIND_PREFIX = "debt_"
 
@@ -65,13 +77,19 @@ def _basis_points_to_percent(value: Any) -> Decimal | None:
 
 
 def _parse_datetime(value: Any) -> datetime | None:
-    """Разобрать ISO-дату источника (с часовым поясом); ``None`` — мусор."""
+    """Разобрать ISO-дату источника (с часовым поясом); ``None`` — мусор.
+
+    Даты-заглушки (``0001-01-01`` у незаполненного ``actual_emission_date``)
+    отбрасываются: иначе выпуск со сбором заявок получал бы дату размещения
+    первого года нашей эры.
+    """
     if not isinstance(value, str) or not value:
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
+    return parsed if parsed.year >= MIN_PLATFORM_YEAR else None
 
 
 def parse_schedule_dates(values: Any) -> tuple[date, ...]:
@@ -171,10 +189,14 @@ class TokeonConnector(BaseOisConnector):
         subscribed = _decimal(item.get("subscribed_amount"), field="subscribed_amount")
         schedule = parse_schedule_dates(params.get("schedule_redeem_date"))
         maturity = _parse_datetime(params.get("planned_redeem_date"))
-        placement = _parse_datetime(item.get("actual_emission_date")) or _parse_datetime(
-            params.get("dfa_listing_end_date")
+        listing_end = _parse_datetime(params.get("dfa_listing_end_date"))
+        placement = (
+            _parse_datetime(item.get("actual_emission_date"))
+            or _parse_datetime(params.get("dfa_listing_start_date"))
+            or listing_end
         )
         issuer = str(item.get("emitent_shortname") or item.get("emitent_name") or "").strip()
+        state = str(item.get("state") or "")
 
         return RawOisIssue(
             ois_name=self.ois_name,
@@ -191,11 +213,12 @@ class TokeonConnector(BaseOisConnector):
             placement_date=placement.date() if placement is not None else None,
             maturity_date=(maturity.date() if maturity is not None else None)
             or (schedule[-1] if schedule else None),
+            subscription_end_date=ensure_utc(listing_end) if listing_end is not None else None,
             payment_dates=schedule,
             is_qualified_only=bool(item.get("only_prof"))
             or str(item.get("qual_limit_rule") or "") == "only_qual",
             has_call_option=bool(params.get("early_redeem_allow")),
-            status=str(item.get("state") or "") or None,
+            status=TOKEON_STATUS_MAP.get(state, state) or None,
             payload=item,
         )
 

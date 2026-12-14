@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
 from api.middleware import RequestContextMiddleware
-from api.routers import health, issuers, issues, meta
+from api.routers import health, issuers, issues, meta, upcoming
 from core.config import Settings, get_settings
 from core.logging import configure_logging
 from core.storage import get_file_storage
@@ -42,6 +42,10 @@ API анализатора и риск-монитора рынка цифров�
 OPENAPI_TAGS = [
     {"name": "health", "description": "Liveness/readiness-проверки"},
     {"name": "issues", "description": "Выпуски ЦФА: скринер, метрики и спреды"},
+    {
+        "name": "upcoming",
+        "description": "Радар скорых размещений: открытые книги ОИС и ранние анонсы",
+    },
     {"name": "issuers", "description": "Эмитенты: финансы, риски, бенчмарки"},
     {"name": "meta", "description": "Справочники фильтров и рыночная сводка"},
 ]
@@ -101,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.include_router(health.router)
     application.include_router(issues.router, prefix=app_settings.api_prefix)
+    application.include_router(upcoming.router, prefix=app_settings.api_prefix)
     application.include_router(issuers.router, prefix=app_settings.api_prefix)
     application.include_router(meta.router, prefix=app_settings.api_prefix)
 

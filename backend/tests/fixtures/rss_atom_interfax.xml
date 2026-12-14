@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Интерфакс. Финансы</title>
+  <id>https://www.interfax.ru/rss</id>
+  <entry>
+    <title>АО «Атомайз» анонсировал выпуск ЦФА</title>
+    <id>urn:interfax:2026:12:14:001</id>
+    <link rel="alternate" href="https://www.interfax.ru/business/1001"/>
+    <published>2026-12-14T08:30:00+03:00</published>
+    <updated>2026-12-14T08:30:00+03:00</updated>
+    <summary>Ориентир ставки — КС + 3%, сбор заявок начнётся 20 декабря.</summary>
+  </entry>
+</feed>

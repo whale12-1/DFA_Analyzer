@@ -126,6 +126,7 @@ async def _with_stored_fields(
         ),
         placement_date=issue.placement_date or existing.placement_date,
         maturity_date=issue.maturity_date or existing.maturity_date,
+        subscription_end_date=issue.subscription_end_date or existing.subscription_end_date,
         payment_dates=payment_dates,
         is_qualified_only=issue.is_qualified_only or existing.is_qualified_only,
         has_call_option=issue.has_call_option or existing.has_call_option,

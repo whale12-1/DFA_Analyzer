@@ -519,6 +519,7 @@ async def test_api_generate_serves_cache_and_force_regenerates(
     assert _FakeAuditClient.calls == 2
     assert len(await _audit_rows(db_session)) == 1
 
+
 async def test_api_generate_autobuilds_girbo_excerpt_without_llm(
     db_session: AsyncSession, factory: DbFactory, tmp_path: Path
 ) -> None:
@@ -608,4 +609,3 @@ async def test_api_generate_without_data_returns_friendly_422(
     assert "ГИР БО" in detail["message"]
     assert "scripts.audit_issuers" not in detail["message"]
     assert "--from-girbo-excerpt" not in detail["message"]
-

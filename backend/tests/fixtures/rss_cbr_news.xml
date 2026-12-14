@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Банк России. Новости</title>
+    <link>https://www.cbr.ru/</link>
+    <item>
+      <title>Банк России согласовал правила ОИС «Пример»</title>
+      <link>https://www.cbr.ru/press/event/?id=1</link>
+      <guid>https://www.cbr.ru/press/event/?id=1</guid>
+      <pubDate>Sat, 13 Dec 2026 10:00:00 +0300</pubDate>
+      <description><![CDATA[<p>Регулятор согласовал правила информационной системы, <b>ЦФА</b>.</p>]]></description>
+    </item>
+    <item>
+      <title>ООО «Пример» размещает выпуск ЦФА на 500 млн ₽</title>
+      <link>https://www.cbr.ru/press/event/?id=2</link>
+      <guid>https://www.cbr.ru/press/event/?id=2</guid>
+      <pubDate>Fri, 12 Dec 2026 18:30:00 +0300</pubDate>
+      <description>Ставка 19% годовых, сбор заявок с 15.12.2026 по 20.12.2026.</description>
+    </item>
+  </channel>
+</rss>

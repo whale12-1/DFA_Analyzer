@@ -56,6 +56,14 @@ from api.schemas.issues import (
     SimulationDriverItem,
     SimulationHistogramBinItem,
 )
+from api.schemas.upcoming import (
+    UpcomingAnnouncementLink,
+    UpcomingCountsSchema,
+    UpcomingIssuerSchema,
+    UpcomingItem,
+    UpcomingResponse,
+    UpcomingSourceStatusSchema,
+)
 from core.time import moscow_today
 from db.models.issuer import Issuer, IssuerFinancial
 from db.models.metrics import IssueMetrics
@@ -76,6 +84,8 @@ from services.issuers import IssuerCardData
 from services.issues import IssueRow
 from services.risks import financial_year, rating_snapshot
 from services.simulation import IssueSimulation
+from services.upcoming import UpcomingFeed, UpcomingIssuerInfo
+from services.upcoming import UpcomingItem as UpcomingItemData
 
 #: Точность процентов в ответе симуляции: модель считает до 0.01 п.п.
 SIMULATION_PRECISION = Decimal("0.01")
@@ -727,4 +737,88 @@ def issuer_dossier_response(dossier: IssuerDossier) -> IssuerDossierResponse:
         ),
         notes=list(dossier.notes),
         generated_at=dossier.generated_at or utc_now(),
+    )
+
+
+def _upcoming_issuer(info: UpcomingIssuerInfo) -> UpcomingIssuerSchema:
+    """Эмитент карточки радара → схема API (Decimal — строками)."""
+    return UpcomingIssuerSchema(
+        issuer_id=info.issuer_id,
+        issuer_inn=info.issuer_inn,
+        issuer_name=info.issuer_name,
+        credit_rating=info.credit_rating,
+        risk_level=info.risk_level,
+        risk_score=info.risk_score,
+        moex_bond_gspread_bps=bps_to_str(info.moex_bond_gspread_bps),
+        has_cached_audit=info.has_cached_audit,
+    )
+
+
+def upcoming_item(item: UpcomingItemData) -> UpcomingItem:
+    """Карточка радара (выпуск ОИС или ранний анонс) → схема API."""
+    return UpcomingItem(
+        stage=item.stage,
+        source_kind=item.source_kind,
+        source_name=item.source_name,
+        source_url=item.source_url,
+        title=item.title,
+        issuer=_upcoming_issuer(item.issuer),
+        ois_slug=item.ois_slug,
+        ois_name=item.ois_name,
+        issue_id=item.issue_id,
+        announcement_id=item.announcement_id,
+        external_id=item.external_id,
+        coupon_type=item.coupon_kind,
+        rate_text=item.rate_text,
+        expected_rate_pct=percent_to_str(item.expected_rate_pct),
+        coupon_rate=percent_to_str(item.coupon_rate),
+        volume_rub=money_to_str(item.volume_rub),
+        qualified_only=item.qualified_only,
+        book_start_at=item.book_start_at,
+        book_end_at=item.book_end_at,
+        maturity_date=item.maturity_date,
+        term_days=item.term_days,
+        published_at=item.published_at,
+        match_confidence=None
+        if item.match_confidence is None
+        else decimal_to_str(item.match_confidence, Decimal("0.001")),
+        days_left=item.days_left,
+        hours_left=item.hours_left,
+        announcement_links=[
+            UpcomingAnnouncementLink(
+                source_kind=link.source_kind,
+                source_name=link.source_name,
+                source_url=link.source_url,
+                published_at=link.published_at,
+                stage=link.stage,
+            )
+            for link in item.announcement_links
+        ],
+    )
+
+
+def upcoming_response(feed: UpcomingFeed, *, limit: int, offset: int) -> UpcomingResponse:
+    """Лента радара целиком: карточки, счётчики и статус источников."""
+    return UpcomingResponse(
+        items=[upcoming_item(item) for item in feed.items],
+        counts=UpcomingCountsSchema(
+            total=feed.counts.total,
+            open_book=feed.counts.open_book,
+            scheduled=feed.counts.scheduled,
+            early_announcement=feed.counts.early_announcement,
+        ),
+        sources_status=[
+            UpcomingSourceStatusSchema(
+                source_kind=status.source_kind,
+                source_name=status.source_name,
+                status=status.status,
+                last_run_at=status.last_run_at,
+                records_processed=status.records_processed,
+                error_message=status.error_message,
+            )
+            for status in feed.sources_status
+        ],
+        limit=limit,
+        offset=offset,
+        generated_at=feed.generated_at,
     )

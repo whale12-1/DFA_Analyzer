@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import structlog
@@ -66,6 +66,7 @@ class NormalizedIssue:
     assumed_key_rate: Decimal | None
     placement_date: date | None
     maturity_date: date | None
+    subscription_end_date: datetime | None
     is_qualified_only: bool
     has_call_option: bool
     cashflows: tuple[CashFlow, ...]
@@ -225,6 +226,7 @@ def normalize_raw_issue(
         assumed_key_rate=assumed_key_rate,
         placement_date=placement_date,
         maturity_date=maturity_date,
+        subscription_end_date=raw.subscription_end_date,
         is_qualified_only=raw.is_qualified_only,
         has_call_option=raw.has_call_option,
         cashflows=cashflows if status is ExtractionStatus.COMPLETE else (),
@@ -343,6 +345,7 @@ async def normalize_and_upsert(
                 assumed_key_rate=item.assumed_key_rate,
                 placement_date=item.placement_date,
                 maturity_date=item.maturity_date,
+                subscription_end_date=item.subscription_end_date,
                 is_qualified_only=item.is_qualified_only,
                 has_call_option=item.has_call_option,
                 validation_status=status,
@@ -368,6 +371,7 @@ async def normalize_and_upsert(
             issue.assumed_key_rate = item.assumed_key_rate
             issue.placement_date = item.placement_date
             issue.maturity_date = item.maturity_date
+            issue.subscription_end_date = item.subscription_end_date or issue.subscription_end_date
             issue.is_qualified_only = item.is_qualified_only
             issue.has_call_option = item.has_call_option
             issue.validation_status = status

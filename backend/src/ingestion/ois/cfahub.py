@@ -32,6 +32,11 @@ CFAHUB_SITE_BASE = "https://cfahub.ru"
 
 #: Статусы, при которых эмиссия ещё живёт (закрытые/неудавшиеся не нужны скринеру).
 ACTIVE_STATUSES = frozenset({"active", "acception", "upcoming"})
+#: Статус площадки → нормализованный статус проекта: ``acception`` — открытый
+#: сбор заявок (``lifecycle=upcoming`` скринера видит его как ``open``).
+#: ``active``/``closed``/``failed`` остаются как есть: это исторические значения,
+#: на которых завязаны фильтры и тесты.
+CFAHUB_STATUS_MAP: dict[str, str] = {"acception": "open"}
 
 _CAPTION_DATE_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 
@@ -112,7 +117,7 @@ class CfahubConnector(ArchiveDocumentConnector):
             issuer_name=issuer or None,
             # Даты размещения в каталоге нет: дата решения — единственная опорная дата.
             placement_date=parse_caption_date(caption),
-            status=status,
+            status=CFAHUB_STATUS_MAP.get(status, status),
             payload=item,
         )
 
