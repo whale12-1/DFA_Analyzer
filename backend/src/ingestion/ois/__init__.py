@@ -21,10 +21,12 @@ from ingestion.ois.atomyze import AtomyzeConnector
 from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisParseError, RawOisIssue
 from ingestion.ois.cfahub import CfahubConnector
 from ingestion.ois.documents import ArchiveDocumentConnector
+from ingestion.ois.gazprombank import GazprombankConnector
 from ingestion.ois.lighthouse import LighthouseConnector
 from ingestion.ois.madrigal import MadrigalConnector
 from ingestion.ois.mrz import MrzConnector
 from ingestion.ois.normalizer import NormalizedIssue, NormalizeReport, normalize_raw_issue
+from ingestion.ois.rostatus import RostatusConnector
 from ingestion.ois.sber import SberConnector
 from ingestion.ois.spbexchange import SpbExchangeConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
@@ -47,6 +49,8 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     MadrigalConnector,
     SberConnector,
     AtokenConnector,
+    GazprombankConnector,
+    RostatusConnector,
 )
 
 
@@ -75,6 +79,7 @@ __all__ = [
     "BaseOisConnector",
     "CfahubConnector",
     "DocumentRef",
+    "GazprombankConnector",
     "LighthouseConnector",
     "MadrigalConnector",
     "MrzConnector",
@@ -84,6 +89,7 @@ __all__ = [
     "OisParseError",
     "OisSyncResult",
     "RawOisIssue",
+    "RostatusConnector",
     "SberConnector",
     "SpbExchangeConnector",
     "TokeonConnector",

@@ -1,0 +1,244 @@
+{
+  "offers": [
+    {
+      "id": 4,
+      "uuid": "offer-4",
+      "issue_id": 4,
+      "quantity": 50000,
+      "price": "1000.00",
+      "published_at": "2026-03-16 10:00:00",
+      "deadline": "2027-03-30T15:00:00Z",
+      "updated_at": "2026-03-16 10:00:00",
+      "created_at": "2026-03-16 10:00:00",
+      "status": "3",
+      "issue": {
+        "id": 4,
+        "uuid": "issue-4",
+        "status": "3",
+        "ticker": "OEH-2-MC-032027-0005",
+        "type": "debt",
+        "quantity": 50000,
+        "price": "1000.00",
+        "start_of_collection": "2026-03-16T09:00:00Z",
+        "end_of_collection": "2026-03-30T13:00:00Z",
+        "deadline": "2027-03-30T15:00:00Z",
+        "issue_volume": "50000000.00",
+        "income_rate": "0.00",
+        "coupon_income_rate": "25.00",
+        "coupon_percent_periods": [
+          {
+            "period": 1,
+            "date_end": "2026-06-30T00:00:00Z",
+            "percent": "25.00"
+          },
+          {
+            "period": 2,
+            "date_end": "2026-09-30T00:00:00Z",
+            "percent": "25.00"
+          },
+          {
+            "period": 3,
+            "date_end": "2026-12-30T00:00:00Z",
+            "percent": "25.00"
+          },
+          {
+            "period": 4,
+            "date_end": "2027-03-30T00:00:00Z",
+            "percent": "25.00"
+          }
+        ],
+        "release_restrictions": "Только для квалифицированных инвесторов",
+        "description": null,
+        "issuer": {
+          "name": "ООО \"ЭНЕРГОТЕХ\"",
+          "inn": "7701234560"
+        },
+        "decision": {
+          "file_name": "Решение_о_выпуске_OEH-2-MC-032027-0005.pdf",
+          "path": "https://dfa.rostatus.ru/storage/app/uploads/public_files/abc/decision.pdf"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "uuid": "offer-5",
+      "issue_id": 5,
+      "quantity": 50000,
+      "price": "1000.00",
+      "published_at": "2026-09-01 10:00:00",
+      "deadline": "2027-09-18T12:00:00Z",
+      "updated_at": "2026-09-01 10:00:00",
+      "created_at": "2026-09-01 10:00:00",
+      "status": "2",
+      "issue": {
+        "id": 5,
+        "uuid": "issue-5",
+        "status": "2",
+        "ticker": "OLD-2-MC-092026-0001",
+        "type": "debt",
+        "quantity": 50000,
+        "price": "1000.00",
+        "start_of_collection": "2026-09-01T09:00:00Z",
+        "end_of_collection": "2026-09-18T17:00:00Z",
+        "deadline": "2027-09-18T12:00:00Z",
+        "issue_volume": "50000000.00",
+        "income_rate": "0.00",
+        "coupon_income_rate": "18.00",
+        "coupon_percent_periods": [
+          {
+            "period": 1,
+            "date_end": "2026-06-30T00:00:00Z",
+            "percent": "18.00"
+          },
+          {
+            "period": 2,
+            "date_end": "2026-09-30T00:00:00Z",
+            "percent": "18.00"
+          },
+          {
+            "period": 3,
+            "date_end": "2026-12-30T00:00:00Z",
+            "percent": "18.00"
+          },
+          {
+            "period": 4,
+            "date_end": "2027-09-18T00:00:00Z",
+            "percent": "18.00"
+          }
+        ],
+        "release_restrictions": "",
+        "description": null,
+        "issuer": {
+          "name": "ООО \"ЭНЕРГОТЕХ\"",
+          "inn": "7701234560"
+        },
+        "decision": {
+          "file_name": null,
+          "path": null
+        }
+      }
+    },
+    {
+      "id": 6,
+      "uuid": "offer-6",
+      "issue_id": 6,
+      "quantity": 50000,
+      "price": "1000.00",
+      "published_at": "2026-12-10 10:00:00",
+      "deadline": "2027-12-20T12:00:00Z",
+      "updated_at": "2026-12-10 10:00:00",
+      "created_at": "2026-12-10 10:00:00",
+      "status": "3",
+      "issue": {
+        "id": 6,
+        "uuid": "issue-6",
+        "status": "3",
+        "ticker": "ACTIVE-3-MC-122026-0001",
+        "type": "debt",
+        "quantity": 50000,
+        "price": "1000.00",
+        "start_of_collection": "2026-12-10T09:00:00Z",
+        "end_of_collection": "2026-12-20T13:00:00Z",
+        "deadline": "2027-12-20T12:00:00Z",
+        "issue_volume": "100000000.00",
+        "income_rate": "0.00",
+        "coupon_income_rate": "20.00",
+        "coupon_percent_periods": [
+          {
+            "period": 1,
+            "date_end": "2026-06-30T00:00:00Z",
+            "percent": "20.00"
+          },
+          {
+            "period": 2,
+            "date_end": "2026-09-30T00:00:00Z",
+            "percent": "20.00"
+          },
+          {
+            "period": 3,
+            "date_end": "2026-12-30T00:00:00Z",
+            "percent": "20.00"
+          },
+          {
+            "period": 4,
+            "date_end": "2027-12-20T00:00:00Z",
+            "percent": "20.00"
+          }
+        ],
+        "release_restrictions": "",
+        "description": null,
+        "issuer": {
+          "name": "ООО \"ЭНЕРГОТЕХ\"",
+          "inn": "7701234560"
+        },
+        "decision": {
+          "file_name": "Решение_о_выпуске_ACTIVE-3-MC-122026-0001.pdf",
+          "path": "https://dfa.rostatus.ru/storage/app/uploads/public_files/def/active.pdf"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "uuid": "offer-7",
+      "issue_id": 7,
+      "quantity": 50000,
+      "price": "1000.00",
+      "published_at": "2027-01-10 10:00:00",
+      "deadline": "2028-01-15T12:00:00Z",
+      "updated_at": "2027-01-10 10:00:00",
+      "created_at": "2027-01-10 10:00:00",
+      "status": "2",
+      "issue": {
+        "id": 7,
+        "uuid": "issue-7",
+        "status": "2",
+        "ticker": "PLANNED-2-MC-012027-0001",
+        "type": "debt",
+        "quantity": 50000,
+        "price": "1000.00",
+        "start_of_collection": "2027-01-10T09:00:00Z",
+        "end_of_collection": "2027-01-15T13:00:00Z",
+        "deadline": "2028-01-15T12:00:00Z",
+        "issue_volume": "70000000.00",
+        "income_rate": "0.00",
+        "coupon_income_rate": "19.00",
+        "coupon_percent_periods": [
+          {
+            "period": 1,
+            "date_end": "2026-06-30T00:00:00Z",
+            "percent": "19.00"
+          },
+          {
+            "period": 2,
+            "date_end": "2026-09-30T00:00:00Z",
+            "percent": "19.00"
+          },
+          {
+            "period": 3,
+            "date_end": "2026-12-30T00:00:00Z",
+            "percent": "19.00"
+          },
+          {
+            "period": 4,
+            "date_end": "2028-01-15T00:00:00Z",
+            "percent": "19.00"
+          }
+        ],
+        "release_restrictions": "",
+        "description": null,
+        "issuer": {
+          "name": "ООО \"ЭНЕРГОТЕХ\"",
+          "inn": "7701234560"
+        },
+        "decision": {
+          "file_name": null,
+          "path": null
+        }
+      }
+    }
+  ],
+  "total": 4,
+  "issuers": [],
+  "types": [],
+  "ranges": {}
+}

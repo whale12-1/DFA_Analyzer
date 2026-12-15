@@ -25,6 +25,7 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "lxml>=6.2.1",
     "numpy>=2.5.5",
+    "py7zr>=1.1.4",
 ]
 
 [build-system]
@@ -114,6 +115,11 @@ exclude = ["^alembic/", "^\\.venv/"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg.*"]
+ignore_missing_imports = true
+
+# py7zr (1.x) не поставляет полных аннотаций типов.
+[[tool.mypy.overrides]]
+module = ["py7zr.*", "py7zr"]
 ignore_missing_imports = true
 
 # PyMuPDF (2.x) не поставляет полных аннотаций: вызывать его API из

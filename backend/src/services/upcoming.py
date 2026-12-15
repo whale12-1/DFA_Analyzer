@@ -40,13 +40,13 @@ from domain.types import (
     AnnouncementStage,
     RiskLevel,
 )
-from domain.upcoming import OIS_SLUG_TO_NAME, reason_score, time_left
+from domain.upcoming import OIS_SLUG_TO_NAME, reason_score, time_left, web_source_name
 from services.risks import rating_snapshot
 
 #: Фильтр стадии радара в API.
 UpcomingStageFilter = Literal["all", "open_book", "scheduled", "early_announcement"]
 #: Фильтр типа источника: ``ois`` — подтверждённые выпуски каталогов ОИС.
-UpcomingSourceFilter = Literal["all", "ois", "telegram", "rss"]
+UpcomingSourceFilter = Literal["all", "ois", "telegram", "rss", "web"]
 #: Статусы площадок, означающие открытый сбор заявок.
 OIS_OPEN_STATUSES: tuple[str, ...] = ("open",)
 #: Статусы площадок, означающие зарегистрированное будущее размещение.
@@ -451,6 +451,8 @@ def _source_label(source_kind: str, locator: str) -> str:
     """Идентификатор источника (`tg:cfa_rf` / `rss:cbr.ru/RssNews`) — как в `sync_runs`."""
     if source_kind == AnnouncementSourceKind.TELEGRAM.value:
         return f"tg:{locator.strip().lstrip('@')}"
+    if source_kind == AnnouncementSourceKind.WEB.value:
+        return web_source_name(locator)
     parts = urlsplit(locator)
     host = (parts.hostname or locator).casefold()
     host = host[4:] if host.startswith("www.") else host

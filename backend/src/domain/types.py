@@ -193,6 +193,10 @@ class MarketSource(StrEnum):
     OIS_SBER = "ois_sber"
     #: ОИС «А-Токен» (Альфа-Банк) — решения из публичной ленты t.me/cfa_rf (этап 4Б).
     OIS_ATOKEN = "ois_atoken"
+    #: ОИС «Газпромбанк» — Next.js SSR каталога решений + `.7z`-архивы (этап 7.2).
+    OIS_GAZPROMBANK = "ois_gazprombank"
+    #: ОИС «РО «СТАТУС»» — публичный JSON API витрины офферов (этап 7.2).
+    OIS_ROSTATUS = "ois_rostatus"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

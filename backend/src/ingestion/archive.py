@@ -20,17 +20,25 @@
 
 from __future__ import annotations
 
+import io
 import re
 import zipfile
 from io import BytesIO
-from typing import Final
+from typing import Any, Final
+
+import py7zr
+from py7zr.io import BytesIOFactory
 
 __all__ = [
     "MAX_ENTRIES",
     "MAX_PDF_BYTES",
+    "SEVENZ_SIGNATURE",
     "ArchiveError",
     "decode_entry_name",
+    "extract_pdf_from_7z",
     "extract_pdf_from_zip",
+    "is_7z_payload",
+    "is_safe_archive_name",
     "signature_entries",
 ]
 
@@ -43,6 +51,9 @@ MAX_ATTEMPTS: Final[int] = 5
 
 PDF_SIGNATURE: Final[bytes] = b"%PDF-"
 PDF_SUFFIX: Final[str] = ".pdf"
+#: Сигнатура 7z-архива и его расширение (Газпромбанк публикует решения в `.7z`).
+SEVENZ_SIGNATURE: Final[bytes] = b"7z\xbc\xaf'\x1c"
+SEVENZ_SUFFIX: Final[str] = ".7z"
 #: Отсоединённые подписи: это не документ, в архив их не читаем.
 #: ``.sgn`` встречается в архивах А-Токена (подпись поручителя).
 SIGNATURE_SUFFIXES: Final[tuple[str, ...]] = (".sig", ".p7s", ".p7m", ".sign", ".sgn")
@@ -120,6 +131,127 @@ def signature_entries(zip_bytes: bytes) -> tuple[tuple[str, int], ...]:
             )
     except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
         return ()
+
+
+def is_7z_payload(data: bytes) -> bool:
+    """Ответ источника — 7z-архив (проверка по сигнатуре ``7z¼¯'·``)."""
+    return data.startswith(SEVENZ_SIGNATURE)
+
+
+def is_safe_archive_name(name: str) -> bool:
+    """Безопасно ли имя записи архива (нет выхода за пределы каталога распаковки).
+
+    Запрещены абсолютные пути (``/``, ``C:\\``), сегменты ``..`` и нулевые байты.
+    """
+    if not name or "\x00" in name:
+        return False
+    normalized = name.replace("\\", "/")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        return False
+    parts = [part for part in normalized.split("/") if part not in ("", ".")]
+    return bool(parts) and ".." not in parts
+
+
+def _sevenz_pdf_candidates(infos: list[Any], *, max_pdf_bytes: int) -> list[Any]:
+    """Записи 7z-архива, похожие на PDF решения (безопасные, в пределах лимита)."""
+    candidates: list[Any] = []
+    for info in infos:
+        if getattr(info, "is_directory", False):
+            continue
+        name = str(info.filename)
+        if not is_safe_archive_name(name):
+            continue
+        lowered = name.lower()
+        if lowered.startswith(MACOSX_PREFIX) or f"/{MACOSX_PREFIX}" in lowered:
+            continue
+        if lowered.endswith(SIGNATURE_SUFFIXES):
+            continue
+        if lowered.rsplit("/", 1)[-1] in SERVICE_FILE_NAMES:
+            continue
+        size = int(getattr(info, "uncompressed", 0) or 0)
+        if not 0 < size <= max_pdf_bytes:
+            continue
+        if lowered.endswith(PDF_SUFFIX):
+            candidates.append(info)
+    candidates.sort(
+        key=lambda info: (
+            any(marker in str(info.filename).lower() for marker in SECONDARY_NAME_MARKERS),
+            -int(getattr(info, "uncompressed", 0) or 0),
+        )
+    )
+    return candidates
+
+
+def _no_pdf_message_7z(infos: list[Any], *, max_pdf_bytes: int) -> str:
+    """Понятная причина: PDF нет, превышает лимит или путь небезопасен."""
+    oversized = [
+        str(info.filename)
+        for info in infos
+        if not getattr(info, "is_directory", False)
+        and is_safe_archive_name(str(info.filename))
+        and str(info.filename).lower().endswith(PDF_SUFFIX)
+        and int(getattr(info, "uncompressed", 0) or 0) > max_pdf_bytes
+    ]
+    if oversized:
+        return f"PDF «{oversized[0]}» больше лимита {max_pdf_bytes} байт"
+    unsafe = [
+        str(info.filename)
+        for info in infos
+        if not getattr(info, "is_directory", False) and not is_safe_archive_name(str(info.filename))
+    ]
+    if unsafe:
+        return f"Небезопасные пути в 7z-архиве: {unsafe[0]!r}"
+    return "В 7z-архиве не найден PDF «Решения о выпуске»"
+
+
+def extract_pdf_from_7z(
+    archive_bytes: bytes,
+    *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
+    max_entries: int = MAX_ENTRIES,
+) -> tuple[str, bytes]:
+    """Достать PDF «Решения о выпуске» из 7z-архива (в память, без диска).
+
+    Архив распаковывается через ``py7zr`` в :class:`py7zr.io.BytesIOFactory`:
+    на диск ничего не пишется, читается только выбранный PDF; подписи
+    ``.sig`` и служебные файлы игнорируются, небезопасные пути (``..``,
+    абсолютные) отбрасываются, размер проверяется до и после распаковки.
+
+    :returns: ``(нормализованное имя файла, байты PDF)``.
+    :raises ArchiveError: архив битый/зашифрован/превышает лимиты или PDF нет.
+    """
+    if not archive_bytes:
+        msg = "Пустой архив: получено 0 байт"
+        raise ArchiveError(msg)
+    try:
+        with py7zr.SevenZipFile(io.BytesIO(archive_bytes), mode="r") as archive:
+            infos = list(archive.list())
+            if len(infos) > max_entries:
+                msg = f"В архиве {len(infos)} записей — больше лимита {max_entries}"
+                raise ArchiveError(msg)
+            candidates = _sevenz_pdf_candidates(infos, max_pdf_bytes=max_pdf_bytes)
+            if not candidates:
+                raise ArchiveError(_no_pdf_message_7z(infos, max_pdf_bytes=max_pdf_bytes))
+            for attempt, info in enumerate(candidates[:MAX_ATTEMPTS]):
+                if attempt:
+                    archive.reset()
+                factory = BytesIOFactory(limit=max_pdf_bytes + 1)
+                archive.extract(targets=[str(info.filename)], factory=factory)
+                product = factory.get(str(info.filename))  # type: ignore[no-untyped-call]
+                product.seek(0)
+                data = product.read(max_pdf_bytes + 1)
+                if len(data) > max_pdf_bytes:
+                    continue
+                if len(data) != int(getattr(info, "uncompressed", len(data)) or 0):
+                    continue
+                if data.startswith(PDF_SIGNATURE):
+                    return _normalized_name(str(info.filename)), data
+            raise ArchiveError("В 7z-архиве не найден PDF «Решения о выпуске»")
+    except ArchiveError:
+        raise
+    except Exception as exc:  # любые ошибки py7zr → ArchiveError
+        msg = f"Не удалось прочитать 7z-архив: {exc}"
+        raise ArchiveError(msg) from exc
 
 
 def decode_entry_name(info: zipfile.ZipInfo) -> str:

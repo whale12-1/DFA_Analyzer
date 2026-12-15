@@ -1,15 +1,15 @@
 """CLI радара скорых размещений ЦФА (этап 6.1).
 
 Запуск: ``uv run python -m scripts.sync_upcoming`` — читает публичные
-Telegram-каналы и RSS-ленты из настроек (`UPCOMING_TG_CHANNELS`,
-`UPCOMING_RSS_FEEDS`), детерминированно разбирает анонсы (без LLM), матчит их
-с эмитентами и выпусками ОИС и идемпотентно сохраняет в
-`placement_announcements`.
+Telegram-каналы, RSS-ленты и JSON Cbonds из настроек (`UPCOMING_TG_CHANNELS`,
+`UPCOMING_RSS_FEEDS`, `UPCOMING_CBONDS_URL`), детерминированно разбирает
+анонсы (без LLM), матчит их с эмитентами и выпусками ОИС и идемпотентно
+сохраняет в `placement_announcements`.
 
 Флаги:
 
-* ``--source tg:cfa_rf,rss:cbr.ru`` — ограничить прогон источниками (можно
-  указывать и короткий вид: ``cfa_rf``, ``cbr.ru``);
+* ``--source tg:cfa_rf,rss:cbr.ru,web:cbonds`` — ограничить прогон источниками
+  (можно указывать и короткий вид: ``cfa_rf``, ``cbr.ru``, ``cbonds``);
 * ``--limit-posts N`` — предел публикаций на источник (``0`` — без лимита);
 * ``--dry-run`` — разобрать и сматчить, но ничего не записывать в БД.
 
@@ -63,8 +63,8 @@ def main() -> None:
         "--source",
         default="",
         help=(
-            "Источники через запятую (`tg:cfa_rf`, `rss:cbr.ru` или просто "
-            "`cfa_rf`); по умолчанию все из настроек"
+            "Источники через запятую (`tg:cfa_rf`, `rss:cbr.ru`, `web:cbonds` или просто "
+            "`cfa_rf`, `cbonds`); по умолчанию все из настроек"
         ),
     )
     parser.add_argument(

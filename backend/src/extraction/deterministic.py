@@ -37,6 +37,7 @@ from extraction.templates.atoken import TEMPLATE as TEMPLATE_ATOKEN
 from extraction.templates.atomyze import TEMPLATE as TEMPLATE_ATOMYZE
 from extraction.templates.cfahub import TEMPLATE as TEMPLATE_CFAHUB
 from extraction.templates.common import BaseTermsProfile
+from extraction.templates.gazprombank import TEMPLATE as TEMPLATE_GAZPROMBANK
 from extraction.templates.lighthouse import TEMPLATE as TEMPLATE_LIGHTHOUSE
 from extraction.templates.sber import TEMPLATE as TEMPLATE_SBER
 from extraction.templates.spbexchange import TEMPLATE as TEMPLATE_SPBEXCHANGE
@@ -70,6 +71,12 @@ _SBER_MARKERS = ("информационной системе сбера", "dfa.
 _ATOKEN_MARKERS = (
     "цифровых прав, удостоверяющих денежные требования",
     "alfabank.ru/corporate/a-token",
+)
+#: Газпромбанк: заголовок пересекается с Атомайзом, площадка определяется по
+#: сайту оператора ``gazprombank.ru`` и эмитенту «ГПБ Финанс».
+_GAZPROMBANK_MARKERS = (
+    "gazprombank.ru",
+    "гпб финанс",
 )
 
 
@@ -107,6 +114,9 @@ def detect_template(document: PdfDocument) -> str:
     if any(marker in head for marker in _SBER_MARKERS):
         # Тот же заголовок, что у Атомайза, но текст говорит про систему Сбера.
         return TEMPLATE_SBER
+    if any(marker in head for marker in _GAZPROMBANK_MARKERS):
+        # «…(ЦИФРОВЫХ ПРАВ, ВКЛЮЧАЮЩИХ ДЕНЕЖНЫЕ ТРЕБОВАНИЯ)…» + сайт Газпромбанка.
+        return TEMPLATE_GAZPROMBANK
     if any(marker in head for marker in _ATOMYZE_MARKERS):
         # Заголовок площадки — «РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ
         # АКТИВОВ», раздел 2 — «Сведения об Эмитенте», раздел 3 — «Сведения об
@@ -161,6 +171,7 @@ __all__ = [
     "TEMPLATE_ATOKEN",
     "TEMPLATE_ATOMYZE",
     "TEMPLATE_CFAHUB",
+    "TEMPLATE_GAZPROMBANK",
     "TEMPLATE_LIGHTHOUSE",
     "TEMPLATE_SBER",
     "TEMPLATE_SPBEXCHANGE",

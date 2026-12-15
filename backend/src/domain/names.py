@@ -35,8 +35,155 @@ LEGAL_FORM_TOKENS = frozenset(
         "inc",
         "ltd",
         "llc",
+        # «УК» — управляющая компания: служебное сокращение, не различает юрлица
+        # (ООО «УК «ТЕРМОЛЭНД» и «Термолэнд» — один эмитент).
+        "ук",
     }
 )
+
+#: Минимальная длина латинского токена для транслитерации: короткие аббревиатуры
+#: («TB», «AB», «MT») не должны получать ложные кириллические совпадения.
+MIN_TRANSLIT_TOKEN_LENGTH = 4
+
+#: Базовые диграфы латиницы → кириллица (порядок важен: `sh` раньше `s`).
+_LATIN_DIGRAPHS: tuple[tuple[str, str], ...] = (
+    ("sh", "ш"),
+    ("ch", "ч"),
+    ("zh", "ж"),
+    ("kh", "х"),
+    ("ts", "ц"),
+    ("ph", "ф"),
+    ("th", "т"),
+    ("ya", "я"),
+    ("yu", "ю"),
+    ("ye", "е"),
+    ("yo", "е"),
+    ("ck", "к"),
+)
+_LATIN_LETTERS: dict[str, str] = {
+    "a": "а",
+    "b": "б",
+    "c": "к",
+    "d": "д",
+    "e": "е",
+    "f": "ф",
+    "g": "г",
+    "h": "х",
+    "i": "и",
+    "j": "дж",
+    "k": "к",
+    "l": "л",
+    "m": "м",
+    "n": "н",
+    "o": "о",
+    "p": "п",
+    "q": "к",
+    "r": "р",
+    "s": "с",
+    "t": "т",
+    "u": "у",
+    "v": "в",
+    "w": "в",
+    "x": "кс",
+    "y": "и",
+    "z": "з",
+}
+_LATIN_DIGRAPH_MAP: dict[str, str] = dict(_LATIN_DIGRAPHS)
+_LATIN_RE = re.compile(r"[a-z]")
+
+
+def _transliterate_word(word: str) -> str:
+    """Пословная транслитерация латиницы в кириллицу (нижний регистр уже снят).
+
+    Учитываются базовые диграфы ``sh/ch/zh/ya/yu/ye`` и позиционное правило
+    ``c`` перед ``e/i/y`` → «с»; остальные символы (цифры, уже кириллица)
+    сохраняются как есть.
+    """
+    result: list[str] = []
+    index = 0
+    length = len(word)
+    while index < length:
+        digraph = next((pair for pair, _ in _LATIN_DIGRAPHS if word.startswith(pair, index)), None)
+        if digraph is not None:
+            result.append(_LATIN_DIGRAPH_MAP[digraph])
+            index += 2
+            continue
+        char = word[index]
+        if char == "c" and index + 1 < length and word[index + 1] in "eiy":
+            result.append("с")
+        else:
+            result.append(_LATIN_LETTERS.get(char, char))
+        index += 1
+    return "".join(result)
+
+
+def transliteration_variants(token: str) -> tuple[str, ...]:
+    """Варианты кириллического написания латинского бренда.
+
+    Возвращает исходный токен (если он слишком короткий/не латинский) либо
+    набор детерминированных вариантов. Для английского суффикса ``land``
+    учитываются оба принятых в брендах написания («лэнд» и «ленд»), поэтому
+    ``Termoland`` → ``термолэнд`` / ``термоленд``. Начальное ``e`` может
+    читаться как «э», конечное ``y`` — как «й».
+    """
+    lowered = token.casefold()
+    if (
+        len(lowered) < MIN_TRANSLIT_TOKEN_LENGTH
+        or not _LATIN_RE.search(lowered)
+        or not lowered.isascii()
+        or not lowered.isalpha()
+    ):
+        return (token,)
+    base = _transliterate_word(lowered)
+    variants: set[str] = {base}
+    if lowered.endswith("land") and len(lowered) > 4:
+        stem = _transliterate_word(lowered[:-4])
+        variants.add(f"{stem}лэнд")
+        variants.add(f"{stem}ленд")
+    if lowered.startswith("e"):
+        variants.add(f"э{base[1:]}")
+    if lowered.endswith("y") and base:
+        variants.add(f"{base[:-1]}й")
+    return tuple(sorted(variants))
+
+
+def _token_keys(token: str) -> frozenset[str]:
+    """Ключи сравнения токена: сам токен и (для латинских брендов) его варианты."""
+    return frozenset({token, *transliteration_variants(token)})
+
+
+def _token_keys_match(left: frozenset[str], right: frozenset[str]) -> bool:
+    """Совпадают ли два токена с учётом транслитерации."""
+    return bool(left & right)
+
+
+def _cover_tokens(smaller: list[frozenset[str]], bigger: list[frozenset[str]]) -> bool:
+    """Каждому токену меньшего списка находится взаимно-однозначное в большем."""
+    used = [False] * len(bigger)
+    for token in smaller:
+        for index, other in enumerate(bigger):
+            if not used[index] and _token_keys_match(token, other):
+                used[index] = True
+                break
+        else:
+            return False
+    return True
+
+
+def _transliterated_names_match(left: str, right: str) -> bool:
+    """Сравнение наименований с транслитерацией латинских брендов в кириллицу."""
+    left_tokens = [_token_keys(token) for token in normalize_company_name(left).split()]
+    right_tokens = [_token_keys(token) for token in normalize_company_name(right).split()]
+    if not left_tokens or not right_tokens:
+        return False
+    if len(left_tokens) == len(right_tokens) and _cover_tokens(left_tokens, right_tokens):
+        return True
+    smaller, bigger = (
+        (left_tokens, right_tokens)
+        if len(left_tokens) <= len(right_tokens)
+        else (right_tokens, left_tokens)
+    )
+    return len(smaller) >= 2 and _cover_tokens(smaller, bigger)
 
 
 _NON_WORD = re.compile(r"[^\w]+", flags=re.UNICODE)
@@ -82,6 +229,8 @@ def company_names_match(left: str, right: str) -> bool:
     if not left_tokens or not right_tokens:
         return False
     if set(left_tokens) == set(right_tokens):
+        return True
+    if _transliterated_names_match(left, right):
         return True
 
     expanded_left = _expand_acronym(left_tokens, right_tokens)

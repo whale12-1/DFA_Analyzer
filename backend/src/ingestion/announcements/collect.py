@@ -41,7 +41,9 @@ from domain.upcoming import (
     match_issuer,
     normalize_text,
     parse_announcement,
+    web_source_name,
 )
+from ingestion.announcements.cbonds import fetch_cbonds
 from ingestion.announcements.models import AnnouncementSourceError, RawPost
 from ingestion.announcements.rss import fetch_feed
 from ingestion.announcements.rss import source_name as rss_source_name
@@ -145,10 +147,24 @@ class SyncUpcomingReport:
 
 
 def _label(source_kind: str, locator: str) -> str:
-    """Идентификатор источника: ``tg:cfa_rf`` / ``rss:cbr.ru``."""
+    """Идентификатор источника: ``tg:cfa_rf`` / ``rss:cbr.ru/RssNews`` / ``web:cbonds``."""
     if source_kind == AnnouncementSourceKind.TELEGRAM.value:
         return telegram_source_name(locator)
+    if source_kind == AnnouncementSourceKind.WEB.value:
+        return web_source_name(locator)
     return rss_source_name(locator)
+
+
+def _source_aliases(source_kind: str, locator: str) -> set[str]:
+    """Допустимые короткие имена источника для фильтра ``--source``."""
+    label = _label(source_kind, locator)
+    aliases = {
+        source_kind.casefold(),
+        locator.casefold(),
+        label.casefold(),
+        label.split(":", 1)[-1].casefold(),
+    }
+    return {alias for alias in aliases if alias}
 
 
 def _content_hash(text: str) -> str:
@@ -165,11 +181,7 @@ def _select_sources(settings: Settings, requested: Sequence[str]) -> list[tuple[
     if not requested:
         return configured
     wanted = {item.strip().casefold() for item in requested if item.strip()}
-    selected = [
-        source
-        for source in configured
-        if source[1].casefold() in wanted or _label(*source).casefold() in wanted
-    ]
+    selected = [source for source in configured if _source_aliases(*source) & wanted]
     if not selected:
         available = ", ".join(_label(*source) for source in configured) or "—"
         msg = f"неизвестные источники: {', '.join(sorted(wanted))}; доступны: {available}"
@@ -228,10 +240,13 @@ async def _fetch_posts(
     locator: str,
     *,
     limit: int,
+    now: datetime,
 ) -> tuple[RawPost, ...]:
-    """Забрать публикации одного источника (Telegram или RSS)."""
+    """Забрать публикации одного источника (Telegram, RSS или web/Cbonds)."""
     if source_kind == AnnouncementSourceKind.TELEGRAM.value:
         return await fetch_channel(client, locator, limit=limit)
+    if source_kind == AnnouncementSourceKind.WEB.value:
+        return await fetch_cbonds(client, locator, limit=limit, now=now)
     return await fetch_feed(client, locator, limit=limit)
 
 
@@ -330,7 +345,9 @@ async def _process_posts(
         if post.published_at is not None and post.published_at < cutoff:
             continue
         counters.posts_checked += 1
-        parsed = parse_announcement(post.text, published_at=post.published_at, now=moment)
+        parsed = post.parsed or parse_announcement(
+            post.text, published_at=post.published_at, now=moment
+        )
         if parsed is None:
             continue
         counters.announcements += 1
@@ -412,7 +429,13 @@ async def sync_upcoming(
             label = _label(source_kind, locator)
             started_at = now_utc()
             try:
-                posts = await _fetch_posts(http_client, source_kind, locator, limit=limit)
+                posts = await _fetch_posts(
+                    http_client,
+                    source_kind,
+                    locator,
+                    limit=limit,
+                    now=moment,
+                )
             except AnnouncementSourceError as exc:
                 logger.warning(
                     "upcoming_source_failed",

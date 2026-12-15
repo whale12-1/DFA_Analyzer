@@ -743,14 +743,15 @@
                 "all",
                 "ois",
                 "telegram",
-                "rss"
+                "rss",
+                "web"
               ],
               "type": "string",
-              "description": "Источник: all / ois (каталог ОИС) / telegram / rss",
+              "description": "Источник: all / ois (каталог ОИС) / telegram / rss / web",
               "default": "all",
               "title": "Source Kind"
             },
-            "description": "Источник: all / ois (каталог ОИС) / telegram / rss"
+            "description": "Источник: all / ois (каталог ОИС) / telegram / rss / web"
           },
           {
             "name": "ois",
@@ -5669,7 +5670,7 @@
               "web"
             ],
             "title": "Source Kind",
-            "description": "Источник карточки: ois — каталог площадки, telegram/rss — ранний анонс"
+            "description": "Источник карточки: ois — каталог площадки, telegram/rss/web — ранний анонс"
           },
           "source_name": {
             "type": "string",
@@ -5998,7 +5999,7 @@
           "source_kind": {
             "type": "string",
             "title": "Source Kind",
-            "description": "telegram / rss"
+            "description": "telegram / rss / web"
           },
           "source_name": {
             "type": "string",

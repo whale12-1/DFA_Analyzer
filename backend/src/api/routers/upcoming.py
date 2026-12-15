@@ -59,7 +59,7 @@ async def get_upcoming(
     ] = "all",
     source_kind: Annotated[
         UpcomingSourceFilter,
-        Query(description="Источник: all / ois (каталог ОИС) / telegram / rss"),
+        Query(description="Источник: all / ois (каталог ОИС) / telegram / rss / web"),
     ] = "all",
     ois: Annotated[
         str | None,

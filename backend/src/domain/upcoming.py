@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from domain.inn import InvalidInnError, validate_inn
@@ -117,6 +118,9 @@ OIS_SLUG_MARKERS: dict[str, tuple[str, ...]] = {
     "lighthouse": ("лайтхаус", "lighthouse"),
     "mrz": ("мрц",),
     "madrigal": ("мадригал",),
+    "gazprombank": ("газпромбанк", "банк гпб", "gazprombank"),
+    # «СТАТУС» — слишком общее слово («статус выпуска»), поэтому только явные маркеры.
+    "rostatus": ("ро «статус»", 'ро "статус"', "ро статус", "rostatus", "dfa.rostatus.ru"),
 }
 #: Слаг площадки → `dfa_issues.ois_name` (для матчинга с выпусками ОИС).
 OIS_SLUG_TO_NAME: dict[str, str] = {
@@ -132,7 +136,24 @@ OIS_SLUG_TO_NAME: dict[str, str] = {
     "lighthouse": "Лайтхаус",
     "mrz": "МРЦ",
     "madrigal": "Мадригал ОИС",
+    "gazprombank": "Газпромбанк",
+    "rostatus": "СТАТУС",
 }
+
+#: Идентификатор web-источника радара для известных доменов (без `www.`).
+WEB_SOURCE_NAMES: dict[str, str] = {
+    "cbonds.ru": "web:cbonds",
+}
+
+
+def web_source_name(locator: str) -> str:
+    """Идентификатор web-источника: ``web:cbonds`` для cbonds.ru, иначе ``web:<хост>``."""
+    host = (urlsplit(locator).hostname or locator).casefold()
+    host = host.removeprefix("www.")
+    known = WEB_SOURCE_NAMES.get(host)
+    if known is not None:
+        return known
+    return f"web:{host}"[:64]
 
 
 _SPACES_RE = re.compile(r"[\s\u00a0]+")
@@ -665,7 +686,8 @@ def match_issue(
     issuer_inn = issuer.inn if issuer is not None else None
     issuer_name = issuer.name if issuer is not None else parsed.issuer_name_raw
     ois_name = OIS_SLUG_TO_NAME.get(parsed.ois_slug) if parsed.ois_slug else None
-    anchor = parsed.book_start_at.date() if parsed.book_start_at is not None else None
+    book_anchor = parsed.book_start_at or parsed.book_end_at
+    anchor = book_anchor.date() if book_anchor is not None else None
 
     best: IssueMatch | None = None
     for candidate in candidates:
@@ -737,6 +759,7 @@ __all__ = [
     "OIS_SLUG_MARKERS",
     "OIS_SLUG_TO_NAME",
     "PLACEMENT_MARKERS",
+    "WEB_SOURCE_NAMES",
     "AnnouncementCouponKind",
     "AnnouncementStage",
     "IssueCandidate",
@@ -762,4 +785,5 @@ __all__ = [
     "reason_score",
     "time_left",
     "title_from_text",
+    "web_source_name",
 ]

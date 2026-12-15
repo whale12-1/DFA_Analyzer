@@ -4,13 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from domain.types import AnnouncementSourceKind
+
+if TYPE_CHECKING:
+    from domain.upcoming import ParsedAnnouncement
 
 
 @dataclass(frozen=True, slots=True)
 class RawPost:
-    """Публикация источника до разбора (пост канала или новость ленты)."""
+    """Публикация источника до разбора (пост канала или новость ленты).
+
+    ``parsed`` — уже структурированный разбор для источников, которые отдают
+    готовые поля (Cbonds JSON): конвейер не разбирает синтетический текст заново.
+    """
 
     source_kind: AnnouncementSourceKind
     #: Идентификатор источника: ``tg:cfa_rf``, ``rss:www.cbr.ru``.
@@ -20,6 +28,7 @@ class RawPost:
     source_url: str | None
     published_at: datetime | None
     text: str
+    parsed: ParsedAnnouncement | None = None
 
 
 class AnnouncementSourceError(RuntimeError):

@@ -49,7 +49,7 @@ class UpcomingItem(ApiModel):
         description="open_book / scheduled / early_announcement (подтверждённые — отдельно)"
     )
     source_kind: Literal["ois", "telegram", "rss", "web"] = Field(
-        description="Источник карточки: ois — каталог площадки, telegram/rss — ранний анонс"
+        description="Источник карточки: ois — каталог площадки, telegram/rss/web — ранний анонс"
     )
     source_name: str = Field(description="Имя ОИС или идентификатор источника анонса")
     source_url: str | None = Field(default=None, description="Адрес страницы выпуска/публикации")
@@ -101,7 +101,7 @@ class UpcomingCountsSchema(ApiModel):
 class UpcomingSourceStatusSchema(ApiModel):
     """Свежесть и доступность источника радара."""
 
-    source_kind: str = Field(description="telegram / rss")
+    source_kind: str = Field(description="telegram / rss / web")
     source_name: str = Field(description="Идентификатор источника: tg:cfa_rf")
     status: str = Field(description="ok / failed / missing (источник ещё не собирался)")
     last_run_at: datetime | None = Field(default=None, description="Последний прогон (UTC)")

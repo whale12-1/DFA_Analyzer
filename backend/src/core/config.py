@@ -133,6 +133,10 @@ class Settings(BaseSettings):
             "https://www.interfax.ru/rss.asp",
         ]
     )
+    #: Cbonds как web-источник открытых книг (`web:cbonds`): публичный JSON
+    #: `cbonds.ru/api/get-cfa-assets/` (без `www` — там самоподписанный TLS).
+    upcoming_cbonds_enabled: bool = True
+    upcoming_cbonds_url: str = "https://cbonds.ru/api/get-cfa-assets/"
     #: Вежливая пауза между запросами к источникам радара, секунды.
     upcoming_request_pause_seconds: float = 0.5
     #: Сколько последних постов/новостей просматривать в одном источнике.
@@ -179,6 +183,8 @@ class Settings(BaseSettings):
             if channel.strip()
         ]
         sources.extend(("rss", feed.strip()) for feed in self.upcoming_rss_feeds if feed.strip())
+        if self.upcoming_cbonds_enabled and self.upcoming_cbonds_url.strip():
+            sources.append(("web", self.upcoming_cbonds_url.strip()))
         return sources
 
     @property

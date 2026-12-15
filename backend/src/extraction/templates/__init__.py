@@ -20,6 +20,7 @@ from extraction.templates.atoken import AtokenProfile
 from extraction.templates.atomyze import AtomyzeProfile
 from extraction.templates.cfahub import CfahubProfile
 from extraction.templates.common import BaseTermsProfile, TemplateProfile
+from extraction.templates.gazprombank import GazprombankProfile
 from extraction.templates.lighthouse import LighthouseProfile
 from extraction.templates.sber import SberProfile
 from extraction.templates.spbexchange import SpbexchangeProfile
@@ -42,6 +43,7 @@ PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyType(
         LighthouseProfile.name: LighthouseProfile,
         SberProfile.name: SberProfile,
         AtokenProfile.name: AtokenProfile,
+        GazprombankProfile.name: GazprombankProfile,
     }
 )
 
@@ -58,6 +60,7 @@ OIS_PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyT
         "Лайтхаус": LighthouseProfile,
         "Сбер (Цифровые активы)": SberProfile,
         "А-Токен (Альфа-Банк)": AtokenProfile,
+        "Газпромбанк": GazprombankProfile,
     }
 )
 
@@ -74,6 +77,7 @@ OIS_TEMPLATES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "Лайтхаус": frozenset({LighthouseProfile.name}),
         "Сбер (Цифровые активы)": frozenset({SberProfile.name}),
         "А-Токен (Альфа-Банк)": frozenset({AtokenProfile.name}),
+        "Газпромбанк": frozenset({GazprombankProfile.name}),
     }
 )
 
@@ -92,6 +96,8 @@ SLUG_TO_OIS_NAME: Final[Mapping[str, str]] = MappingProxyType(
         "madrigal": "Мадригал ОИС",
         "sber": "Сбер (Цифровые активы)",
         "atoken": "А-Токен (Альфа-Банк)",
+        "gazprombank": "Газпромбанк",
+        "rostatus": "СТАТУС",
     }
 )
 
@@ -135,6 +141,7 @@ __all__ = [
     "AtomyzeProfile",
     "BaseTermsProfile",
     "CfahubProfile",
+    "GazprombankProfile",
     "LighthouseProfile",
     "SberProfile",
     "SpbexchangeProfile",
