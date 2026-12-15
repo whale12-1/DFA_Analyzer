@@ -197,6 +197,14 @@ class MarketSource(StrEnum):
     OIS_GAZPROMBANK = "ois_gazprombank"
     #: ОИС «РО «СТАТУС»» — публичный JSON API витрины офферов (этап 7.2).
     OIS_ROSTATUS = "ois_rostatus"
+    #: ОИС «Мастерчейн» — HTML-страница раскрытия решений + PDF (этап 7.3).
+    OIS_MASTERCHAIN = "ois_masterchain"
+    #: ОИС «Еврофинанс Моснарбанк» — HTML-архив решений (PDF/DOCX/DOC, этап 7.3).
+    OIS_EFBANK = "ois_efbank"
+    #: ОИС «Спутник ЦФА» — публичный JSON витрины (этап 7.3).
+    OIS_SPUTNIK = "ois_sputnik"
+    #: Агрегатор `цфа.рф` — сверка полноты и добор пробелов (этап 7.3).
+    CFARF = "cfarf"
     #: Сопоставление эмитентов ОИС с ИНН из индекса MOEX ISS.
     MOEX_ISSUER_LINK = "moex_issuer_link"
     #: Детерминированный разбор PDF «Решений о выпуске» (этап 2В).

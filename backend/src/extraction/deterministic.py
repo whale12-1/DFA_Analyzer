@@ -37,8 +37,10 @@ from extraction.templates.atoken import TEMPLATE as TEMPLATE_ATOKEN
 from extraction.templates.atomyze import TEMPLATE as TEMPLATE_ATOMYZE
 from extraction.templates.cfahub import TEMPLATE as TEMPLATE_CFAHUB
 from extraction.templates.common import BaseTermsProfile
+from extraction.templates.efbank import TEMPLATE as TEMPLATE_EFBANK
 from extraction.templates.gazprombank import TEMPLATE as TEMPLATE_GAZPROMBANK
 from extraction.templates.lighthouse import TEMPLATE as TEMPLATE_LIGHTHOUSE
+from extraction.templates.masterchain import TEMPLATE as TEMPLATE_MASTERCHAIN
 from extraction.templates.sber import TEMPLATE as TEMPLATE_SBER
 from extraction.templates.spbexchange import TEMPLATE as TEMPLATE_SPBEXCHANGE
 from extraction.templates.tokeon import TEMPLATE_DECISION as TEMPLATE_TOKEON
@@ -78,6 +80,19 @@ _GAZPROMBANK_MARKERS = (
     "gazprombank.ru",
     "гпб финанс",
 )
+#: Мастерчейн: макет близок к ВТБ, но эмитентом может быть сам Банк ВТБ —
+#: площадка определяется по сайту оператора `masterchain.ru`.
+_MASTERCHAIN_MARKERS = (
+    "masterchain.ru",
+    "мастерчейн",
+)
+#: Еврофинанс Моснарбанк: заголовок «РЕШЕНИЕ О ВЫПУСКЕ ЦИФРОВЫХ ФИНАНСОВЫХ
+#: АКТИВОВ от «07» марта 2024 г.», оператор — АКБ «Еврофинанс Моснарбанк».
+_EFBANK_MARKERS = (
+    "еврофинанс моснарбанк",
+    "evrofinance.ru",
+    "ефмнб",
+)
 
 
 def detect_template(document: PdfDocument) -> str:
@@ -109,6 +124,11 @@ def detect_template(document: PdfDocument) -> str:
         return TEMPLATE_URALSIB
     if any(marker in head for marker in _LIGHTHOUSE_MARKERS):
         return TEMPLATE_LIGHTHOUSE
+    if any(marker in head for marker in _MASTERCHAIN_MARKERS):
+        # Проверяется до ВТБ: у Мастерчейна эмитентом может быть ПАО Банк ВТБ.
+        return TEMPLATE_MASTERCHAIN
+    if any(marker in head for marker in _EFBANK_MARKERS):
+        return TEMPLATE_EFBANK
     if any(marker in head for marker in _VTB_MARKERS):
         return TEMPLATE_VTB
     if any(marker in head for marker in _SBER_MARKERS):
@@ -171,8 +191,10 @@ __all__ = [
     "TEMPLATE_ATOKEN",
     "TEMPLATE_ATOMYZE",
     "TEMPLATE_CFAHUB",
+    "TEMPLATE_EFBANK",
     "TEMPLATE_GAZPROMBANK",
     "TEMPLATE_LIGHTHOUSE",
+    "TEMPLATE_MASTERCHAIN",
     "TEMPLATE_SBER",
     "TEMPLATE_SPBEXCHANGE",
     "TEMPLATE_TOKEON",

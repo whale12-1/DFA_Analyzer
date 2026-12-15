@@ -145,6 +145,33 @@ OIS_OPERATORS: Final[tuple[OisOperator, ...]] = (
         inn="7707179242",
         ogrn="1027700003924",
     ),
+    OisOperator(
+        slug="masterchain",
+        ois_name="Мастерчейн",
+        source="ois_masterchain",
+        operator_name="ООО «Системы распределенного реестра»",
+        url="https://www.masterchain.ru/disclosure/resheniya-o-vypuske/",
+        inn="9704063885",
+        ogrn="1217700216360",
+    ),
+    OisOperator(
+        slug="efbank",
+        ois_name="Еврофинанс Моснарбанк",
+        source="ois_efbank",
+        operator_name="АО АКБ «Еврофинанс Моснарбанк»",
+        url="https://efbank.ru/finassets/release_dfa/",
+        inn="7703115760",
+        ogrn="1027700565970",
+    ),
+    OisOperator(
+        slug="sputnik",
+        ois_name="Спутник ЦФА",
+        source="ois_sputnik",
+        operator_name="ООО «Спутник ЦФА»",
+        url="https://sputnik-cfa.ru/",
+        inn="9716000248",
+        ogrn="1247700609166",
+    ),
 )
 
 #: Справочник по слагу коннектора.

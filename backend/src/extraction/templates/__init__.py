@@ -20,8 +20,10 @@ from extraction.templates.atoken import AtokenProfile
 from extraction.templates.atomyze import AtomyzeProfile
 from extraction.templates.cfahub import CfahubProfile
 from extraction.templates.common import BaseTermsProfile, TemplateProfile
+from extraction.templates.efbank import EfbankProfile
 from extraction.templates.gazprombank import GazprombankProfile
 from extraction.templates.lighthouse import LighthouseProfile
+from extraction.templates.masterchain import MasterchainProfile
 from extraction.templates.sber import SberProfile
 from extraction.templates.spbexchange import SpbexchangeProfile
 from extraction.templates.tokeon import TokeonProfile, TokeonSpecialProfile
@@ -44,6 +46,8 @@ PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyType(
         SberProfile.name: SberProfile,
         AtokenProfile.name: AtokenProfile,
         GazprombankProfile.name: GazprombankProfile,
+        MasterchainProfile.name: MasterchainProfile,
+        EfbankProfile.name: EfbankProfile,
     }
 )
 
@@ -61,6 +65,9 @@ OIS_PROFILE_CLASSES: Final[Mapping[str, type[BaseTermsProfile]]] = MappingProxyT
         "Сбер (Цифровые активы)": SberProfile,
         "А-Токен (Альфа-Банк)": AtokenProfile,
         "Газпромбанк": GazprombankProfile,
+        "Мастерчейн": MasterchainProfile,
+        "Еврофинанс Моснарбанк": EfbankProfile,
+        "Спутник ЦФА": BaseTermsProfile,
     }
 )
 
@@ -78,6 +85,9 @@ OIS_TEMPLATES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
         "Сбер (Цифровые активы)": frozenset({SberProfile.name}),
         "А-Токен (Альфа-Банк)": frozenset({AtokenProfile.name}),
         "Газпромбанк": frozenset({GazprombankProfile.name}),
+        "Мастерчейн": frozenset({MasterchainProfile.name}),
+        "Еврофинанс Моснарбанк": frozenset({EfbankProfile.name}),
+        "Спутник ЦФА": frozenset(),
     }
 )
 
@@ -98,6 +108,9 @@ SLUG_TO_OIS_NAME: Final[Mapping[str, str]] = MappingProxyType(
         "atoken": "А-Токен (Альфа-Банк)",
         "gazprombank": "Газпромбанк",
         "rostatus": "СТАТУС",
+        "masterchain": "Мастерчейн",
+        "efbank": "Еврофинанс Моснарбанк",
+        "sputnik": "Спутник ЦФА",
     }
 )
 
@@ -141,8 +154,10 @@ __all__ = [
     "AtomyzeProfile",
     "BaseTermsProfile",
     "CfahubProfile",
+    "EfbankProfile",
     "GazprombankProfile",
     "LighthouseProfile",
+    "MasterchainProfile",
     "SberProfile",
     "SpbexchangeProfile",
     "TemplateProfile",

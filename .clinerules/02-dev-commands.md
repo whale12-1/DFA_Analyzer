@@ -17,6 +17,9 @@ Copy-Item .env.example .env        # один раз
 ./scripts/dev.ps1 extract-pdfs     # разбор PDF «Решений о выпуске» (PyMuPDF) → метрики
 ./scripts/dev.ps1 recompute        # метрики выпусков + риски эмитентов (без сети)
 cd backend; uv run python -m scripts.sync_upcoming   # радар: анонсы из Telegram/RSS → БД
+cd backend; uv run python -m scripts.sync_all        # единое обновление всей базы (17 ОИС + обогащение)
+cd backend; uv run python -m scripts.sync_cfarf --dry-run      # сверка полноты с агрегатором цфа.рф
+cd backend; uv run python -m scripts.backfill_pdfs --ois gazprombank --limit 20  # возобновляемая докачка PDF
 ./scripts/dev.ps1 backend          # API на http://127.0.0.1:8000
 ./scripts/dev.ps1 frontend         # Next.js на http://localhost:3000
 ```
@@ -52,8 +55,8 @@ cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15
 
 `sync-ois` принимает и `-Source` — слаги площадок через запятую
 (`tokeon`, `cfahub`, `spbexchange`, `vtb`, `atomyze`, `uralsib`, `vtbcapital`,
-`lighthouse`, `mrz`, `madrigal`, `sber`, `atoken`; по умолчанию все
-подключённые):
+`lighthouse`, `mrz`, `madrigal`, `sber`, `atoken`, `gazprombank`, `rostatus`,
+`masterchain`, `efbank`, `sputnik`; по умолчанию все подключённые):
 
 ```powershell
 ./scripts/dev.ps1 sync-ois -Source spbexchange,vtb -Limit 15
@@ -337,4 +340,49 @@ curl.exe http://127.0.0.1:8000/health/ready
 Get-NetTCPConnection -LocalPort 8000 -State Listen
 # БД напрямую
 docker exec -it dfa_postgres psql -U postgres -d dfa_analyzer
+```
+
+
+## Единый `sync_all`, агрегатор `цфа.рф` и докачка PDF (этап 7.3)
+
+`sync_all` — полное обновление базы одной командой: 17 ОИС (включая
+`masterchain`, `efbank`, `sputnik`) → радар `/upcoming` (Telegram + RSS +
+Cbonds) → разбор неразобранных PDF → ГИР БО ФНС → рейтинги АКРА/Эксперт РА →
+рынок (ЦБ РФ, MOEX, ОФЗ, G-spread) → пересчёт метрик и скоринга рисков. Ошибка
+на одном источнике (например 503 у РО «СТАТУС») не роняет остальные этапы, в
+конце печатается сводная таблица по этапам и приросту записей. Для Газпромбанка
+действует защитный лимит `--gpb-limit` (по умолчанию 10 `.7z`); `--full-gpb`
+снимает его и скачивает весь каталог (~1007 архивов, ~4.5 ГБ) — только осознанно:
+
+```powershell
+cd backend; uv run python -m scripts.sync_all
+cd backend; uv run python -m scripts.sync_all --ois-limit 15 --gpb-limit 10
+cd backend; uv run python -m scripts.sync_all --full-gpb
+cd backend; uv run python -m scripts.sync_all --skip ois,upcoming   # только обогащение
+```
+
+`sync_cfarf` — сверка нашей `dfa_issues` с открытым агрегатором `цфа.рф`
+(`/api/baza.php`, 2411 записей по 15 площадкам; нужен проектный User-Agent,
+иначе 403). `--dry-run` печатает таблицу полноты по каждой ОИС (записей в
+`цфа.рф`, у нас, сверено, пробелы); `--backfill` добавляет отсутствующие
+выпуски как `CFARF-<порядковый номер>` и скачивает до `--limit-pdfs` PDF
+решений, не перезаписывая записи официальных коннекторов:
+
+```powershell
+cd backend; uv run python -m scripts.sync_cfarf --dry-run
+cd backend; uv run python -m scripts.sync_cfarf --backfill --limit-pdfs 30
+```
+
+`backfill_pdfs` — возобновляемая докачка и разбор PDF выпусков (по умолчанию
+Газпромбанк): каталог берётся одним запросом, `.7z` распаковывается в памяти и
+на диск не сохраняется; уже скачанные и разобранные выпуски пропускаются
+(`--all-pdfs` — обработать все), прогресс коммитится после каждого выпуска
+(`Ctrl+C` не теряет данные), ошибка на одном архиве логируется и не
+останавливает прогон, печатается `[i/N] <external_id> -> complete/partial/failed
+(<sec>s)`. `--since/--until` ограничивают выборку датой публикации каталога:
+
+```powershell
+cd backend; uv run python -m scripts.backfill_pdfs --ois gazprombank --limit 30
+cd backend; uv run python -m scripts.backfill_pdfs --ois gazprombank --limit 0 --all-pdfs
+cd backend; uv run python -m scripts.backfill_pdfs --ois gazprombank --since 2026-07-01 --until 2026-07-31 --limit 5
 ```

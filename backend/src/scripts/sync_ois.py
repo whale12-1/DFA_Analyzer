@@ -23,14 +23,18 @@
 13. **Газпромбанк** — Next.js SSR каталога решений (все метаданные за один
     запрос) + `.7z`-архивы решений (скачиваются и распаковываются по лимиту);
 14. **РО «СТАТУС»** — публичный JSON витрины офферов + PDF решений;
-15. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
+15. **Мастерчейн** — HTML-страница раскрытия (5 страниц пагинации) + PDF решений;
+16. **Еврофинанс Моснарбанк** — HTML-архив решений (PDF/DOCX/DOC, `.sig` мимо);
+17. **Спутник ЦФА** — публичный JSON реестра выпусков (пока `totalCount: 0`);
+18. **moex_issuer_link** — ИНН эмитентов ОИС по официальному индексу MOEX ISS
     (фейковые ИНН не создаются, связь только при совпадении наименований);
-16. **metrics** — пересчёт материализованных метрик.
+19. **metrics** — пересчёт материализованных метрик.
 
 Площадки ОИС: ``tokeon``, ``cfahub``, ``spbexchange``, ``vtb``, ``atomyze``,
 ``uralsib``, ``vtbcapital``, ``lighthouse``, ``mrz``, ``madrigal``, ``sber``,
-``atoken``, ``gazprombank``, ``rostatus``. Фильтр ``--source`` позволяет
-прогонять новые площадки отдельно, не ловя rate-limit ``403`` от Токеона.
+``atoken``, ``gazprombank``, ``rostatus``, ``masterchain``, ``efbank``,
+``sputnik``. Фильтр ``--source`` позволяет прогонять новые площадки отдельно,
+не ловя rate-limit ``403`` от Токеона.
 
 Ошибка одной площадки не откатывает данные другой: шаги изолированы
 (`ingestion.runs.run_sync_step`).
@@ -40,7 +44,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
@@ -104,16 +108,21 @@ async def run_sync_ois(
     limit: int = DEFAULT_LIMIT,
     sources: Sequence[str] = (),
     since: date | None = None,
+    limits: Mapping[str, int] | None = None,
 ) -> SyncOisReport:
     """Полный прогон: каталоги ОИС, PDF, связывание ИНН и пересчёт метрик.
 
     :param sources: слаги площадок (``tokeon``, ``cfahub``, ``spbexchange``,
         ``vtb``, ``atomyze``, ``uralsib``, ``vtbcapital``, ``lighthouse``,
-        ``mrz``, ``madrigal``, ``sber``, ``atoken``); пустой список — все
-        подключённые.
+        ``mrz``, ``madrigal``, ``sber``, ``atoken``, ``gazprombank``,
+        ``rostatus``, ``masterchain``, ``efbank``, ``sputnik``); пустой список —
+        все подключённые.
     :param since: нижняя граница отсечки «свежих» выпусков для площадок,
         которые её поддерживают (``sber``, ``atoken``); остальные коннекторы
         параметр игнорируют. ``None`` — без ограничения.
+    :param limits: точечные лимиты по слагам (например, ``{"gazprombank": 10}``):
+        переопределяют общий ``limit`` для выбранных площадок (нужно `sync_all`
+        для ``--gpb-limit`` / ``--full-gpb``).
     :raises ValueError: запрошена неизвестная площадка.
     """
     app_settings = settings or get_settings()
@@ -129,13 +138,18 @@ async def run_sync_ois(
     details: dict[str, int] = {"issuers_linked": 0, "metrics_written": 0}
     steps: list[SyncStepResult] = []
 
-    async def sync_one(session: AsyncSession, *, connector: BaseOisConnector) -> int:
+    async def sync_one(
+        session: AsyncSession,
+        *,
+        connector: BaseOisConnector,
+        connector_limit: int,
+    ) -> int:
         """Шаг одной площадки: каталог → Raw → нормализация."""
         result = await sync_ois_connector(
             session,
             storage,
             connector=connector,
-            limit=limit,
+            limit=connector_limit,
             assumed_key_rate_percent=app_settings.assumed_key_rate_percent,
             today=today,
         )
@@ -172,11 +186,20 @@ async def run_sync_ois(
                         client=client,
                         request_pause_seconds=app_settings.ois_request_pause_seconds,
                     )
+                connector_limit = (
+                    limits[connector_type.slug]
+                    if limits is not None and connector_type.slug in limits
+                    else limit
+                )
                 steps.append(
                     await run_sync_step(
                         factory,
                         source=MarketSource(connector.source),
-                        action=partial(sync_one, connector=connector),
+                        action=partial(
+                            sync_one,
+                            connector=connector,
+                            connector_limit=connector_limit,
+                        ),
                     )
                 )
 

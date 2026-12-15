@@ -53,6 +53,14 @@ SOURCE_OIS_ATOKEN = "ois_atoken"
 SOURCE_OIS_GAZPROMBANK = "ois_gazprombank"
 #: РО «СТАТУС»: публичный JSON API витрины офферов (этап 7.2).
 SOURCE_OIS_ROSTATUS = "ois_rostatus"
+#: Мастерчейн: HTML-страница раскрытия решений и PDF (этап 7.3).
+SOURCE_OIS_MASTERCHAIN = "ois_masterchain"
+#: Еврофинанс Моснарбанк: HTML-архив решений (PDF/DOCX/DOC, этап 7.3).
+SOURCE_OIS_EFBANK = "ois_efbank"
+#: Спутник ЦФА: публичный JSON витрины выпусков (этап 7.3).
+SOURCE_OIS_SPUTNIK = "ois_sputnik"
+#: Агрегатор `цфа.рф`: сверка полноты и добор пробелов (этап 7.3).
+SOURCE_CFARF = "cfarf"
 #: ГИР БО ФНС: результат поиска организации и её годовая бухотчётность.
 SOURCE_GIRBO_SEARCH = "girbo_search"
 SOURCE_GIRBO_BFO = "girbo_bfo"

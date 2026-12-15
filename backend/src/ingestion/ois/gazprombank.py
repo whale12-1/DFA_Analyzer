@@ -60,6 +60,10 @@ HTML_CONTENT_TYPE: Final = "text/html"
 #: Сколько `.7z`-архивов разрешено скачать за прогон по умолчанию (защитный
 #: предел для `--limit 0`, чтобы случайно не выгрузить ~4.5 ГБ).
 DEFAULT_DOCUMENT_LIMIT: Final[int] = 10
+#: Явный лимит «весь каталог» (для `--full-gpb` и возобновляемого backfill):
+#: снимает защитный `DEFAULT_DOCUMENT_LIMIT`, когда пользователь осознанно
+#: просит выгрузить все архивы.
+FULL_CATALOG_LIMIT: Final[int] = 10_000
 #: Расширения документов решения, которые понимает коннектор.
 DECISION_EXTENSIONS: Final[frozenset[str]] = frozenset({"7z", "pdf", "zip"})
 #: Формат ``createdAt`` в SSR-данных: локальное время по Москве.
@@ -336,6 +340,18 @@ class GazprombankConnector(ArchiveDocumentConnector):
             ],
         }
 
+    async def fetch_document_index(self) -> tuple[RawOisIssue, ...]:
+        """Все выпуски каталога с адресами `.7z`, но без скачивания архивов.
+
+        Нужно возобновляемой докачке PDF (`scripts.backfill_pdfs`): каталог —
+        один HTTP-запрос, ``document_url`` есть у каждого выпуска, а архив
+        скачивается только для выбранных записей.
+        """
+        html = await self._client.get_text(GAZPROMBANK_CFA_URL)
+        return tuple(
+            self._to_raw_issue(document, download=True) for document in parse_documents(html)
+        )
+
     async def fetch_catalog(self, *, limit: int) -> OisCatalog:
         """Забрать весь каталог метаданных одним запросом; PDF — по лимиту.
 
@@ -452,6 +468,7 @@ class GazprombankConnector(ArchiveDocumentConnector):
 __all__ = [
     "DECISION_EXTENSIONS",
     "DEFAULT_DOCUMENT_LIMIT",
+    "FULL_CATALOG_LIMIT",
     "GAZPROMBANK_BASE_URL",
     "GAZPROMBANK_CFA_URL",
     "HTML_CONTENT_TYPE",

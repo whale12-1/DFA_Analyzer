@@ -14,6 +14,7 @@ from domain.types import LiquidityTier
 from ingestion.moex import (
     MoexParseError,
     bond_detail_url,
+    is_plausible_ytm,
     issuer_search_queries,
     liquidity_tier,
     parse_bond_detail,
@@ -135,3 +136,14 @@ def test_urls_point_to_iss_endpoints() -> None:
     url, params = bond_detail_url(secid="RU000A10FPA5")
     assert url.endswith("/engines/stock/markets/bonds/securities/RU000A10FPA5.json")
     assert params["iss.meta"] == "off"
+
+
+def test_ytm_plausibility_guard_rejects_garbage_ytm() -> None:
+    # MOEX ISS отдаёт 10343% у амортизируемой бумаги — это не проходит
+    # в NUMERIC(10,6) и не должно попадать в бенчмарки/спреды.
+    assert is_plausible_ytm(Decimal("14.5")) is True
+    assert is_plausible_ytm(Decimal("1000")) is True
+    assert is_plausible_ytm(Decimal("10343.1055")) is False
+    assert is_plausible_ytm(Decimal("0")) is False
+    assert is_plausible_ytm(Decimal("-5")) is False
+    assert is_plausible_ytm(None) is False

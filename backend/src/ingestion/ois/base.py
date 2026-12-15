@@ -180,6 +180,16 @@ class BaseOisConnector(abc.ABC):
     async def fetch_catalog(self, *, limit: int) -> OisCatalog:
         """Забрать каталог и вернуть не более ``limit`` выпусков (``0`` — без лимита)."""
 
+    async def fetch_document_index(self) -> tuple[RawOisIssue, ...]:
+        """Весь каталог с адресами документов, но **без** скачивания архивов.
+
+        Используется возобновляемой докачкой PDF (`scripts.backfill_pdfs`):
+        коннектору с защитным лимитом документов (Газпромбанк) нужны ссылки на
+        все выпуски сразу, а не только на первые ``limit``.
+        """
+        catalog = await self.fetch_catalog(limit=0)
+        return catalog.issues
+
     async def _get_json(self, url: str, *, params: Mapping[str, str] | None = None) -> Any:
         """GET + разбор JSON с понятной ошибкой схемы."""
         body = await self._client.get_text(url, params=dict(params) if params else None)

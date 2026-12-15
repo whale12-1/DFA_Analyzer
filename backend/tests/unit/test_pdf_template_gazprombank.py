@@ -95,6 +95,58 @@ def test_verdict_is_complete() -> None:
     assert verdict.note_codes() == ("terms_complete",)
 
 
+def test_rate_variants_fixed_and_floater() -> None:
+    fixed = PdfDocument.from_text_pages(
+        [
+            "РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ "
+            "(ЦИФРОВЫХ ПРАВ, ВКЛЮЧАЮЩИХ ДЕНЕЖНЫЕ ТРЕБОВАНИЯ). "
+            "Размер процентной ставки 12,10 (Двенадцать целых одна десятая) % годовых."
+        ]
+    )
+    floater = PdfDocument.from_text_pages(
+        [
+            "РЕШЕНИЕ О ВЫПУСКЕ ДОЛГОВЫХ ЦИФРОВЫХ ФИНАНСОВЫХ АКТИВОВ "
+            "(ЦИФРОВЫХ ПРАВ, ВКЛЮЧАЮЩИХ ДЕНЕЖНЫЕ ТРЕБОВАНИЯ). "
+            "Ставка определяется как Ключевая ставка + 2,5% годовых."
+        ]
+    )
+    profile = GazprombankProfile()
+
+    fixed_type, fixed_rate, fixed_spread = profile.coupon(fixed)
+    floater_type, floater_rate, floater_spread = profile.coupon(floater)
+
+    assert fixed_type is CouponType.FIXED
+    assert fixed_rate == Decimal("12.10")
+    assert fixed_spread is None
+    assert floater_type is CouponType.FLOATER
+    assert floater_rate is None
+    assert floater_spread == Decimal("2.5")
+
+
+def test_schedule_supports_multiple_coupon_periods() -> None:
+    document = PdfDocument.from_text_pages(
+        [
+            "3.13. График выплат Процентного дохода "
+            "1 16.12.2026 16.03.2027 90 2 16.03.2027 "
+            "2 16.03.2027 16.06.2027 92 3 16.06.2027 "
+            "3 16.06.2027 16.09.2027 92 4 16.09.2027 "
+            "4 16.09.2027 16.12.2027 91 5 16.12.2027 "
+            "3.14. Порядок определения размера Процентного дохода"
+        ]
+    )
+
+    starts, payments = GazprombankProfile().schedule(document)
+
+    assert payments == (
+        date(2027, 3, 16),
+        date(2027, 6, 16),
+        date(2027, 9, 16),
+        date(2027, 12, 16),
+    )
+    assert starts[0] == date(2026, 12, 16)
+    assert starts[-1] == date(2027, 9, 16)
+
+
 def test_legal_clauses_with_quotes() -> None:
     terms = validate_extracted_terms(_extract()).terms
 

@@ -140,7 +140,7 @@ def main() -> None:
         help=(
             "Слаги площадок через запятую (tokeon, cfahub, spbexchange, vtb, atomyze, "
             "uralsib, vtbcapital, lighthouse, mrz, madrigal, sber, atoken, gazprombank, "
-            "rostatus); по умолчанию — все выпуски с документом"
+            "rostatus, masterchain, efbank, sputnik); по умолчанию — все выпуски с документом"
         ),
     )
     args = parser.parse_args()

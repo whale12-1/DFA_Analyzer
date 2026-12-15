@@ -121,6 +121,9 @@ OIS_SLUG_MARKERS: dict[str, tuple[str, ...]] = {
     "gazprombank": ("газпромбанк", "банк гпб", "gazprombank"),
     # «СТАТУС» — слишком общее слово («статус выпуска»), поэтому только явные маркеры.
     "rostatus": ("ро «статус»", 'ро "статус"', "ро статус", "rostatus", "dfa.rostatus.ru"),
+    "masterchain": ("мастерчейн", "masterchain"),
+    "efbank": ("еврофинанс", "моснарбанк", "efbank"),
+    "sputnik": ("спутник цфа", "спутник-cfa", "sputnik-cfa", "спутник cfa"),
 }
 #: Слаг площадки → `dfa_issues.ois_name` (для матчинга с выпусками ОИС).
 OIS_SLUG_TO_NAME: dict[str, str] = {
@@ -138,6 +141,9 @@ OIS_SLUG_TO_NAME: dict[str, str] = {
     "madrigal": "Мадригал ОИС",
     "gazprombank": "Газпромбанк",
     "rostatus": "СТАТУС",
+    "masterchain": "Мастерчейн",
+    "efbank": "Еврофинанс Моснарбанк",
+    "sputnik": "Спутник ЦФА",
 }
 
 #: Идентификатор web-источника радара для известных доменов (без `www.`).

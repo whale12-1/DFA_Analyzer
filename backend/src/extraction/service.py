@@ -56,7 +56,14 @@ from domain.schedule import (
 from domain.types import CouponType, ExtractionStatus, ValidationStatus
 from extraction.base import BasePdfExtractor
 from extraction.deterministic import DeterministicPdfExtractor
-from extraction.reader import PdfReader, PdfReaderError
+from extraction.office import (
+    DOC_CONTENT_TYPE,
+    DOCX_CONTENT_TYPE,
+    OfficeDocumentError,
+    read_docx,
+    read_legacy_doc,
+)
+from extraction.reader import PdfDocument, PdfReader, PdfReaderError
 
 logger = structlog.get_logger(__name__)
 
@@ -117,8 +124,34 @@ __all__ = [
     "build_schedule_from_terms",
     "extract_issue_document",
     "extract_pending_documents",
+    "read_document",
     "with_catalog_defaults",
 ]
+
+
+def read_document(
+    data: bytes,
+    *,
+    content_type: str | None,
+    reader: PdfReader | None = None,
+) -> PdfDocument | None:
+    """Прочитать сохранённый документ выпуска по его ``content_type``.
+
+    PDF разбирается PyMuPDF (:class:`extraction.reader.PdfReader`), DOCX —
+    stdlib-экстрактором (:func:`extraction.office.read_docx`), legacy DOC —
+    best-effort (:func:`extraction.office.read_legacy_doc`). Возвращает
+    ``None`` только для legacy ``.doc``, из которого осмысленный текст не
+    восстановился: вызывающий код помечает выпуск ``needs_review``.
+
+    :raises PdfReaderError: PDF повреждён или не является PDF.
+    :raises OfficeDocumentError: DOCX повреждён/не является DOCX.
+    """
+    kind = (content_type or "").strip().lower()
+    if kind == DOCX_CONTENT_TYPE:
+        return read_docx(data)
+    if kind == DOC_CONTENT_TYPE:
+        return read_legacy_doc(data)
+    return (reader or PdfReader()).read(data)
 
 
 def build_schedule_from_terms(
@@ -362,8 +395,8 @@ async def extract_issue_document(
 
     try:
         data = await storage.read(document.storage_path)
-        pdf = pdf_reader.read(data)
-    except (StorageError, PdfReaderError) as exc:
+        pdf = read_document(data, content_type=document.content_type, reader=pdf_reader)
+    except (StorageError, PdfReaderError, OfficeDocumentError) as exc:
         logger.warning(
             "pdf_extraction_document_failed",
             issue_id=issue.id,
@@ -373,7 +406,21 @@ async def extract_issue_document(
         return await _fail_issue(
             issue,
             code="document_unreadable",
-            message=f"PDF не удалось прочитать: {type(exc).__name__}: {exc}",
+            message=f"Документ не удалось прочитать: {type(exc).__name__}: {exc}",
+        )
+    if pdf is None:
+        logger.warning(
+            "pdf_extraction_legacy_doc_unsupported",
+            issue_id=issue.id,
+            storage_path=document.storage_path,
+        )
+        return await _fail_issue(
+            issue,
+            code="document_format_unsupported",
+            message=(
+                "Legacy .doc не удалось разобрать чисто: метаданные сохранены, "
+                "параметры выпуска требуют ручной проверки."
+            ),
         )
 
     terms = pdf_extractor.extract(pdf, ois_name=issue.ois_name)

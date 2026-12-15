@@ -64,6 +64,15 @@ HIGH_LIQUIDITY_TRADES = 100
 #: Порог «средней» ликвидности: оборот ≥ 1 млн ₽ или ≥ 10 сделок за день.
 MEDIUM_LIQUIDITY_TURNOVER = Decimal("1000000")
 MEDIUM_LIQUIDITY_TRADES = 10
+#: Верхняя граница разумной YTM, % годовых. MOEX ISS иногда отдаёт «мусор»
+#: (например 10343% у амортизируемой бумаги) — такое значение не проходит в
+#: `moex_bonds.ytm NUMERIC(10,6)` и не должно попадать в бенчмарки/спреды.
+MAX_YTM_PERCENT = Decimal("1000")
+
+
+def is_plausible_ytm(ytm: Decimal | None) -> bool:
+    """YTM пригодна для сохранения и расчёта спредов (``0 < ytm <= 1000``)."""
+    return ytm is not None and Decimal("0") < ytm <= MAX_YTM_PERCENT
 
 
 class MoexParseError(ValueError):
@@ -744,8 +753,7 @@ async def sync_moex_bonds(
             if (
                 quote is None
                 or not ref.is_traded
-                or quote.ytm_percent is None
-                or quote.ytm_percent <= 0
+                or not is_plausible_ytm(quote.ytm_percent)
                 or quote.maturity_date is None
                 or quote.maturity_date <= as_of
             ):
@@ -754,7 +762,7 @@ async def sync_moex_bonds(
                     "moex_bond_skipped",
                     secid=ref.secid,
                     issuer_inn=issuer.inn,
-                    reason="неторгуемая, погашена или без валидной YTM",
+                    reason="неторгуемая, погашена или YTM вне разумного диапазона",
                     ytm=str(quote.ytm_percent) if quote else None,
                     maturity=str(quote.maturity_date) if quote else None,
                 )

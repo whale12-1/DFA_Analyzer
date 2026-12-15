@@ -21,14 +21,17 @@ from ingestion.ois.atomyze import AtomyzeConnector
 from ingestion.ois.base import BaseOisConnector, DocumentRef, OisCatalog, OisParseError, RawOisIssue
 from ingestion.ois.cfahub import CfahubConnector
 from ingestion.ois.documents import ArchiveDocumentConnector
+from ingestion.ois.efbank import EfbankConnector
 from ingestion.ois.gazprombank import GazprombankConnector
 from ingestion.ois.lighthouse import LighthouseConnector
 from ingestion.ois.madrigal import MadrigalConnector
+from ingestion.ois.masterchain import MasterchainConnector
 from ingestion.ois.mrz import MrzConnector
 from ingestion.ois.normalizer import NormalizedIssue, NormalizeReport, normalize_raw_issue
 from ingestion.ois.rostatus import RostatusConnector
 from ingestion.ois.sber import SberConnector
 from ingestion.ois.spbexchange import SpbExchangeConnector
+from ingestion.ois.sputnik import SputnikConnector
 from ingestion.ois.sync import OisSyncResult, sync_ois_connector
 from ingestion.ois.tokeon import TokeonConnector
 from ingestion.ois.uralsib import UralsibConnector
@@ -51,6 +54,9 @@ CONNECTOR_TYPES: tuple[type[BaseOisConnector], ...] = (
     AtokenConnector,
     GazprombankConnector,
     RostatusConnector,
+    MasterchainConnector,
+    EfbankConnector,
+    SputnikConnector,
 )
 
 
@@ -79,9 +85,11 @@ __all__ = [
     "BaseOisConnector",
     "CfahubConnector",
     "DocumentRef",
+    "EfbankConnector",
     "GazprombankConnector",
     "LighthouseConnector",
     "MadrigalConnector",
+    "MasterchainConnector",
     "MrzConnector",
     "NormalizeReport",
     "NormalizedIssue",
@@ -92,6 +100,7 @@ __all__ = [
     "RostatusConnector",
     "SberConnector",
     "SpbExchangeConnector",
+    "SputnikConnector",
     "TokeonConnector",
     "UralsibConnector",
     "VtbCapitalConnector",
