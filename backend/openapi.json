@@ -1167,6 +1167,83 @@
         }
       }
     },
+    "/api/v1/issuers/{issuer_id}/audit/upload": {
+      "post": {
+        "tags": [
+          "issuers"
+        ],
+        "summary": "Загрузить PDF отчёта эмитента для ИИ-аудита",
+        "description": "Принимает `multipart/form-data` с полем `file` — PDF годового отчёта (РСБУ/МСФО, до 25 МБ). Документ сохраняется в `FileStorage` и контур Raw (`raw_documents`, source `issuer_report`, kind `local_pdf`) идемпотентно по SHA-256: повторная загрузка того же файла не создаёт дублей. Модель при загрузке **не вызывается** — возвращается свежее состояние кэша аудита (`sources[]` с новым документом, `is_stale=true`, если сохранённый аудит построен по другому файлу); генерацию запускает `POST /api/v1/issuers/{issuer_id}/audit/generate`. Ошибки: 400 — пустой файл, 415 — не PDF, 422 — файл больше лимита или без сигнатуры `%PDF-`, 404 — эмитент не найден.",
+        "operationId": "post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Идентификатор эмитента в DFA Analyzer",
+              "title": "Issuer Id"
+            },
+            "description": "Идентификатор эмитента в DFA Analyzer"
+          },
+          {
+            "name": "period_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Отчётный период (YYYY); по умолчанию год из имени файла или текущий год",
+              "title": "Period Key"
+            },
+            "description": "Отчётный период (YYYY); по умолчанию год из имени файла или текущий год"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuerAuditResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Пустой файл отчёта"
+          },
+          "404": {
+            "description": "Эмитент не найден"
+          },
+          "415": {
+            "description": "Файл не является PDF"
+          },
+          "422": {
+            "description": "Файл превышает лимит или не является PDF; `detail` — код и пояснение"
+          }
+        }
+      }
+    },
     "/api/v1/meta/filters": {
       "get": {
         "tags": [
@@ -1236,6 +1313,22 @@
         ],
         "title": "AnnouncementStage",
         "description": "Стадия анонса размещения в радаре скорых выпусков.\n\n``open_book`` — сбор заявок уже идёт (дата начала в прошлом, окончания — в\nбудущем); ``scheduled`` — дата начала сбора объявлена и ещё впереди;\n``early_announcement`` — ранний анонс без подтверждённых сроков;\n``confirmed_by_ois`` — анонс сматчился с официальным выпуском ОИС (в\nобъединённую выдачу не дублируется, а прикрепляется ссылкой к выпуску);\n``expired`` — сбор заявок уже закончился."
+      },
+      "Body_post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "PDF отчёта эмитента (РСБУ/МСФО), не больше 25 МБ"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post"
       },
       "ComponentHealth": {
         "properties": {

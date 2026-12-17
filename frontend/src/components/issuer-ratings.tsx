@@ -29,7 +29,7 @@ export function IssuerRatingsPanel({
     return (
       <section
         aria-label="Кредитные рейтинги"
-        className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4"
+        className="flex flex-col gap-2 rounded-xl border border-line bg-surface shadow-panel p-4"
       >
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
           Кредитные рейтинги
@@ -45,7 +45,7 @@ export function IssuerRatingsPanel({
   return (
     <section
       aria-label="Кредитные рейтинги"
-      className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4"
+      className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
@@ -56,7 +56,7 @@ export function IssuerRatingsPanel({
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-line">
+      <div className="overflow-x-auto rounded-xl border border-line shadow-panel">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-surface-muted">
             <tr className="text-left text-xs text-muted uppercase">

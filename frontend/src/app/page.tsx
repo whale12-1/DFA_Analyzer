@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 function ApiUnavailable({ message }: { message: string }) {
   return (
-    <div className="rounded-lg border border-risk-high/40 bg-risk-high-bg p-4 text-sm text-risk-high">
+    <div className="rounded-xl border border-risk-high/40 bg-risk-high-bg p-4 text-sm text-risk-high">
       <p className="font-semibold">API недоступен</p>
       <p className="mt-1">{message}</p>
       <p className="mt-2 text-xs">

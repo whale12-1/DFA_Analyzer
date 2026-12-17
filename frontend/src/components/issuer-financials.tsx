@@ -72,7 +72,7 @@ export function FinancialRatiosGrid({
     return (
       <section
         aria-label="Ключевые финансовые показатели"
-        className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4"
+        className="flex flex-col gap-2 rounded-xl border border-line bg-surface shadow-panel p-4"
       >
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
           Ключевые финансовые показатели
@@ -103,7 +103,7 @@ export function FinancialRatiosGrid({
   return (
     <section
       aria-label="Ключевые финансовые показатели"
-      className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4"
+      className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
@@ -174,13 +174,13 @@ export function FinancialsTable({ items }: { items: IssuerFinancialItem[] }) {
       </div>
 
       {items.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+        <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
           Отчётность не загружена: для этого эмитента в ГИР БО нет опубликованной БФО, либо
           синхронизация ещё не выполнялась (
           <code className="font-mono">./scripts/dev.ps1 sync-issuers</code>).
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
           <table className="w-full min-w-[980px] text-sm">
             <thead className="bg-surface-muted">
               <tr className="text-left text-xs text-muted uppercase">

@@ -147,10 +147,10 @@ export default async function IssuePage({ params }: PageProps) {
 
       <MarketHeader />
 
-      <header className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+      <header className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold tracking-tight">{issue.title}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">{issue.title}</h1>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
               <span className="font-mono">{issue.external_id}</span>
               <span>{issue.ois_name}</span>
@@ -279,7 +279,7 @@ export default async function IssuePage({ params }: PageProps) {
             />
           </div>
         ) : (
-          <p className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+          <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
             Метрики не рассчитаны: параметров выпуска недостаточно (статус «
             {EXTRACTION_STATUS_LABELS[issue.extraction_status] ?? issue.extraction_status}»).
           </p>
@@ -333,12 +333,12 @@ export default async function IssuePage({ params }: PageProps) {
           График выплат ({cashflows.length})
         </h2>
         {cashflows.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+          <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
             График выплат не построен: в решении о выпуске не найден купонный
             календарь.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+          <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
             <table className="w-full min-w-[420px] text-sm">
               <thead className="bg-surface-muted">
                 <tr className="text-left text-xs text-muted uppercase">
@@ -377,7 +377,7 @@ export default async function IssuePage({ params }: PageProps) {
           <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
             Замечания валидатора
           </h2>
-          <ul className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-4 text-sm">
+          <ul className="flex flex-col gap-1.5 rounded-xl border border-line bg-surface shadow-panel p-4 text-sm">
             {extractionNotes.map((note) => (
               <li key={note.code} className="flex gap-2">
                 <span aria-hidden="true" className="text-muted">

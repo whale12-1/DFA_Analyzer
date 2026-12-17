@@ -62,7 +62,7 @@ export function MoexGspreadPanel({
   return (
     <section
       aria-label="Рыночный G-spread облигаций (MOEX)"
-      className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4"
+      className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">

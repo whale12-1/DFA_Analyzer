@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Пункт верхнего меню «Скорые размещения» с числовым бейджем.
+ * Пункт верхнего меню «Скорые размещения» с числовым бейджем и активным
+ * состоянием (подсветка на `/upcoming`).
  *
  * Бейдж показывает количество открытых книг (`counts.open_book`), а если их
  * нет — общее число записей радара (`counts.total`). Данные подтягиваются
@@ -12,9 +13,13 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { isNavActive, navLinkClass } from "@/components/nav-link";
 import { fetchUpcoming } from "@/lib/api";
 
 export function UpcomingNavLink() {
+  const pathname = usePathname();
+  const active = isNavActive(pathname, "/upcoming");
   const { data } = useQuery({
     queryKey: ["upcoming", "badge"],
     queryFn: () => fetchUpcoming({ limit: 1 }),
@@ -32,15 +37,12 @@ export function UpcomingNavLink() {
         : `Записей радара: ${total}`;
 
   return (
-    <Link
-      href="/upcoming"
-      className="flex items-center gap-1.5 text-muted transition-colors hover:text-accent"
-    >
+    <Link href="/upcoming" aria-current={active ? "page" : undefined} className={navLinkClass(active)}>
       Скорые размещения
       {badge !== null ? (
         <span
           title={hint}
-          className="tabular rounded-full bg-accent/10 px-1.5 text-[11px] font-semibold text-accent ring-1 ring-inset ring-accent/20"
+          className="tabular rounded-full bg-accent/15 px-1.5 text-[11px] font-semibold text-accent ring-1 ring-inset ring-accent/30"
         >
           {badge}
         </span>

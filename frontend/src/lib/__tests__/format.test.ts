@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  UPCOMING_SOURCE_KIND_LABELS,
   formatBpsValue,
   formatCoverage,
   issueStatusLabel,
   oisShortLabel,
+  oisSlugLabel,
 } from "@/lib/format";
 
 describe("format: новые метрики и подписи", () => {
@@ -34,5 +36,31 @@ describe("format: новые метрики и подписи", () => {
     expect(issueStatusLabel("released")).toBe("Размещён");
     expect(issueStatusLabel("burned")).toBe("Погашен");
     expect(issueStatusLabel(null)).toBeNull();
+  });
+
+  it("oisShortLabel: новые площадки этапов 7.2–7.3 подписаны короткими бейджами", () => {
+    expect(oisShortLabel("Газпромбанк")).toBe("ГПБ");
+    expect(oisShortLabel("СТАТУС")).toBe("СТАТУС");
+    expect(oisShortLabel("РО «СТАТУС»")).toBe("СТАТУС");
+    expect(oisShortLabel("Мастерчейн")).toBe("Мастерчейн");
+    expect(oisShortLabel("Еврофинанс Моснарбанк")).toBe("Еврофинанс");
+    expect(oisShortLabel("Спутник ЦФА")).toBe("Спутник");
+    expect(oisShortLabel("цфа.рф")).toBe("ЦФА.РФ");
+  });
+
+  it("oisSlugLabel: слаг коннектора → короткая подпись площадки", () => {
+    expect(oisSlugLabel("gazprombank")).toBe("ГПБ");
+    expect(oisSlugLabel("rostatus")).toBe("СТАТУС");
+    expect(oisSlugLabel("masterchain")).toBe("Мастерчейн");
+    expect(oisSlugLabel("efbank")).toBe("Еврофинанс");
+    expect(oisSlugLabel("sputnik")).toBe("Спутник");
+    expect(oisSlugLabel("cfarf")).toBe("ЦФА.РФ");
+    expect(oisSlugLabel("unknown-ois")).toBe("unknown-ois");
+    expect(oisSlugLabel(null)).toBe("—");
+  });
+
+  it("UPCOMING_SOURCE_KIND_LABELS: веб-источник подписан как «Веб / Cbonds»", () => {
+    expect(UPCOMING_SOURCE_KIND_LABELS.web).toBe("Веб / Cbonds");
+    expect(UPCOMING_SOURCE_KIND_LABELS.ois).toBe("ОИС");
   });
 });

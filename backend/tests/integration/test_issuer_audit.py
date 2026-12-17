@@ -609,3 +609,77 @@ async def test_api_generate_without_data_returns_friendly_422(
     assert "ГИР БО" in detail["message"]
     assert "scripts.audit_issuers" not in detail["message"]
     assert "--from-girbo-excerpt" not in detail["message"]
+
+
+PDF_UPLOAD_BYTES = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
+
+
+async def test_api_upload_pdf_marks_audit_stale_and_is_idempotent(
+    db_session: AsyncSession, factory: DbFactory, tmp_path: Path
+) -> None:
+    """`POST /audit/upload` сохраняет PDF в Raw, не вызывает модель и помечает аудит устаревшим."""
+    storage = LocalFileStorage(tmp_path)
+    issuer = await _seed_issuer(db_session, factory)
+    await _ingest_text(db_session, storage, issuer)
+    _FakeAuditClient.calls = 0
+    cached = await generate_issuer_audit(
+        db_session, SETTINGS, storage, issuer.id, client=_FakeAuditClient(SETTINGS)
+    )
+    assert cached is not None and cached.report is not None
+    assert _FakeAuditClient.calls == 1
+
+    async with _api_client(db_session, storage) as client:
+        uploaded = await client.post(
+            f"/api/v1/issuers/{issuer.id}/audit/upload",
+            files={"file": ("rsbu-2024.pdf", PDF_UPLOAD_BYTES, "application/pdf")},
+        )
+        repeated = await client.post(
+            f"/api/v1/issuers/{issuer.id}/audit/upload",
+            files={"file": ("rsbu-2024.pdf", PDF_UPLOAD_BYTES, "application/pdf")},
+            params={"period_key": "2024"},
+        )
+
+    assert uploaded.status_code == 200
+    payload = uploaded.json()
+    assert payload["status"] == "ready"
+    assert payload["is_stale"] is True
+    assert payload["report"]["source"] == "ollama"
+    assert _FakeAuditClient.calls == 1
+    latest = payload["sources"][0]
+    assert latest["kind"] == "local_pdf"
+    assert latest["name"] == "rsbu-2024.pdf"
+    assert latest["period_key"] == "2024"
+    assert latest["media_type"] == "application/pdf"
+    assert len(payload["sources"]) == 2
+
+    # Повторная загрузка того же файла не создаёт дубль Raw (SHA-256 тот же).
+    assert repeated.status_code == 200
+    assert len(repeated.json()["sources"]) == 2
+    rows = list(
+        (
+            await db_session.scalars(
+                select(RawDocument).where(
+                    RawDocument.source == "issuer_report",
+                    RawDocument.external_id == f"inn:{issuer.inn}:local_pdf",
+                )
+            )
+        ).all()
+    )
+    assert len(rows) == 1
+    assert rows[0].content_type == "application/pdf"
+    assert rows[0].raw_payload["file_name"] == "rsbu-2024.pdf"
+
+
+async def test_api_upload_unknown_issuer_returns_404(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """Несуществующий эмитент — 404 после валидации файла."""
+    storage = LocalFileStorage(tmp_path)
+
+    async with _api_client(db_session, storage) as client:
+        response = await client.post(
+            "/api/v1/issuers/999999/audit/upload",
+            files={"file": ("report.pdf", PDF_UPLOAD_BYTES, "application/pdf")},
+        )
+
+    assert response.status_code == 404

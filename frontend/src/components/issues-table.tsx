@@ -295,16 +295,16 @@ export function IssuesTable({
 
   if (items.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-line bg-surface px-4 py-10 text-center text-sm text-muted">
+      <div className="rounded-xl border border-dashed border-line bg-surface px-4 py-10 text-center text-sm text-muted">
         {emptyMessage}
       </div>
     );
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
       <table className="w-full min-w-[900px] border-collapse text-sm">
-        <thead className="bg-surface-muted">
+        <thead className="bg-surface-muted/80">
           {table.getHeaderGroups().map((headerGroup) => (
             <tr key={headerGroup.id}>
               {headerGroup.headers.map((header) => {

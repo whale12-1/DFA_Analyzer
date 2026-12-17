@@ -44,6 +44,7 @@ import {
   formatPercent,
   isUpcomingSourceAvailable,
   oisShortLabel,
+  oisSlugLabel,
   upcomingCountdown,
   type UpcomingCountdown,
 } from "@/lib/format";
@@ -67,6 +68,11 @@ const SOURCE_KIND_OPTIONS: { value: UpcomingSourceKindFilter; label: string; hin
   { value: "ois", label: "ОИС", hint: "Только подтверждённые выпуски из каталогов ОИС" },
   { value: "telegram", label: "Telegram", hint: "Только ранние анонсы из Telegram-каналов" },
   { value: "rss", label: "RSS", hint: "Только ранние анонсы из RSS-лент" },
+  {
+    value: "web",
+    label: "Веб / Cbonds",
+    hint: "Только ранние анонсы из веб-источников: Cbonds и другие сайты",
+  },
 ];
 
 const STAGE_COUNTERS: { stage: UpcomingStageFilter; label: string; key: keyof UpcomingCounts }[] = [
@@ -288,7 +294,7 @@ function UpcomingCard({ item }: { item: UpcomingItem }) {
   const inn = issuer.issuer_inn ?? null;
   const issuerName = issuer.issuer_name ?? null;
   const issuerLabel = issuerName ?? (inn ? `ИНН ${inn}` : null);
-  const oisName = item.ois_name ?? item.ois_slug ?? null;
+  const oisName = item.ois_name ?? (item.ois_slug ? oisSlugLabel(item.ois_slug) : null);
   const countdown = upcomingCountdown(item);
   const rateLabel =
     item.rate_text ??
@@ -305,7 +311,7 @@ function UpcomingCard({ item }: { item: UpcomingItem }) {
   const issuerHref = inn ? `/issuers/${encodeURIComponent(inn)}` : null;
 
   return (
-    <article className="flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-surface p-3">
+    <article className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface p-3.5 transition-colors hover:border-accent/40 hover:bg-surface-muted/30">
       <div className="flex flex-wrap items-center gap-1.5">
         {countdown ? <CountdownBadge countdown={countdown} /> : null}
         {showOis ? (
@@ -482,10 +488,10 @@ function UpcomingGroup({ title, items }: { title: string; items: UpcomingItem[] 
   return (
     <section aria-label={title} className="flex flex-col gap-2">
       <div className="flex items-baseline gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">{title}</h2>
+        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">{title}</h2>
         <span className="tabular text-xs text-muted">{items.length}</span>
       </div>
-      <div className="grid gap-2.5 lg:grid-cols-2">
+      <div className="grid gap-3 lg:grid-cols-2">
         {items.map((item) => (
           <UpcomingCard key={cardKey(item)} item={item} />
         ))}
@@ -566,7 +572,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
     for (const item of [...initialData.items, ...items]) {
       const value = item.ois_slug ?? item.ois_name ?? null;
       if (value && !seen.has(value)) {
-        seen.set(value, item.ois_name ?? item.ois_slug ?? value);
+        seen.set(value, item.ois_name ?? (item.ois_slug ? oisSlugLabel(item.ois_slug) : value));
       }
     }
     return [...seen.entries()]
@@ -587,9 +593,11 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
   const syncPending = syncMutation.isPending;
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex min-w-0 flex-col gap-5 overflow-x-hidden">
       <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold tracking-tight">Скорые размещения</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+          Скорые размещения
+        </h1>
         <p className="max-w-3xl text-sm text-muted">
           Радар будущих выпусков ЦФА: открытые книги заявок, объявленные старты и ранние анонсы
           из Telegram и RSS. Подтверждённые выпуски ОИС приходят с условиями и риск-контекстом
@@ -600,7 +608,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
       </div>
 
       {/* Счётчики стадий, статус источников и ручное обновление радара */}
-      <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-3">
+      <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 shadow-panel">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {counts ? (
             <StageCounters
@@ -661,7 +669,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3">
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface p-4 shadow-panel">
         <div className="flex flex-col gap-1 text-xs text-muted">
           Стадия
           <div
@@ -771,7 +779,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
       {isError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high"
         >
           <span>
             Не удалось загрузить ленту радара:{" "}
@@ -788,7 +796,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
       ) : null}
 
       {items.length === 0 && !isError ? (
-        <div className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+        <div className="rounded-xl border border-dashed border-line bg-surface px-4 py-8 text-center text-sm text-muted">
           {isFetching
             ? "Загружаем ленту радара…"
             : hasFilters

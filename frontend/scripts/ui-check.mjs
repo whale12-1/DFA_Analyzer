@@ -307,12 +307,12 @@ if (pendingIssue) {
 }
 
 // --- 4. Серверная сортировка ----------------------------------------------
-const ofzHeaderButton = page.locator("table thead th button").nth(4);
+const ofzHeaderButton = page.locator("table thead th button", { hasText: "Спред к ОФЗ" });
 await ofzHeaderButton.click();
-await page.waitForTimeout(900);
+await page.waitForTimeout(1500);
 const ascFirst = await page.locator("table tbody tr").first().innerText();
 await ofzHeaderButton.click();
-await page.waitForTimeout(900);
+await page.waitForTimeout(1500);
 const descFirst = await page.locator("table tbody tr").first().innerText();
 check(
   "скринер: серверная сортировка по спреду к ОФЗ",
@@ -320,20 +320,43 @@ check(
   `asc[0]=${ascFirst.split("\n")[1] ?? ""} desc[0]=${descFirst.split("\n")[1] ?? ""}`,
 );
 
-const yieldHeaderButton = page.locator("table thead th button").nth(2);
+// Доходность: сверяем первую строку (колонка «Доходность, % (после НДФЛ)») с
+// ответом API для обоих направлений — так проверка не зависит от числа строк
+// и порядка выбора первого клика (по умолчанию уже сортировка по убыванию).
+const percentRu = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const asYield = (value) => `${percentRu.format(Number(value))}%`;
+const yieldHeaderButton = page.locator("table thead th button", { hasText: "Доходность" });
 await yieldHeaderButton.click();
-await page.waitForTimeout(900);
-const sortedDesc = await page.locator("table tbody tr td:nth-child(4)").allInnerTexts();
+await page.waitForTimeout(1500);
+const yieldFirst = (await page.locator("table tbody tr td:nth-child(5)").first().innerText()).split(
+  "\n",
+)[0];
 await yieldHeaderButton.click();
-await page.waitForTimeout(900);
-const sortedAsc = await page.locator("table tbody tr td:nth-child(4)").allInnerTexts();
+await page.waitForTimeout(1500);
+const yieldSecond = (
+  await page.locator("table tbody tr td:nth-child(5)").first().innerText()
+).split("\n")[0];
+const yieldDescApi = await (
+  await context.request.get(`${apiBase}/api/v1/issues?limit=1&sort_by=net_xirr_13&sort_dir=desc`)
+).json();
+const yieldAscApi = await (
+  await context.request.get(`${apiBase}/api/v1/issues?limit=1&sort_by=net_xirr_13&sort_dir=asc`)
+).json();
+const yieldApiValues = [
+  asYield(yieldDescApi.items[0].yield_net_percent),
+  asYield(yieldAscApi.items[0].yield_net_percent),
+];
 check(
   "скринер: серверная сортировка по доходности переключается",
-  JSON.stringify(sortedDesc) !== JSON.stringify(sortedAsc),
-  `desc[0]=${sortedDesc[0]} asc[0]=${sortedAsc[0]}`,
+  yieldFirst !== yieldSecond && [yieldFirst, yieldSecond].every((value) => yieldApiValues.includes(value)),
+  `первый клик=${yieldFirst} второй клик=${yieldSecond} API=${yieldApiValues.join(" / ")}`,
 );
 
 // --- 5. Пагинация ----------------------------------------------------------
+await page.waitForTimeout(1500);
 const nextButton = page.getByRole("button", { name: /Вперёд/ });
 check("скринер: кнопка «Вперёд» есть", (await nextButton.count()) === 1);
 if (await nextButton.isEnabled()) {
@@ -383,7 +406,11 @@ check(
 check("поиск: найденные строки помечены «Демо»", searchText.includes("Демо"));
 
 // --- 7. Переход на карточку эмитента --------------------------------------
-await page.click('table tbody tr:first-child a[href^="/issuers/"]');
+// Живые выпуски-агрегаторы (цфа.рф) приходят без ИНН эмитента — ссылка есть
+// только у сматченных строк, поэтому кликаем по первой доступной ссылке.
+const issuerCardLink = page.locator('table tbody a[href^="/issuers/"]').first();
+check("поиск: у найденной строки есть ссылка на карточку эмитента", (await issuerCardLink.count()) > 0);
+await issuerCardLink.click();
 await page.waitForURL(/\/issuers\/\d+/, { timeout: 20000 });
 await page.waitForSelector("h1", { timeout: 20000 });
 const cardTitle = await page.title();
@@ -550,6 +577,19 @@ check(
   "СмартТехГрупп: аудит из кэша или кнопка запуска",
   auditText.includes("Аудит готов") || auditText.includes("Запустить аудит"),
 );
+// Этап 7.4: загрузка PDF-отчёта (РСБУ/МСФО) прямо в блоке ИИ-аудита.
+check(
+  "СмартТехГрупп: поле загрузки PDF-отчёта в блоке аудита",
+  (await auditSection.locator('input[type="file"][accept*="application/pdf"]').count()) === 1,
+);
+check(
+  "СмартТехГрупп: кнопка «Загрузить PDF отчёта»",
+  (await auditSection.getByRole("button", { name: "Загрузить PDF отчёта" }).count()) === 1,
+);
+check(
+  "СмартТехГрупп: подпись прикреплённого отчёта",
+  /Прикреплённый отчёт:/.test(auditText) || /PDF отчёта ещё не прикреплён/.test(auditText),
+);
 if (auditText.includes("Красные флаги")) {
   check(
     "СмартТехГрупп: бейдж сверки цитаты аудита",
@@ -617,8 +657,8 @@ check(
   `links=${await vtbRatingsSection.locator('a[href^="https://"]').count()}`,
 );
 check(
-  "ВТБ: уровень риска medium, а не high",
-  (await page.locator('header span[title="Уровень риска: средний"]').count()) === 1 &&
+  "ВТБ: уровень риска low, а не high",
+  (await page.locator('header span[title="Уровень риска: низкий"]').count()) === 1 &&
     (await page.locator('header span[title="Уровень риска: высокий"]').count()) === 0,
 );
 check(
@@ -1172,7 +1212,7 @@ check(
   vtbScreenerText.includes("AAA(RU)"),
   firstMatch(vtbScreenerText, /AAA\(RU\)/),
 );
-check("скринер: уровень риска ВТБ в таблице — средний", vtbScreenerText.includes("Средний"));
+check("скринер: уровень риска ВТБ в таблице — низкий", vtbScreenerText.includes("Низкий"));
 
 // «Все» показывает и действующие, и погашенные: эмитент без рейтинга (активный)
 // должен присутствовать в выборке.
@@ -1215,6 +1255,78 @@ check(
   issueNotFound?.status() === 404,
   `status=${issueNotFound?.status()}`,
 );
+
+// --- 13.4. Радар скорых размещений (/upcoming): «Веб / Cbonds» и новые ОИС ---
+await page.goto("http://localhost:3000/upcoming", { waitUntil: "networkidle" });
+const upcomingBody = await page.innerText("body");
+check(
+  "радар: заголовок «Скорые размещения»",
+  upcomingBody.includes("Скорые размещения"),
+);
+check(
+  "радар: активный пункт навигации помечен aria-current=page",
+  (await page.locator('nav a[aria-current="page"]').count()) === 1,
+);
+const upcomingSourceGroup = page.getByRole("group", { name: "Источник анонсов" });
+check(
+  "радар: фильтр источника содержит «Веб / Cbonds»",
+  (await upcomingSourceGroup.getByRole("button", { name: "Веб / Cbonds" }).count()) === 1,
+);
+await upcomingSourceGroup.getByRole("button", { name: "Веб / Cbonds" }).click();
+await page.waitForTimeout(1500);
+check(
+  "радар: фильтр «Веб / Cbonds» активен (source_kind=web)",
+  (await upcomingSourceGroup
+    .getByRole("button", { name: "Веб / Cbonds" })
+    .getAttribute("aria-pressed")) === "true",
+);
+const webUpcomingResponse = await context.request.get(
+  `${apiBase}/api/v1/upcoming?source_kind=web&limit=200`,
+);
+const webUpcoming = await webUpcomingResponse.json();
+check(
+  "API: source_kind=web отдаёт только веб-анонсы",
+  Array.isArray(webUpcoming.items) &&
+    webUpcoming.items.every((item) => item.source_kind === "web"),
+  `items=${webUpcoming.items?.length ?? 0}`,
+);
+if (webUpcoming.items.length > 0) {
+  const webFeedText = await page.innerText("body");
+  check(
+    "радар: карточки веб-анонсов подписаны «Веб / Cbonds»",
+    webFeedText.includes("Веб / Cbonds") && webFeedText.includes("web:cbonds"),
+  );
+}
+const oisOptionLabels = await page
+  .getByLabel("Площадка ОИС")
+  .evaluate((element) =>
+    Array.from(element.options).map((option) => (option.textContent ?? "").trim()),
+  );
+check(
+  "радар: фильтр ОИС подписан короткими названиями площадок",
+  oisOptionLabels.length >= 1 && oisOptionLabels.every((label) => !label.includes("(")),
+  oisOptionLabels.slice(0, 14).join(", "),
+);
+
+// --- 13.5. Адаптивность: 1440px и 1024px без горизонтального скролла -------
+for (const [width, height] of [
+  [1440, 900],
+  [1024, 768],
+]) {
+  await page.setViewportSize({ width, height });
+  for (const path of ["/", "/upcoming", "/issuers/9704168849"]) {
+    await page.goto(`http://localhost:3000${path}`, { waitUntil: "networkidle" });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    check(
+      `адаптивность ${width}px ${path}: нет горизонтального скролла`,
+      overflow <= 1,
+      `overflow=${overflow}`,
+    );
+  }
+}
+await page.setViewportSize({ width: 1280, height: 720 });
 
 // --- 14. Консоль браузера --------------------------------------------------
 check(

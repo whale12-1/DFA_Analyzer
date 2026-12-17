@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Блок «ИИ-аудит отчётности эмитента» карточки эмитента (этап 5.3).
+ * Блок «ИИ-аудит отчётности эмитента» карточки эмитента (этап 5.3, загрузка
+ * PDF-отчёта — этап 7.4).
  *
  * При открытии делает **только `GET /issuers/{id}/audit`** — мгновенное чтение
  * кэша `issuer_audits` без запуска Ollama. Генерация (`POST …/audit/generate`)
@@ -9,17 +10,27 @@
  * 1–4 минуты (запас backend — `OLLAMA_TIMEOUT_SEC=420 с`), поэтому клиентского
  * таймаута нет, а интерфейс честно пишет «обычно 1–4 минуты».
  *
+ * Зона «Отчёт для аудита (PDF)» отправляет файл РСБУ/МСФО в
+ * `POST /api/v1/issuers/{id}/audit/upload` (`multipart/form-data`): backend
+ * сохраняет документ в Raw/FileStorage и возвращает свежий кэш (`is_stale`),
+ * не вызывая модель. Запуск/обновление аудита по прикреплённому отчёту —
+ * отдельная кнопка, поэтому загрузка никогда не запускает многоминутную
+ * генерацию неожиданно.
+ *
  * Каждый красный флаг содержит цитату и пометку её сверки на backend
  * (`quote_verified`): «Цитата подтверждена» / «Неточное совпадение». Строка
  * источников показывает загруженные отчёты и статус доступности e-disclosure.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState, type ChangeEvent } from "react";
 import {
   ApiError,
   IssuerAuditUnavailableError,
+  IssuerAuditUploadError,
   fetchIssuerAudit,
   generateIssuerAudit,
+  uploadIssuerAuditReport,
   type AuditRiskLevel,
   type GenerateIssuerAuditOptions,
   type IssuerAuditDetails,
@@ -92,6 +103,10 @@ export function QuoteVerificationBadge({ verified }: { verified: boolean }) {
 function errorMessage(error: unknown): string {
   if (error instanceof IssuerAuditUnavailableError) {
     // Понятное пользователю сообщение приходит с бэкенда (без CLI-команд и кодов).
+    return error.message;
+  }
+  if (error instanceof IssuerAuditUploadError) {
+    // 400/415/422 загрузки: текст уже человекочитаемый (пустой файл, не PDF, лимит).
     return error.message;
   }
   if (error instanceof ApiError) {
@@ -344,6 +359,143 @@ function AuditBody({
   );
 }
 
+/** Предел размера PDF на backend (`services/audit.py::MAX_REPORT_BYTES`). */
+const MAX_REPORT_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Зона загрузки PDF-отчёта (РСБУ/МСФО) в блоке ИИ-аудита.
+ *
+ * Файл уходит в `POST /api/v1/issuers/{id}/audit/upload` (`multipart/form-data`);
+ * модель при загрузке **не вызывается** — документ сохраняется в Raw/FileStorage,
+ * а состояние кэша аудита возвращается свежим. Запуск/обновление аудита по
+ * прикреплённому отчёту — отдельная кнопка (локальная модель, 1–4 минуты).
+ * Проверка типа/размера дублирует backend, чтобы не гонять заведомо битый файл.
+ */
+function UploadReportSection({
+  issuerId,
+  latest,
+  hasReport,
+  busy,
+  uploading,
+  error,
+  onFile,
+  onGenerate,
+}: {
+  issuerId: number;
+  latest: IssuerAuditSourceItem | null;
+  hasReport: boolean;
+  busy: boolean;
+  uploading: boolean;
+  error: string | null;
+  onFile: (file: File) => void;
+  onGenerate: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const shownError = localError ?? error;
+
+  const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    // Сброс значения: повторный выбор того же файла снова вызовет onChange.
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    const looksPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!looksPdf) {
+      setLocalError("Загрузить можно только PDF отчёт (файл .pdf).");
+      return;
+    }
+    if (file.size === 0) {
+      setLocalError("Файл пустой — выберите PDF отчёта.");
+      return;
+    }
+    if (file.size > MAX_REPORT_BYTES) {
+      setLocalError("Файл больше 25 МБ — загрузите отчёт меньшего размера.");
+      return;
+    }
+    setLocalError(null);
+    onFile(file);
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-line bg-surface-muted/60 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="text-[11px] font-semibold tracking-wider text-foreground uppercase">
+            Отчёт для аудита (PDF)
+          </h3>
+          <p className="text-[11px] text-muted">
+            РСБУ/МСФО, до 25 МБ. Документ сохраняется на backend, модель запускается отдельным
+            действием.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={inputRef}
+            id={`audit-report-upload-${issuerId}`}
+            type="file"
+            accept="application/pdf,.pdf"
+            aria-label="Файл PDF отчёта"
+            className="sr-only"
+            onChange={handleFile}
+          />
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            disabled={uploading || busy}
+            aria-busy={uploading}
+            title="Прикрепить PDF годового отчёта (РСБУ/МСФО) к ИИ-аудиту"
+            className={SECONDARY_BUTTON}
+          >
+            {uploading ? "Загружаю…" : "Загрузить PDF отчёта"}
+          </button>
+          {latest ? (
+            <button
+              type="button"
+              onClick={onGenerate}
+              disabled={busy || uploading}
+              title="Запустить или обновить ИИ-аудит по прикреплённому отчёту (локальная модель, 1–4 минуты)"
+              className={PRIMARY_BUTTON}
+            >
+              {hasReport ? "Обновить аудит по отчёту" : "Запустить аудит по отчёту"}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {latest ? (
+        <p className="min-w-0 truncate text-xs text-muted" title={latest.name}>
+          Прикреплённый отчёт:{" "}
+          <span className="font-medium text-foreground">{latest.name}</span>{" "}
+          <span className="tabular">
+            · {AUDIT_SOURCE_KIND_LABELS[latest.kind] ?? latest.kind} · период {latest.period_key}
+          </span>
+        </p>
+      ) : (
+        <p className="text-xs text-muted">
+          PDF отчёта ещё не прикреплён — загрузите РСБУ/МСФО или запустите аудит по выписке ГИР БО.
+        </p>
+      )}
+
+      {uploading ? (
+        <p role="status" className="text-xs text-muted">
+          Загружаю PDF и сохраняю документ…
+        </p>
+      ) : null}
+
+      {shownError ? (
+        <p
+          role="alert"
+          className="rounded border border-risk-high/40 bg-risk-high-bg px-2 py-1 text-xs text-risk-high"
+        >
+          {shownError}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** Клиентский блок ИИ-аудита: чтение кэша + явная генерация. */
 export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
   const queryClient = useQueryClient();
@@ -361,26 +513,48 @@ export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
     },
   });
 
+  // Загрузка PDF-отчёта: backend сохраняет документ и возвращает свежий кэш аудита
+  // (модель при загрузке не вызывается — генерацию запускает отдельная кнопка).
+  const uploadMutation = useMutation({
+    mutationFn: (file: File) => uploadIssuerAuditReport(issuerId, file),
+    onSuccess: (payload) => {
+      queryClient.setQueryData(queryKey, payload);
+    },
+  });
+
   const busy = mutation.isPending;
+  const uploading = uploadMutation.isPending;
   const report = data?.report ?? null;
   const hasReport = data?.status === "ready" && report !== null;
   const missing = data !== undefined && !hasReport;
   const llmPending = mutation.variables?.useLlm !== false;
   const generate = (options: GenerateIssuerAuditOptions) => mutation.mutate(options);
+  const latestSource = data?.sources && data.sources.length > 0 ? data.sources[0] : null;
 
   return (
     <section
       aria-label="ИИ-аудит отчётности эмитента"
-      className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4"
+      className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 shadow-panel"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
+        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">
           ИИ-аудит отчётности эмитента
         </h2>
         <span className="text-xs text-muted">
           разделы: аудит, непрерывность, кредиты, связанные стороны, поручительства
         </span>
       </div>
+
+      <UploadReportSection
+        issuerId={issuerId}
+        latest={latestSource}
+        hasReport={hasReport}
+        busy={busy}
+        uploading={uploading}
+        error={uploadMutation.isError ? errorMessage(uploadMutation.error) : null}
+        onFile={(file) => uploadMutation.mutate(file)}
+        onGenerate={() => generate({ force: true, useLlm: true })}
+      />
 
       {isLoading ? (
         <p className="rounded-md border border-dashed border-line bg-surface-muted px-3 py-4 text-sm text-muted">

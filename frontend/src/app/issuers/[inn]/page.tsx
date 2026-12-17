@@ -114,8 +114,8 @@ export default async function IssuerPage({ params }: PageProps) {
     : undefined;
 
   return (
-    <article className="flex flex-col gap-6">
-      <nav className="text-xs text-muted">
+    <article className="flex min-w-0 flex-col gap-6 overflow-x-hidden">
+      <nav className="flex items-center gap-1 text-xs text-muted">
         <Link href="/" className="hover:text-accent">
           Скринер ЦФА
         </Link>
@@ -125,10 +125,10 @@ export default async function IssuerPage({ params }: PageProps) {
 
       <MarketHeader />
 
-      <header className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+      <header className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold tracking-tight">{issuer.name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">{issuer.name}</h1>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
               <span className="tabular">ИНН {issuer.inn}</span>
               {issuer.ogrn ? <span className="tabular">ОГРН {issuer.ogrn}</span> : null}
@@ -191,22 +191,22 @@ export default async function IssuerPage({ params }: PageProps) {
       <IssuerAuditPanel issuerId={issuer.issuer_id} />
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
+        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">
           Выпуски ЦФА эмитента ({issuer.issues.length})
         </h2>
         <IssuesTable items={issuer.issues} emptyMessage="У эмитента нет выпусков ЦФА в базе." />
       </section>
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
+        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">
           Облигации на Мосбирже — бенчмарк доходности ({issuer.moex_bonds.length})
         </h2>
         {issuer.moex_bonds.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+          <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
             Биржевых облигаций эмитента в базе нет: премия ЦФА к облигациям не рассчитывается.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+          <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
             <table className="w-full min-w-[720px] text-sm">
               <thead className="bg-surface-muted">
                 <tr className="text-left text-xs text-muted uppercase">

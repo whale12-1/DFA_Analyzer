@@ -250,12 +250,30 @@ export const SYNC_SOURCE_LABELS: Record<string, string> = {
   metrics: "Пересчёт метрик",
   ois_tokeon: "ОИС Токеон",
   ois_cfahub: "ОИС ЦФА Хаб",
+  ois_spbexchange: "ОИС СПБ Биржа",
+  ois_vtb: "ОИС ВТБ",
+  ois_vtbcapital: "ОИС ВТБ Капитал Трейдинг",
+  ois_atomyze: "ОИС Атомайз",
+  ois_uralsib: "ОИС Уралсиб",
+  ois_lighthouse: "ОИС Лайтхаус",
+  ois_mrz: "ОИС МРЦ",
+  ois_madrigal: "ОИС Мадригал",
+  ois_sber: "ОИС Сбер",
+  ois_atoken: "ОИС А-Токен",
+  ois_gazprombank: "ОИС Газпромбанк",
+  ois_rostatus: "ОИС РО «СТАТУС»",
+  ois_masterchain: "ОИС Мастерчейн",
+  ois_efbank: "ОИС Еврофинанс Моснарбанк",
+  ois_sputnik: "ОИС Спутник ЦФА",
+  cfarf: "Сверка с цфа.рф",
   moex_issuer_link: "ИНН эмитентов (MOEX)",
   pdf_extraction: "Разбор PDF решений",
   girbo: "БФО ФНС (ГИР БО)",
   egrul: "ЕГРЮЛ (ИНН по ОГРН)",
   ratings_acra: "Рейтинги АКРА",
   ratings_raexpert: "Рейтинги Эксперт РА",
+  "tg:cfa_rf": "Telegram cfa_rf",
+  "web:cbonds": "Веб / Cbonds",
 };
 
 export const EXTRACTION_STATUS_LABELS: Record<string, string> = {
@@ -294,6 +312,7 @@ export function issueStatusLabel(status: string | null | undefined): string | nu
  */
 export const OIS_SHORT_LABELS: Record<string, string> = {
   "Сбер (Цифровые активы)": "Сбер",
+  "Сбер ЦФА": "Сбер ЦФА",
   "А-Токен (Альфа-Банк)": "А-Токен",
   "СПБ Биржа": "СПБ Биржа",
   "ЦФА Хаб": "ЦФА Хаб",
@@ -305,6 +324,42 @@ export const OIS_SHORT_LABELS: Record<string, string> = {
   "Лайтхаус": "Лайтхаус",
   "Мадригал ОИС": "Мадригал",
   "МРЦ": "МРЦ",
+  "Мосбиржа": "Мосбиржа",
+  // Этапы 7.2–7.3: Газпромбанк, РО «СТАТУС», Мастерчейн, Еврофинанс, Спутник ЦФА.
+  "Газпромбанк": "ГПБ",
+  "СТАТУС": "СТАТУС",
+  "РО «СТАТУС»": "СТАТУС",
+  "Мастерчейн": "Мастерчейн",
+  "Еврофинанс Моснарбанк": "Еврофинанс",
+  "Спутник ЦФА": "Спутник",
+  "Спутник": "Спутник",
+  "цфа.рф": "ЦФА.РФ",
+  "ЦФА.РФ": "ЦФА.РФ",
+};
+
+/**
+ * Короткие подписи площадок по слагу коннектора (`ois_slug`, `sync_runs`):
+ * нужны там, где в карточке нет полного имени ОИС (например, ранний анонс).
+ */
+export const OIS_SLUG_LABELS: Record<string, string> = {
+  tokeon: "Токеон",
+  cfahub: "ЦФА Хаб",
+  spbexchange: "СПБ Биржа",
+  vtb: "ВТБ",
+  vtbcapital: "ВТБ Капитал",
+  atomyze: "Атомайз",
+  uralsib: "Уралсиб",
+  lighthouse: "Лайтхаус",
+  mrz: "МРЦ",
+  madrigal: "Мадригал",
+  sber: "Сбер",
+  atoken: "А-Токен",
+  gazprombank: "ГПБ",
+  rostatus: "СТАТУС",
+  masterchain: "Мастерчейн",
+  efbank: "Еврофинанс",
+  sputnik: "Спутник",
+  cfarf: "ЦФА.РФ",
 };
 
 /**
@@ -316,6 +371,14 @@ export function oisShortLabel(name: string | null | undefined): string {
     return "—";
   }
   return OIS_SHORT_LABELS[name] ?? (name.replace(/\s*\(.*\)\s*$/, "").trim() || name);
+}
+
+/** Короткая подпись площадки по слагу (`gazprombank` → `ГПБ`); неизвестный слаг — как есть. */
+export function oisSlugLabel(slug: string | null | undefined): string {
+  if (!slug) {
+    return "—";
+  }
+  return OIS_SLUG_LABELS[slug] ?? slug;
 }
 
 /** Уровень риска ИИ-аудита отчётности (`low` / `medium` / `high` / `unknown`). */
@@ -378,7 +441,7 @@ export const UPCOMING_SOURCE_KIND_LABELS: Record<string, string> = {
   ois: "ОИС",
   telegram: "Telegram",
   rss: "RSS",
-  web: "Web",
+  web: "Веб / Cbonds",
 };
 
 /**

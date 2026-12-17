@@ -25,7 +25,7 @@ export default async function UpcomingPage() {
     initialData = await fetchUpcoming({ limit: UPCOMING_FEED_LIMIT });
   } catch (error) {
     return (
-      <div className="rounded-lg border border-risk-high/40 bg-risk-high-bg p-4 text-sm text-risk-high">
+      <div className="rounded-xl border border-risk-high/40 bg-risk-high-bg p-4 text-sm text-risk-high">
         <p className="font-semibold">API недоступен</p>
         <p className="mt-1">{error instanceof Error ? error.message : "неизвестная ошибка"}</p>
         <p className="mt-2 text-xs">

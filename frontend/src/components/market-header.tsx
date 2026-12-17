@@ -40,10 +40,10 @@ export async function MarketHeader() {
   return (
     <section
       aria-label="Рыночные данные"
-      className="grid gap-3 rounded-lg border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
+      className="grid gap-3 rounded-xl border border-line bg-surface shadow-panel p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
     >
       <div className="flex flex-col gap-0.5">
-        <span className="text-xs tracking-wide text-muted uppercase">Ключевая ставка ЦБ</span>
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">Ключевая ставка ЦБ</span>
         <span className="tabular text-lg font-semibold text-foreground">
           {meta.key_rate ? formatPercent(meta.key_rate.value_percent) : "—"}
         </span>
@@ -53,7 +53,7 @@ export async function MarketHeader() {
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <span className="text-xs tracking-wide text-muted uppercase">Кривая ОФЗ</span>
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">Кривая ОФЗ</span>
         <span className="tabular text-lg font-semibold text-foreground">
           {meta.ofz_curve_points > 0 ? `${meta.ofz_curve_points} точек` : "—"}
         </span>
@@ -63,7 +63,7 @@ export async function MarketHeader() {
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <span className="text-xs tracking-wide text-muted uppercase">БФО ФНС (ГИР БО)</span>
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">БФО ФНС (ГИР БО)</span>
         <span className="tabular text-lg font-semibold text-foreground">
           {meta.issuers_with_financials_count}
         </span>
@@ -78,7 +78,7 @@ export async function MarketHeader() {
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <span className="text-xs tracking-wide text-muted uppercase">Кредитные рейтинги</span>
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">Кредитные рейтинги</span>
         <span className="tabular text-lg font-semibold text-foreground">
           {meta.issuers_with_ratings_count}
         </span>
@@ -112,7 +112,7 @@ export async function MarketHeader() {
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <span className="text-xs tracking-wide text-muted uppercase">Выпуски / эмитенты</span>
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">Выпуски / эмитенты</span>
         <span className="tabular text-lg font-semibold text-foreground">
           {meta.issues_total} / {meta.issuers_total}
         </span>
@@ -124,7 +124,7 @@ export async function MarketHeader() {
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-xs tracking-wide text-muted uppercase">Обновление данных</span>
+        <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">Обновление данных</span>
         {syncs.length === 0 ? (
           <span className="text-xs text-muted">
             Синхронизаций ещё не было: <code className="font-mono">dev.ps1 sync-market</code>

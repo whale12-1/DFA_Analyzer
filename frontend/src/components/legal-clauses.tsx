@@ -48,7 +48,7 @@ export function LegalClauses({
 }) {
   if (clauses.length === 0) {
     return (
-      <p className="rounded-lg border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+      <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
         Юридические оговорки не извлекались: для выпуска нет разобранного PDF решения.
       </p>
     );
@@ -61,7 +61,7 @@ export function LegalClauses({
         return (
           <article
             key={clause.code}
-            className={`flex flex-col gap-2 rounded-lg border p-4 ${style.className}`}
+            className={`flex flex-col gap-2 rounded-xl border p-4 ${style.className}`}
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <h3 className="text-sm font-semibold text-foreground">

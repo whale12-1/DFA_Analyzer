@@ -9,14 +9,17 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
     fetchIssuerAudit: vi.fn(),
     generateIssuerAudit: vi.fn(),
+    uploadIssuerAuditReport: vi.fn(),
   };
 });
 
 import { IssuerAuditPanel } from "@/components/issuer-audit-panel";
 import {
   IssuerAuditUnavailableError,
+  IssuerAuditUploadError,
   fetchIssuerAudit,
   generateIssuerAudit,
+  uploadIssuerAuditReport,
 } from "@/lib/api";
 
 function auditResponse(overrides: Partial<IssuerAuditResponse> = {}): IssuerAuditResponse {
@@ -101,6 +104,7 @@ describe("IssuerAuditPanel: ИИ-аудит отчётности эмитент�
   beforeEach(() => {
     vi.mocked(fetchIssuerAudit).mockReset();
     vi.mocked(generateIssuerAudit).mockReset();
+    vi.mocked(uploadIssuerAuditReport).mockReset();
   });
 
   it("показывает сохранённый аудит из кэша и бейджи цитат", async () => {
@@ -115,7 +119,91 @@ describe("IssuerAuditPanel: ИИ-аудит отчётности эмитент�
     expect(screen.getByText("Цитата подтверждена")).toBeInTheDocument();
     expect(screen.getByText("Неточное совпадение")).toBeInTheDocument();
     expect(screen.getByText(/e-disclosure недоступен: 403/i)).toBeInTheDocument();
-    expect(screen.getByText(/Выписка ГИР БО/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Выписка ГИР БО/i).length).toBeGreaterThan(0);
+  });
+
+  it("показывает зону загрузки PDF и имя прикреплённого отчёта", async () => {
+    vi.mocked(fetchIssuerAudit).mockResolvedValue(auditResponse());
+    renderPanel();
+
+    expect(await screen.findByText(/Прикреплённый отчёт:/)).toBeInTheDocument();
+    expect(screen.getAllByText(/girbo-excerpt-2025\.txt/).length).toBeGreaterThan(0);
+    const input = screen.getByLabelText("Файл PDF отчёта");
+    expect(input).toHaveAttribute("type", "file");
+    expect(input.getAttribute("accept")).toContain("application/pdf");
+    expect(screen.getByRole("button", { name: "Загрузить PDF отчёта" })).toBeInTheDocument();
+    // Кнопка запуска/обновления аудита по отчёту (модель вызывается только по клику).
+    expect(screen.getByRole("button", { name: "Обновить аудит по отчёту" })).toBeInTheDocument();
+  });
+
+  it("загрузка PDF отправляет файл в API и показывает прикреплённый отчёт", async () => {
+    vi.mocked(fetchIssuerAudit).mockResolvedValue(
+      auditResponse({ status: "missing", report: null, cached: false, sources: [] }),
+    );
+    vi.mocked(uploadIssuerAuditReport).mockResolvedValue(
+      auditResponse({
+        status: "missing",
+        report: null,
+        cached: false,
+        sources: [
+          {
+            raw_document_id: 2,
+            kind: "local_pdf",
+            name: "rsbu-2024.pdf",
+            period_key: "2024",
+            doc_hash: "pdf-hash",
+            media_type: "application/pdf",
+            fetched_at: "2026-12-14T10:00:00Z",
+          },
+        ],
+      }),
+    );
+    renderPanel();
+
+    const input = await screen.findByLabelText("Файл PDF отчёта");
+    const file = new File(["%PDF-1.4"], "rsbu-2024.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(uploadIssuerAuditReport).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(uploadIssuerAuditReport).mock.calls[0][0]).toBe(9);
+    expect(vi.mocked(uploadIssuerAuditReport).mock.calls[0][1].name).toBe("rsbu-2024.pdf");
+    expect((await screen.findAllByText(/rsbu-2024\.pdf/)).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Запустить аудит по отчёту" })).toBeInTheDocument();
+  });
+
+  it("не-PDF отклоняется локально, без запроса к API", async () => {
+    vi.mocked(fetchIssuerAudit).mockResolvedValue(auditResponse());
+    renderPanel();
+
+    const input = await screen.findByLabelText("Файл PDF отчёта");
+    const txt = new File(["plain text"], "balance.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [txt] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Загрузить можно только PDF отчёт (файл .pdf).",
+    );
+    expect(uploadIssuerAuditReport).not.toHaveBeenCalled();
+  });
+
+  it("ошибка загрузки 415 с backend показывается понятным текстом", async () => {
+    vi.mocked(fetchIssuerAudit).mockResolvedValue(auditResponse());
+    vi.mocked(uploadIssuerAuditReport).mockRejectedValue(
+      new IssuerAuditUploadError(
+        415,
+        "unsupported_media_type",
+        "Загрузить можно только PDF отчёт (application/pdf, файл .pdf).",
+      ),
+    );
+    renderPanel();
+
+    const input = await screen.findByLabelText("Файл PDF отчёта");
+    const file = new File(["%PDF-1.4"], "rsbu-2024.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Загрузить можно только PDF отчёт (application/pdf, файл .pdf).",
+    );
+    expect(screen.queryByText(/unsupported_media_type/)).not.toBeInTheDocument();
   });
 
   it("при отсутствии аудита кнопка запускает генерацию", async () => {

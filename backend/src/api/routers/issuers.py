@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Final
 
-from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi import APIRouter, File, HTTPException, Path, Query, UploadFile, status
 
 from api.deps import SessionDep, SettingsDep, StorageDep
 from api.schemas.audit import IssuerAuditResponse
@@ -12,9 +12,11 @@ from api.schemas.dossier import IssuerDossierResponse
 from api.schemas.issuers import IssuerCardResponse
 from domain.inn import InvalidInnError, validate_inn
 from services.audit import (
+    MAX_REPORT_BYTES,
     IssuerAuditUnavailableError,
     generate_issuer_audit,
     read_issuer_audit,
+    upload_issuer_report,
 )
 from services.dossier import fetch_issuer_dossier
 from services.issuers import fetch_issuer_card
@@ -25,6 +27,17 @@ from services.presenters import (
 )
 
 router = APIRouter(prefix="/issuers", tags=["issuers"])
+
+#: Content-Type'ы, которые считаются PDF-отчётом (клиенты шлют оба варианта).
+PDF_CONTENT_TYPES: Final = frozenset({"application/pdf", "application/x-pdf"})
+
+
+def _is_pdf_upload(file: UploadFile) -> bool:
+    """Загруженный файл претендует на PDF: по Content-Type или по расширению имени."""
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    if content_type in PDF_CONTENT_TYPES:
+        return True
+    return (file.filename or "").strip().lower().endswith(".pdf")
 
 
 @router.get(
@@ -211,6 +224,104 @@ async def post_issuer_audit_generate(
             raw_document_id=raw_document_id,
             use_llm=use_llm,
             force=force,
+        )
+    except IssuerAuditUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    if view is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Эмитент не найден",
+        )
+    return issuer_audit_response(view)
+
+
+@router.post(
+    "/{issuer_id}/audit/upload",
+    response_model=IssuerAuditResponse,
+    summary="Загрузить PDF отчёта эмитента для ИИ-аудита",
+    description=(
+        "Принимает `multipart/form-data` с полем `file` — PDF годового отчёта "
+        "(РСБУ/МСФО, до 25 МБ). Документ сохраняется в `FileStorage` и контур Raw "
+        "(`raw_documents`, source `issuer_report`, kind `local_pdf`) идемпотентно "
+        "по SHA-256: повторная загрузка того же файла не создаёт дублей. Модель "
+        "при загрузке **не вызывается** — возвращается свежее состояние кэша "
+        "аудита (`sources[]` с новым документом, `is_stale=true`, если сохранённый "
+        "аудит построен по другому файлу); генерацию запускает `POST "
+        "/api/v1/issuers/{issuer_id}/audit/generate`. Ошибки: 400 — пустой файл, "
+        "415 — не PDF, 422 — файл больше лимита или без сигнатуры `%PDF-`, "
+        "404 — эмитент не найден."
+    ),
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"description": "Пустой файл отчёта"},
+        status.HTTP_404_NOT_FOUND: {"description": "Эмитент не найден"},
+        status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: {"description": "Файл не является PDF"},
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": "Файл превышает лимит или не является PDF; `detail` — код и пояснение"
+        },
+    },
+)
+async def post_issuer_audit_upload(
+    session: SessionDep,
+    storage: StorageDep,
+    issuer_id: Annotated[int, Path(ge=1, description="Идентификатор эмитента в DFA Analyzer")],
+    file: Annotated[
+        UploadFile,
+        File(description="PDF отчёта эмитента (РСБУ/МСФО), не больше 25 МБ"),
+    ],
+    period_key: Annotated[
+        str | None,
+        Query(
+            pattern=r"^\d{4}$",
+            description="Отчётный период (YYYY); по умолчанию год из имени файла или текущий год",
+        ),
+    ] = None,
+) -> IssuerAuditResponse:
+    """Сохранить PDF отчёта и вернуть обновлённое состояние ИИ-аудита."""
+    if not _is_pdf_upload(file):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail={
+                "code": "unsupported_media_type",
+                "message": "Загрузить можно только PDF отчёт (application/pdf, файл .pdf).",
+            },
+        )
+    content = await file.read(MAX_REPORT_BYTES + 1)
+    await file.close()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "empty_report", "message": "Файл пустой — выберите PDF отчёта."},
+        )
+    if len(content) > MAX_REPORT_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "report_too_large",
+                "message": (
+                    f"Файл больше лимита {MAX_REPORT_BYTES // (1024 * 1024)} МБ — "
+                    "загрузите отчёт меньшего размера."
+                ),
+            },
+        )
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "invalid_pdf",
+                "message": "Файл не является PDF (нет сигнатуры %PDF-).",
+            },
+        )
+    try:
+        view = await upload_issuer_report(
+            session,
+            storage,
+            issuer_id,
+            content=content,
+            file_name=file.filename or "",
+            period_key=period_key,
         )
     except IssuerAuditUnavailableError as exc:
         raise HTTPException(

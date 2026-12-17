@@ -27,6 +27,7 @@ HTTP-специфика (404/422) живёт в роутере: сервис в�
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -41,7 +42,7 @@ from sqlalchemy.orm import selectinload
 
 from core.config import Settings
 from core.storage import FileStorage, StorageError, make_binary_storage_key
-from core.time import now_utc
+from core.time import moscow_today, now_utc
 from db.models.audit import IssuerAudit
 from db.models.issuer import Issuer
 from db.models.raw import RawDocument
@@ -73,6 +74,9 @@ __all__ = [
     "FALLBACK_AUDIT_MODEL_NAME",
     "GIRBO_EXCERPT_KIND",
     "ISSUER_REPORT_SOURCE",
+    "LOCAL_PDF_KIND",
+    "MAX_REPORT_BYTES",
+    "PDF_MEDIA_TYPE",
     "IssuerAuditError",
     "IssuerAuditResult",
     "IssuerAuditUnavailableError",
@@ -87,12 +91,15 @@ __all__ = [
     "list_issuer_report_documents",
     "load_latest_report_document",
     "read_issuer_audit",
+    "upload_issuer_report",
 ]
 
 #: Источник снимка отчёта эмитента в `raw_documents.source`.
 ISSUER_REPORT_SOURCE: Final = "issuer_report"
 #: Тип источника «выписка из БФО ГИР БО» в `raw_documents.raw_payload.report_kind`.
 GIRBO_EXCERPT_KIND: Final = "girbo_excerpt"
+#: Тип источника «PDF отчёта, загруженный пользователем через UI/API».
+LOCAL_PDF_KIND: Final = "local_pdf"
 #: Источник проверки e-disclosure (совпадает с `ingestion.disclosure.SOURCE_EDISCLOSURE_SEARCH`).
 EDISCLOSURE_SOURCE: Final = "edisclosure_search"
 #: Имя детерминированного генератора аудита.
@@ -709,6 +716,71 @@ async def read_issuer_audit(session: AsyncSession, issuer_id: int) -> IssuerAudi
     issuer = await _load_issuer(session, issuer_id)
     if issuer is None:
         return None
+    return await _view_for_issuer(session, issuer)
+
+
+_UPLOAD_YEAR_RE: Final = re.compile(r"(?:19|20)\d{2}")
+
+
+def _upload_period_key(file_name: str | None, period_key: str | None) -> str:
+    """Отчётный период загруженного файла: явный, год из имени файла или текущий (МСК)."""
+    if period_key:
+        return period_key
+    if file_name:
+        match = _UPLOAD_YEAR_RE.search(file_name)
+        if match is not None:
+            return match.group(0)
+    return str(moscow_today().year)
+
+
+async def upload_issuer_report(
+    session: AsyncSession,
+    storage: FileStorage,
+    issuer_id: int,
+    *,
+    content: bytes,
+    file_name: str,
+    period_key: str | None = None,
+    max_bytes: int = MAX_REPORT_BYTES,
+) -> IssuerAuditView | None:
+    """Загрузить PDF отчёта эмитента для ИИ-аудита (``None`` — эмитент не найден).
+
+    Документ сохраняется в `FileStorage` и контур Raw (`raw_documents`, source
+    ``issuer_report``, kind ``local_pdf``) идемпотентно по SHA-256: повторная
+    загрузка того же файла не создаёт дублей. Генерация аудита здесь **не**
+    запускается (модель вызывается только явным действием
+    `POST /api/v1/issuers/{issuer_id}/audit/generate`): возвращается свежее
+    состояние кэша, где `is_stale=true` означает, что сохранённый аудит построен
+    по другому документу и его нужно перегенерировать.
+
+    Ошибки данных (пустой файл, превышение лимита, не PDF) поднимаются как
+    :class:`IssuerAuditUnavailableError` с машинным кодом — HTTP-статус (400/415/422)
+    выбирает роутер.
+    """
+    issuer = await _load_issuer(session, issuer_id)
+    if issuer is None:
+        return None
+    period = _upload_period_key(file_name, period_key)
+    document = await ingest_issuer_report(
+        session,
+        storage,
+        issuer,
+        content=content,
+        file_name=file_name or f"report-{period}.pdf",
+        kind=LOCAL_PDF_KIND,
+        period_key=period,
+        media_type=PDF_MEDIA_TYPE,
+        max_bytes=max_bytes,
+    )
+    await session.commit()
+    logger.info(
+        "issuer_report_uploaded",
+        issuer_id=issuer.id,
+        inn=issuer.inn,
+        period=document.period_key,
+        bytes=len(content),
+        sha256=document.doc_hash[:12],
+    )
     return await _view_for_issuer(session, issuer)
 
 

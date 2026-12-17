@@ -184,13 +184,13 @@ const syncOk: UpcomingSyncResponse = {
   generated_at: "2026-12-14T09:00:00Z",
 };
 
-function renderRadar() {
+function renderRadar(response: UpcomingResponse = initialResponse) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <UpcomingRadar initialData={initialResponse} />
+      <UpcomingRadar initialData={response} />
     </QueryClientProvider>,
   );
 }
@@ -315,6 +315,69 @@ describe("UpcomingRadar: лента скорых размещений", () => {
       expect(allCalls().some((query) => query.ois === "tokeon")).toBe(true);
     });
     expect(screen.getByRole("option", { name: "Токеон" })).toBeInTheDocument();
+  });
+
+  it("фильтр источника «Веб / Cbonds» уходит в API как source_kind=web", async () => {
+    renderRadar();
+
+    const sourceGroup = screen.getByRole("group", { name: "Источник анонсов" });
+    fireEvent.click(within(sourceGroup).getByRole("button", { name: "Веб / Cbonds" }));
+
+    await waitFor(() => {
+      expect(allCalls().some((query) => query.sourceKind === "web")).toBe(true);
+    });
+    expect(within(sourceGroup).getByRole("button", { name: "Веб / Cbonds" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("карточка веб-анонса (Cbonds) и новой площадки подписана коротким бейджем", () => {
+    const webResponse: UpcomingResponse = {
+      ...initialResponse,
+      items: [
+        item({
+          stage: "early_announcement",
+          source_kind: "web",
+          source_name: "web:cbonds",
+          source_url: "https://cbonds.ru/event/1",
+          title: "Крупный эмитент анонсировал выпуск ЦФА",
+          issue_id: null,
+          ois_slug: null,
+          ois_name: null,
+          issuer: noIssuer,
+          announcement_id: 91,
+          external_id: "web-91",
+        }),
+        item({
+          stage: "scheduled",
+          source_kind: "ois",
+          source_name: "Газпромбанк",
+          source_url: "https://gazprombank.example/issue/1",
+          title: "ГПБ-01-2026",
+          issuer: noIssuer,
+          ois_slug: "gazprombank",
+          ois_name: "Газпромбанк",
+          issue_id: 777,
+          external_id: "GPB-1",
+          announcement_links: [],
+        }),
+      ],
+      counts: { total: 2, open_book: 0, scheduled: 1, early_announcement: 1 },
+    };
+    renderRadar(webResponse);
+
+    // Бейдж-тип источника на карточке веб-анонса и отдельная опция фильтра.
+    expect(screen.getAllByText("Веб / Cbonds").length).toBeGreaterThanOrEqual(2);
+    // Короткий бейдж новой площадки Газпромбанка (и в карточке, и в фильтре ОИС).
+    expect(screen.getAllByText("ГПБ").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("option", { name: "ГПБ" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Источник web:cbonds/i })).toHaveAttribute(
+      "href",
+      "https://cbonds.ru/event/1",
+    );
+    const sourceGroup = screen.getByRole("group", { name: "Источник анонсов" });
+    expect(within(sourceGroup).getByRole("button", { name: "Веб / Cbonds" })).toBeInTheDocument();
   });
 
   it("кнопка «Обновить радар» вызывает POST /upcoming/sync и перечитывает ленту", async () => {

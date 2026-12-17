@@ -284,6 +284,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/issuers/{issuer_id}/audit/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Загрузить PDF отчёта эмитента для ИИ-аудита
+         * @description Принимает `multipart/form-data` с полем `file` — PDF годового отчёта (РСБУ/МСФО, до 25 МБ). Документ сохраняется в `FileStorage` и контур Raw (`raw_documents`, source `issuer_report`, kind `local_pdf`) идемпотентно по SHA-256: повторная загрузка того же файла не создаёт дублей. Модель при загрузке **не вызывается** — возвращается свежее состояние кэша аудита (`sources[]` с новым документом, `is_stale=true`, если сохранённый аудит построен по другому файлу); генерацию запускает `POST /api/v1/issuers/{issuer_id}/audit/generate`. Ошибки: 400 — пустой файл, 415 — не PDF, 422 — файл больше лимита или без сигнатуры `%PDF-`, 404 — эмитент не найден.
+         */
+        post: operations["post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta/filters": {
         parameters: {
             query?: never;
@@ -351,6 +371,15 @@ export interface components {
          * @enum {string}
          */
         AnnouncementStage: "open_book" | "scheduled" | "early_announcement" | "confirmed_by_ois" | "expired";
+        /** Body_post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post */
+        Body_post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post: {
+            /**
+             * File
+             * Format: binary
+             * @description PDF отчёта эмитента (РСБУ/МСФО), не больше 25 МБ
+             */
+            file: string;
+        };
         /**
          * ComponentHealth
          * @description Состояние отдельной зависимости.
@@ -2552,7 +2581,7 @@ export interface components {
             stage: components["schemas"]["AnnouncementStage"];
             /**
              * Source Kind
-             * @description Источник карточки: ois — каталог площадки, telegram/rss — ранний анонс
+             * @description Источник карточки: ois — каталог площадки, telegram/rss/web — ранний анонс
              * @enum {string}
              */
             source_kind: "ois" | "telegram" | "rss" | "web";
@@ -2694,7 +2723,7 @@ export interface components {
         UpcomingSourceStatusSchema: {
             /**
              * Source Kind
-             * @description telegram / rss
+             * @description telegram / rss / web
              */
             source_kind: string;
             /**
@@ -3139,8 +3168,8 @@ export interface operations {
             query?: {
                 /** @description Стадия: all / open_book / scheduled / early_announcement */
                 stage?: "all" | "open_book" | "scheduled" | "early_announcement";
-                /** @description Источник: all / ois (каталог ОИС) / telegram / rss */
-                source_kind?: "all" | "ois" | "telegram" | "rss";
+                /** @description Источник: all / ois (каталог ОИС) / telegram / rss / web */
+                source_kind?: "all" | "ois" | "telegram" | "rss" | "web";
                 /** @description Площадка ОИС: слаг (`tokeon`) или имя (`Токеон`) */
                 ois?: string | null;
                 /** @description true — только доступные неквалифицированным инвесторам */
@@ -3373,6 +3402,64 @@ export interface operations {
                 content?: never;
             };
             /** @description Данных для аудита недостаточно; `detail` содержит код и пояснение */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post: {
+        parameters: {
+            query?: {
+                /** @description Отчётный период (YYYY); по умолчанию год из имени файла или текущий год */
+                period_key?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Идентификатор эмитента в DFA Analyzer */
+                issuer_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_post_issuer_audit_upload_api_v1_issuers__issuer_id__audit_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuerAuditResponse"];
+                };
+            };
+            /** @description Пустой файл отчёта */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Эмитент не найден */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Файл не является PDF */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Файл превышает лимит или не является PDF; `detail` — код и пояснение */
             422: {
                 headers: {
                     [name: string]: unknown;

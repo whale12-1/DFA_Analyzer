@@ -511,6 +511,82 @@ export async function generateIssuerAudit(
 }
 
 /**
+ * Ошибка загрузки PDF-отчёта эмитента (`POST /api/v1/issuers/{id}/audit/upload`).
+ * `400` — пустой файл, `415` — не PDF, `422` — превышен лимит или файл без
+ * сигнатуры `%PDF-`. Текст сообщения приходит с backend уже понятным
+ * пользователю; `code` — машинный код для тестов и логов.
+ */
+export class IssuerAuditUploadError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "IssuerAuditUploadError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Разобрать ответ загрузки не-2xx в {@link IssuerAuditUploadError} с внятным текстом. */
+async function auditUploadError(response: Response): Promise<IssuerAuditUploadError> {
+  const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+  const detail = payload?.detail;
+  const record =
+    typeof detail === "object" && detail !== null ? (detail as Record<string, unknown>) : null;
+  const fallbackByStatus: Record<number, string> = {
+    400: "Файл пустой — выберите PDF отчёта.",
+    404: "Эмитент не найден.",
+    415: "Загрузить можно только PDF отчёт (файл .pdf).",
+    422: "Не удалось принять PDF отчёта: проверьте файл и попробуйте ещё раз.",
+  };
+  const fallback =
+    fallbackByStatus[response.status] ??
+    (response.status >= 500
+      ? `Сервер не смог обработать загрузку (HTTP ${response.status}). Попробуйте позже.`
+      : `Загрузка отчёта завершилась с кодом ${response.status}.`);
+  return new IssuerAuditUploadError(
+    response.status,
+    typeof record?.code === "string" ? record.code : "upload_failed",
+    typeof record?.message === "string" && record.message ? record.message : fallback,
+  );
+}
+
+/**
+ * Загрузить PDF отчёта (РСБУ/МСФО) для ИИ-аудита эмитента
+ * (`POST /api/v1/issuers/{id}/audit/upload`, `multipart/form-data`, поле `file`).
+ *
+ * Модель при загрузке не вызывается: backend сохраняет документ в Raw/FileStorage
+ * и возвращает свежее состояние кэша аудита (`sources[]`, `is_stale`). Генерацию
+ * запускает отдельное действие `generateIssuerAudit(..., { force: true })`.
+ * `Content-Type` не задаётся вручную — браузер сам проставляет boundary.
+ */
+export async function uploadIssuerAuditReport(
+  issuerId: number,
+  file: File,
+  periodKey?: string,
+): Promise<IssuerAuditResponse> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const search = new URLSearchParams();
+  if (periodKey) {
+    search.set("period_key", periodKey);
+  }
+  const queryString = search.toString();
+  const path = `/api/v1/issuers/${issuerId}/audit/upload${queryString ? `?${queryString}` : ""}`;
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    method: "POST",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    body: form,
+  });
+  if (response.ok) {
+    return (await response.json()) as IssuerAuditResponse;
+  }
+  throw await auditUploadError(response);
+}
+
+/**
  * Прямая ссылка на PDF «Решение о выпуске» (эндпоинт API отдаёт
  * `application/pdf` с `Content-Disposition: inline`). Ссылка открывается в новой
  * вкладке браузера, поэтому используется публичный адрес API.

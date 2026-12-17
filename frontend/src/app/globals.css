@@ -1,46 +1,32 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
-   Дизайн-токены DFA Analyzer.
-   Палитра нейтральная (финансовая аналитика), цвет используется только для
-   смысловых акцентов: уровень риска и премия к облигации.
+   Дизайн-токены DFA Analyzer — «собранный финтех-терминал».
+
+   Глубокая графитовая палитра, тонкие hairline-границы и спокойный
+   бирюзово-изумрудный акцент. Цвет используется только для смысловых
+   акцентов: уровень риска, премия к облигациям, срочность сборов заявок.
    --------------------------------------------------------------------------- */
 :root {
-  --background: #f8fafc;
-  --surface: #ffffff;
-  --surface-muted: #f1f5f9;
-  --foreground: #0f172a;
-  --muted-foreground: #64748b;
-  --border: #e2e8f0;
-  --accent: #1d4ed8;
-  --risk-low: #047857;
-  --risk-low-bg: #ecfdf5;
-  --risk-medium: #b45309;
-  --risk-medium-bg: #fffbeb;
-  --risk-high: #b91c1c;
-  --risk-high-bg: #fef2f2;
-  --premium-positive: #047857;
-  --premium-critical: #b91c1c;
-}
+  color-scheme: dark;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0b1120;
-    --surface: #111827;
-    --surface-muted: #1f2937;
-    --foreground: #e5e7eb;
-    --muted-foreground: #9ca3af;
-    --border: #1f2937;
-    --accent: #60a5fa;
-    --risk-low: #34d399;
-    --risk-low-bg: #052e26;
-    --risk-medium: #fbbf24;
-    --risk-medium-bg: #2b1f04;
-    --risk-high: #f87171;
-    --risk-high-bg: #2a0c0c;
-    --premium-positive: #34d399;
-    --premium-critical: #f87171;
-  }
+  --background: #080d12;
+  --surface: #0e161e;
+  --surface-muted: #151f29;
+  --foreground: #e6eef5;
+  --muted-foreground: #8ea0b3;
+  --border: #1d2a37;
+  --border-strong: #2a3a4b;
+  --accent: #2fa391;
+  --risk-low: #4cc79a;
+  --risk-low-bg: #0f2a22;
+  --risk-medium: #d9aa4c;
+  --risk-medium-bg: #2b2315;
+  --risk-high: #e1797b;
+  --risk-high-bg: #2c1719;
+  --premium-positive: #4cc79a;
+  --premium-critical: #e1797b;
+  --panel-shadow: 0 1px 0 0 rgb(255 255 255 / 0.02), 0 12px 28px -18px rgb(0 0 0 / 0.75);
 }
 
 @theme inline {
@@ -50,6 +36,7 @@
   --color-foreground: var(--foreground);
   --color-muted: var(--muted-foreground);
   --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
   --color-accent: var(--accent);
   --color-risk-low: var(--risk-low);
   --color-risk-low-bg: var(--risk-low-bg);
@@ -59,18 +46,63 @@
   --color-risk-high-bg: var(--risk-high-bg);
   --color-premium-positive: var(--premium-positive);
   --color-premium-critical: var(--premium-critical);
+  --shadow-panel: var(--panel-shadow);
+}
+
+html {
+  background: var(--background);
 }
 
 body {
-  background: var(--background);
+  background:
+    radial-gradient(900px 420px at 50% -180px, rgb(47 163 145 / 0.07), transparent 70%),
+    var(--background);
   color: var(--foreground);
   font-family:
     "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Noto Sans",
     sans-serif;
   font-variant-numeric: tabular-nums;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgb(47 163 145 / 0.35);
+  color: var(--foreground);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 0.75;
 }
 
 /* Табличные числа выравниваются по правому краю и не «пляшут» при сортировке */
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Поверхность панели: тонкая граница, мягкая тень и чуть более светлая
+ * подложка, чтобы блоки читались как отдельные плоскости терминала.
+ */
+.panel {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--panel-shadow);
+}
+
+.panel-interactive {
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.panel-interactive:hover {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
+  background: color-mix(in oklab, var(--surface) 88%, var(--surface-muted));
 }

@@ -287,9 +287,9 @@ export function Screener({
   };
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex min-w-0 flex-col gap-5 overflow-x-hidden">
       <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold tracking-tight">Скринер ЦФА</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Скринер ЦФА</h1>
         <p className="max-w-3xl text-sm text-muted">
           Эффективная доходность (XIRR) и спреды считаются на backend в Decimal: до и
           после НДФЛ, G-spread к кривой ОФЗ и премия к облигации того же эмитента на
@@ -299,7 +299,7 @@ export function Screener({
       </div>
 
       {/* Жизненный цикл + быстрые действия */}
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3">
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
         <div className="flex flex-col gap-1 text-xs text-muted">
           Жизненный цикл
           <div
@@ -374,7 +374,7 @@ export function Screener({
       </div>
 
       {/* Основные фильтры */}
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-3">
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
         <div className="flex flex-col gap-1 text-xs text-muted">
           Данные
           <div
@@ -476,7 +476,7 @@ export function Screener({
 
       {/* Сворачиваемая панель дат */}
       {datesOpen ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-3">
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="flex flex-col gap-1 text-xs text-muted">
               Размещение с
@@ -539,7 +539,7 @@ export function Screener({
       ) : null}
 
       {isError ? (
-        <div className="rounded-lg border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high">
+        <div className="rounded-xl border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high">
           Не удалось загрузить выпуски: {error instanceof Error ? error.message : "неизвестная ошибка"}
           <button
             type="button"
