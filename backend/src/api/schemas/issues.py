@@ -13,6 +13,8 @@ from domain.types import (
     CouponType,
     ExtractionStatus,
     FlowType,
+    KeyRateSource,
+    MetricsSkipReason,
     PremiumClass,
     RiskLevel,
     ValidationStatus,
@@ -111,6 +113,21 @@ class IssueListItem(ApiModel):
     spread_to_ofz_bps: str | None = Field(
         default=None, description="G-spread ЦФА к кривой ОФЗ, базисные пункты"
     )
+    ofz_curve_clamped: bool | None = Field(
+        default=None,
+        description=(
+            "true — срок выпуска вне диапазона теноров кривой ОФЗ: доходность "
+            "взята по краю кривой, G-spread приблизительный (не точный)"
+        ),
+    )
+    metrics_skip_reason: MetricsSkipReason | None = Field(
+        default=None,
+        description=(
+            "Причина, по которой метрики не рассчитаны/неполны: needs_extraction, "
+            "needs_review, failed, incomplete_data, calculation_error, matured, "
+            "missing_ofz_curve, missing_benchmark; null — метрики полные"
+        ),
+    )
     premium_class: PremiumClass | None = Field(
         default=None, description="Класс премии для подсветки в UI"
     )
@@ -183,11 +200,42 @@ class IssueMetricsSchema(ApiModel):
     cbr_key_rate_used: str | None = Field(
         default=None, description="Ключевая ставка ЦБ, применённая к флоатеру, %"
     )
+    key_rate_source: KeyRateSource | None = Field(
+        default=None,
+        description=(
+            "Источник ключевой ставки флоатера: cbr — ставка ЦБ, "
+            "assumed — допущение выпуска, missing — ставки нет"
+        ),
+    )
     benchmark_secid: str | None = Field(default=None, description="Облигация-бенчмарк MOEX")
     benchmark_ytm: str | None = Field(default=None, description="YTM бенчмарка, %")
     spread_to_moex_bps: str | None = Field(default=None, description="Премия к бенчмарку, б.п.")
     ofz_benchmark_ytm: str | None = Field(default=None, description="Доходность ОФЗ, %")
     spread_to_ofz_bps: str | None = Field(default=None, description="G-spread к ОФЗ, б.п.")
+    ofz_curve_clamped: bool | None = Field(
+        default=None,
+        description=(
+            "true — срок выпуска вне диапазона теноров кривой ОФЗ: доходность "
+            "взята по краю кривой, G-spread приблизительный"
+        ),
+    )
+    ofz_curve_date: date | None = Field(
+        default=None, description="Дата кривой ОФЗ, по которой посчитан G-spread"
+    )
+    rates_as_of: date | None = Field(
+        default=None,
+        description=(
+            "Дата, на которую сопоставлены рыночные ориентиры: as_of расчёта "
+            "или дата размещения для ещё не размещённого выпуска"
+        ),
+    )
+    metrics_skip_reason: MetricsSkipReason | None = Field(
+        default=None,
+        description=(
+            "Причина отсутствия/неполноты метрик (needs_extraction, needs_review, "
+            "incomplete_data, matured, missing_ofz_curve, missing_benchmark и др.)"
+        ),
+    )
     premium_class: PremiumClass | None = None
     computed_at: datetime | None = Field(default=None, description="Момент расчёта метрик (UTC)")
 

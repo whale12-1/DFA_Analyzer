@@ -5,12 +5,15 @@
 
 1. читает эмитентов вместе с их биржевыми облигациями (сеть не используется —
    `sync-market` уже обновил `moex_bonds` и кривую ОФЗ);
-2. считает медианный спред доходности бумаг эмитента к ОФЗ сопоставимого срока;
+2. считает медианный спред доходности бумаг эмитента к ОФЗ сопоставимого срока
+   (только торгуемые бумаги с реальными сделками и правдоподобной YTM);
 3. идемпотентно материализует результат в `issuers.moex_bond_gspread_bps`
-   (источник для скоринга рисков и симуляции Монте-Карло).
+   (+ `moex_bond_count`, `moex_bond_gspread_clamped`, `moex_bond_updated_at`) —
+   источник для скоринга рисков и симуляции Монте-Карло.
 
 Если у эмитента нет сопоставимых торгуемых бумаг, рыночная оценка сбрасывается
-в ``NULL``: устаревший спред не должен влиять на риск.
+в ``NULL``: устаревший спред не должен влиять на риск. Флаг ``clamped``
+показывает, что срок бумаги упирается в край кривой ОФЗ и спред приблизительный.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ class IssuerGSpreadReport:
     issuers_updated: int
     bonds_used: int
     curve_date: date | None
+    issuers_clamped: int = 0
 
     def as_lines(self) -> list[str]:
         """Человекочитаемый отчёт для консоли."""
@@ -57,7 +61,11 @@ class IssuerGSpreadReport:
                 f"спред рассчитан у {self.issuers_with_gspread}, "
                 f"обновлено {self.issuers_updated}"
             ),
-            (f"кривая ОФЗ: {self.curve_date or 'нет данных'}, бумаг в медиане: {self.bonds_used}"),
+            (
+                f"кривая ОФЗ: {self.curve_date or 'нет данных'}, "
+                f"бумаг в медиане: {self.bonds_used}, "
+                f"с клэмпингом края кривой: {self.issuers_clamped}"
+            ),
         ]
 
 
@@ -70,6 +78,8 @@ def bond_candidate(bond: MoexBond) -> BondCandidate:
         maturity_date=bond.maturity_date,
         liquidity_tier=bond.liquidity_tier,
         is_traded=bond.is_traded,
+        num_trades=bond.num_trades,
+        turnover_rub=bond.turnover_rub,
     )
 
 
@@ -78,18 +88,21 @@ def _apply_gspread(
     *,
     gspread_bps: Decimal | None,
     bond_count: int | None,
+    clamped: bool | None,
     computed_at: datetime | None,
 ) -> bool:
     """Записать рыночный спред в эмитента; ``True`` — если что-то изменилось."""
     changed = (
         issuer.moex_bond_gspread_bps != gspread_bps
         or issuer.moex_bond_count != bond_count
+        or issuer.moex_bond_gspread_clamped != clamped
         or issuer.moex_bond_updated_at != computed_at
     )
     if not changed:
         return False
     issuer.moex_bond_gspread_bps = gspread_bps
     issuer.moex_bond_count = bond_count
+    issuer.moex_bond_gspread_clamped = clamped
     issuer.moex_bond_updated_at = computed_at
     return True
 
@@ -108,10 +121,17 @@ async def recompute_issuer_gspreads(
     with_gspread = 0
     updated = 0
     bonds_used = 0
+    clamped_issuers = 0
 
     for issuer in issuers:
         if not issuer.moex_bonds:
-            if _apply_gspread(issuer, gspread_bps=None, bond_count=None, computed_at=None):
+            if _apply_gspread(
+                issuer,
+                gspread_bps=None,
+                bond_count=None,
+                clamped=None,
+                computed_at=None,
+            ):
                 updated += 1
             continue
         with_bonds += 1
@@ -119,17 +139,27 @@ async def recompute_issuer_gspreads(
             [bond_candidate(bond) for bond in issuer.moex_bonds],
             context.ofz_curve,
             as_of=today,
+            key_rate_percent=context.key_rate_percent,
         )
         if result is None:
-            if _apply_gspread(issuer, gspread_bps=None, bond_count=None, computed_at=None):
+            if _apply_gspread(
+                issuer,
+                gspread_bps=None,
+                bond_count=None,
+                clamped=None,
+                computed_at=None,
+            ):
                 updated += 1
             continue
         with_gspread += 1
         bonds_used += result.bond_count
+        if result.clamped:
+            clamped_issuers += 1
         if _apply_gspread(
             issuer,
             gspread_bps=result.gspread_bps,
             bond_count=result.bond_count,
+            clamped=result.clamped,
             computed_at=computed_at,
         ):
             updated += 1
@@ -143,6 +173,7 @@ async def recompute_issuer_gspreads(
         issuers_updated=updated,
         bonds_used=bonds_used,
         curve_date=context.curve_date,
+        issuers_clamped=clamped_issuers,
     )
     logger.info(
         "issuer_gspreads_recomputed",
@@ -152,6 +183,7 @@ async def recompute_issuer_gspreads(
         with_gspread=report.issuers_with_gspread,
         updated=report.issuers_updated,
         bonds_used=report.bonds_used,
+        issuers_clamped=report.issuers_clamped,
         curve_date=str(report.curve_date),
     )
     return report

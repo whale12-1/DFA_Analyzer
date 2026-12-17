@@ -2950,6 +2950,29 @@
             "title": "Spread To Ofz Bps",
             "description": "G-spread ЦФА к кривой ОФЗ, базисные пункты"
           },
+          "ofz_curve_clamped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofz Curve Clamped",
+            "description": "true — срок выпуска вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный (не точный)"
+          },
+          "metrics_skip_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsSkipReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Причина, по которой метрики не рассчитаны/неполны: needs_extraction, needs_review, failed, incomplete_data, calculation_error, matured, missing_ofz_curve, missing_benchmark; null — метрики полные"
+          },
           "premium_class": {
             "anyOf": [
               {
@@ -3083,6 +3106,17 @@
             "title": "Cbr Key Rate Used",
             "description": "Ключевая ставка ЦБ, применённая к флоатеру, %"
           },
+          "key_rate_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeyRateSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Источник ключевой ставки флоатера: cbr — ставка ЦБ, assumed — допущение выпуска, missing — ставки нет"
+          },
           "benchmark_secid": {
             "anyOf": [
               {
@@ -3142,6 +3176,55 @@
             ],
             "title": "Spread To Ofz Bps",
             "description": "G-spread к ОФЗ, б.п."
+          },
+          "ofz_curve_clamped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofz Curve Clamped",
+            "description": "true — срок выпуска вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный"
+          },
+          "ofz_curve_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ofz Curve Date",
+            "description": "Дата кривой ОФЗ, по которой посчитан G-spread"
+          },
+          "rates_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rates As Of",
+            "description": "Дата, на которую сопоставлены рыночные ориентиры: as_of расчёта или дата размещения для ещё не размещённого выпуска"
+          },
+          "metrics_skip_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricsSkipReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Причина отсутствия/неполноты метрик (needs_extraction, needs_review, incomplete_data, matured, missing_ofz_curve, missing_benchmark и др.)"
           },
           "premium_class": {
             "anyOf": [
@@ -4165,6 +4248,18 @@
             "title": "Moex Bond Count",
             "description": "Сколько облигаций участвовало в расчёте медианного спреда"
           },
+          "moex_bond_gspread_clamped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moex Bond Gspread Clamped",
+            "description": "true — срок бумаги вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный"
+          },
           "moex_bond_updated_at": {
             "anyOf": [
               {
@@ -4968,6 +5063,16 @@
         "title": "KeyRateSchema",
         "description": "Действующая ключевая ставка Банка России."
       },
+      "KeyRateSource": {
+        "type": "string",
+        "enum": [
+          "cbr",
+          "assumed",
+          "missing"
+        ],
+        "title": "KeyRateSource",
+        "description": "Источник ключевой ставки, применённой к купонам флоатера.\n\n``cbr`` — живая ставка ЦБ РФ (`cbr_key_rates`); ``assumed`` — допущение\nвыпуска (`dfa_issues.assumed_key_rate`, график из PDF); ``missing`` — ставки\nнет, купоны не пересчитывались (использован сохранённый график как есть)."
+      },
       "LegalClauseItem": {
         "properties": {
           "code": {
@@ -5187,6 +5292,21 @@
         ],
         "title": "MarketMetaResponse",
         "description": "Рыночная шапка: ставка ЦБ, кривая ОФЗ, статусы источников и объёмы базы."
+      },
+      "MetricsSkipReason": {
+        "type": "string",
+        "enum": [
+          "needs_extraction",
+          "needs_review",
+          "failed",
+          "incomplete_data",
+          "calculation_error",
+          "matured",
+          "missing_ofz_curve",
+          "missing_benchmark"
+        ],
+        "title": "MetricsSkipReason",
+        "description": "Причина, по которой материализованные метрики выпуска не рассчитаны.\n\n``needs_extraction`` / ``needs_review`` / ``failed`` — статус полноты данных\nвыпуска; ``incomplete_data`` — не хватает параметров/графика выплат;\n``calculation_error`` — доменная ошибка расчёта (битая запись не роняет\nпересчёт рынка); ``matured`` — выпуск погашен, рыночные спреды на текущую\nдату не считаются (XIRR остаётся историческим); ``missing_ofz_curve`` — нет\nкривой ОФЗ; ``missing_benchmark`` — нет валидного торгуемого бенчмарка MOEX."
       },
       "MoexBondItem": {
         "properties": {

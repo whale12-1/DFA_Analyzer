@@ -36,7 +36,8 @@ from core.time import now_utc
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
 from db.models.moex import MoexBond
-from db.models.rates import OfzYieldCurve
+from db.models.rates import CbrKeyRate, OfzYieldCurve
+from domain.benchmark import is_plausible_bond_ytm, ytm_upper_bound
 from domain.inn import is_valid_inn
 from domain.money import ensure_decimal
 from domain.names import company_names_match, normalize_company_name
@@ -64,15 +65,18 @@ HIGH_LIQUIDITY_TRADES = 100
 #: Порог «средней» ликвидности: оборот ≥ 1 млн ₽ или ≥ 10 сделок за день.
 MEDIUM_LIQUIDITY_TURNOVER = Decimal("1000000")
 MEDIUM_LIQUIDITY_TRADES = 10
-#: Верхняя граница разумной YTM, % годовых. MOEX ISS иногда отдаёт «мусор»
-#: (например 10343% у амортизируемой бумаги) — такое значение не проходит в
-#: `moex_bonds.ytm NUMERIC(10,6)` и не должно попадать в бенчмарки/спреды.
-MAX_YTM_PERCENT = Decimal("1000")
 
 
-def is_plausible_ytm(ytm: Decimal | None) -> bool:
-    """YTM пригодна для сохранения и расчёта спредов (``0 < ytm <= 1000``)."""
-    return ytm is not None and Decimal("0") < ytm <= MAX_YTM_PERCENT
+def is_plausible_ytm(ytm: Decimal | None, *, key_rate_percent: Decimal | None = None) -> bool:
+    """YTM пригодна для сохранения и расчёта спредов.
+
+    Верхний порог реалистичный и зависит от ключевой ставки ЦБ
+    (`domain.benchmark.ytm_upper_bound`: ставка + 30 п.п., но не ниже 40%;
+    без известной ставки — 50%). MOEX ISS отдаёт 200–800%+ у амортизируемых и
+    структурных бумаг — это «мусор», а не рыночная доходность, и в бенчмарки
+    он не должен попадать.
+    """
+    return is_plausible_bond_ytm(ytm, key_rate_percent=key_rate_percent)
 
 
 class MoexParseError(ValueError):
@@ -708,6 +712,14 @@ async def sync_moex_bonds(
     """
     issuers = list(await session.scalars(select(Issuer).order_by(Issuer.inn)))
     board_bonds = await fetch_board_bonds(client)
+    key_rate_row = await session.scalar(
+        select(CbrKeyRate)
+        .where(CbrKeyRate.effective_date <= as_of)
+        .order_by(CbrKeyRate.effective_date.desc())
+        .limit(1)
+    )
+    key_rate_percent = key_rate_row.rate if key_rate_row is not None else None
+    ytm_limit = ytm_upper_bound(key_rate_percent)
     raw_created = 0
     bonds_found = 0
     bonds_saved = 0
@@ -753,7 +765,7 @@ async def sync_moex_bonds(
             if (
                 quote is None
                 or not ref.is_traded
-                or not is_plausible_ytm(quote.ytm_percent)
+                or not is_plausible_ytm(quote.ytm_percent, key_rate_percent=key_rate_percent)
                 or quote.maturity_date is None
                 or quote.maturity_date <= as_of
             ):
@@ -762,7 +774,10 @@ async def sync_moex_bonds(
                     "moex_bond_skipped",
                     secid=ref.secid,
                     issuer_inn=issuer.inn,
-                    reason="неторгуемая, погашена или YTM вне разумного диапазона",
+                    reason=(
+                        "неторгуемая/погашена или YTM вне коридора правдоподобия "
+                        f"(порог {ytm_limit}% при КС {key_rate_percent}%)"
+                    ),
                     ytm=str(quote.ytm_percent) if quote else None,
                     maturity=str(quote.maturity_date) if quote else None,
                 )
@@ -806,6 +821,8 @@ async def sync_moex_bonds(
         "moex_bonds_synced",
         issuers=len(issuers),
         board_bonds=len(board_bonds),
+        key_rate=str(key_rate_percent),
+        ytm_limit=str(ytm_limit),
         bonds_found=bonds_found,
         bonds_saved=bonds_saved,
         bonds_skipped=bonds_skipped,

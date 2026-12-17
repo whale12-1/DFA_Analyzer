@@ -87,6 +87,40 @@ class ExtractionStatus(StrEnum):
     FAILED = "failed"
 
 
+class KeyRateSource(StrEnum):
+    """Источник ключевой ставки, применённой к купонам флоатера.
+
+    ``cbr`` — живая ставка ЦБ РФ (`cbr_key_rates`); ``assumed`` — допущение
+    выпуска (`dfa_issues.assumed_key_rate`, график из PDF); ``missing`` — ставки
+    нет, купоны не пересчитывались (использован сохранённый график как есть).
+    """
+
+    CBR = "cbr"
+    ASSUMED = "assumed"
+    MISSING = "missing"
+
+
+class MetricsSkipReason(StrEnum):
+    """Причина, по которой материализованные метрики выпуска не рассчитаны.
+
+    ``needs_extraction`` / ``needs_review`` / ``failed`` — статус полноты данных
+    выпуска; ``incomplete_data`` — не хватает параметров/графика выплат;
+    ``calculation_error`` — доменная ошибка расчёта (битая запись не роняет
+    пересчёт рынка); ``matured`` — выпуск погашен, рыночные спреды на текущую
+    дату не считаются (XIRR остаётся историческим); ``missing_ofz_curve`` — нет
+    кривой ОФЗ; ``missing_benchmark`` — нет валидного торгуемого бенчмарка MOEX.
+    """
+
+    NEEDS_EXTRACTION = "needs_extraction"
+    NEEDS_REVIEW = "needs_review"
+    FAILED = "failed"
+    INCOMPLETE_DATA = "incomplete_data"
+    CALCULATION_ERROR = "calculation_error"
+    MATURED = "matured"
+    MISSING_OFZ_CURVE = "missing_ofz_curve"
+    MISSING_BENCHMARK = "missing_benchmark"
+
+
 class LiquidityTier(StrEnum):
     """Уровень ликвидности облигации на Мосбирже."""
 

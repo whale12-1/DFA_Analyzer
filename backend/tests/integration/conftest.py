@@ -41,6 +41,7 @@ from db.models import (
 )
 from domain.types import (
     CouponType,
+    ExtractionStatus,
     FlowType,
     LiquidityTier,
     RiskLevel,
@@ -205,6 +206,8 @@ class DbFactory:
         issuer_name: str | None = None,
         is_demo: bool = True,
         status: str | None = None,
+        assumed_key_rate: Decimal | None = None,
+        extraction_status: ExtractionStatus = ExtractionStatus.COMPLETE,
     ) -> DfaIssue:
         """Создать выпуск ЦФА (при необходимости — с графиком выплат)."""
         issue = DfaIssue(
@@ -219,11 +222,13 @@ class DbFactory:
             placement_price_percent=placement_price_percent,
             coupon_rate=coupon_rate,
             floater_spread=floater_spread,
+            assumed_key_rate=assumed_key_rate,
             placement_date=placement_date,
             maturity_date=maturity_date,
             is_qualified_only=False,
             has_call_option=False,
             validation_status=ValidationStatus.VALIDATED,
+            extraction_status=extraction_status,
             status=status,
             is_demo=is_demo,
         )
@@ -278,6 +283,8 @@ class DbFactory:
         maturity_date: date = date(2028, 6, 15),
         liquidity_tier: LiquidityTier = LiquidityTier.HIGH,
         is_traded: bool = True,
+        num_trades: int | None = 312,
+        turnover_rub: Decimal | None = Decimal("48200000.00"),
     ) -> MoexBond:
         """Создать облигацию Мосбиржи."""
         bond = MoexBond(
@@ -288,8 +295,8 @@ class DbFactory:
             maturity_date=maturity_date,
             liquidity_tier=liquidity_tier,
             is_traded=is_traded,
-            turnover_rub=Decimal("48200000.00"),
-            num_trades=312,
+            turnover_rub=turnover_rub,
+            num_trades=num_trades,
         )
         session.add(bond)
         await session.flush()

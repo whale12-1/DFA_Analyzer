@@ -61,6 +61,14 @@ class Issuer(TimestampMixin, Base):
         nullable=True,
         doc="Сколько облигаций эмитента участвовало в расчёте медианного G-spread",
     )
+    moex_bond_gspread_clamped: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+        doc=(
+            "true — срок хотя бы одной бумаги вне диапазона теноров кривой ОФЗ "
+            "(доходность ОФЗ взята по краю кривой, спред приблизительный)"
+        ),
+    )
     moex_bond_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

@@ -139,11 +139,23 @@ def test_urls_point_to_iss_endpoints() -> None:
 
 
 def test_ytm_plausibility_guard_rejects_garbage_ytm() -> None:
-    # MOEX ISS отдаёт 10343% у амортизируемой бумаги — это не проходит
-    # в NUMERIC(10,6) и не должно попадать в бенчмарки/спреды.
+    # MOEX ISS отдаёт 200–1000%+ у амортизируемых/структурных бумаг — это
+    # «мусор», а не доходность, и в бенчмарки/спреды он попадать не должен.
     assert is_plausible_ytm(Decimal("14.5")) is True
-    assert is_plausible_ytm(Decimal("1000")) is True
+    assert is_plausible_ytm(Decimal("819.32")) is False
     assert is_plausible_ytm(Decimal("10343.1055")) is False
     assert is_plausible_ytm(Decimal("0")) is False
     assert is_plausible_ytm(Decimal("-5")) is False
     assert is_plausible_ytm(None) is False
+
+
+def test_ytm_plausibility_uses_key_rate_corridor() -> None:
+    """Верхний порог — ключевая ставка + 30 п.п. (не ниже 40%), без КС — 50%."""
+    key_rate = Decimal("14")
+    assert is_plausible_ytm(Decimal("43.09"), key_rate_percent=key_rate) is True
+    assert is_plausible_ytm(Decimal("44"), key_rate_percent=key_rate) is True
+    assert is_plausible_ytm(Decimal("45"), key_rate_percent=key_rate) is False
+    assert is_plausible_ytm(Decimal("75.83"), key_rate_percent=key_rate) is False
+    # Без известной ключевой ставки действует резервный предел 50%.
+    assert is_plausible_ytm(Decimal("45")) is True
+    assert is_plausible_ytm(Decimal("55")) is False

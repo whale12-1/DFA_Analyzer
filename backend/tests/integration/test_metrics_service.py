@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models import IssueMetrics
-from domain.types import CouponType, FlowType
+from domain.types import CouponType, ExtractionStatus, FlowType, KeyRateSource, MetricsSkipReason
 from services.metrics import recompute_metrics
 
 AS_OF = date(2026, 12, 9)
@@ -54,6 +54,11 @@ async def test_recompute_writes_moex_and_ofz_benchmarks(
     assert stored.spread_to_moex_bps == expected_moex
     assert stored.ofz_benchmark_ytm is not None
     assert stored.spread_to_ofz_bps is not None
+    # 42 дня до погашения < нижней точки кривой (0.25 г.) — клэмпинг помечен явно.
+    assert stored.ofz_curve_clamped is True
+    assert stored.ofz_curve_date == date(2026, 12, 9)
+    assert stored.rates_as_of == AS_OF
+    assert stored.metrics_skip_reason is None
 
 
 async def test_recompute_is_idempotent(db_session: AsyncSession, factory: Any) -> None:
@@ -87,6 +92,7 @@ async def test_floater_uses_live_key_rate(db_session: AsyncSession, factory: Any
     assert row_high is not None
     high_rate_used = row_high.cbr_key_rate_used
     high_gross = row_high.gross_xirr
+    assert row_high.key_rate_source is KeyRateSource.CBR
 
     key_rate.rate = Decimal("10.000000")
     await db_session.flush()
@@ -105,13 +111,192 @@ async def test_floater_uses_live_key_rate(db_session: AsyncSession, factory: Any
     assert low_gross < high_gross
 
 
-async def test_issue_without_cashflows_is_skipped(db_session: AsyncSession, factory: Any) -> None:
+async def test_floater_without_cbr_rate_is_flagged_assumed(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    """Без ставки ЦБ флоатер помечается `assumed` (допущение выпуска), не молча."""
     issuer = await factory.issuer(db_session)
-    await factory.issue(db_session, issuer)
+    await factory.ofz_curve(db_session)
+    issue = await factory.issue(
+        db_session,
+        issuer,
+        coupon_type=CouponType.FLOATER,
+        coupon_rate=None,
+        floater_spread=Decimal("1.750000"),
+        assumed_key_rate=Decimal("16.500000"),
+        cashflows=COUPON_FLOWS,
+    )
+
+    await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert stored is not None
+    assert stored.key_rate_source is KeyRateSource.ASSUMED
+    assert stored.cbr_key_rate_used == Decimal("16.500000")
+    assert stored.gross_xirr is not None
+
+
+async def test_floater_without_any_rate_is_flagged_missing(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    """Без ставки ЦБ и без допущения ставка помечается `missing`."""
+    issuer = await factory.issuer(db_session)
+    await factory.ofz_curve(db_session)
+    issue = await factory.issue(
+        db_session,
+        issuer,
+        coupon_type=CouponType.FLOATER,
+        coupon_rate=None,
+        floater_spread=Decimal("1.750000"),
+        cashflows=COUPON_FLOWS,
+    )
+
+    await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert stored is not None
+    assert stored.key_rate_source is KeyRateSource.MISSING
+    assert stored.cbr_key_rate_used is None
+    assert stored.gross_xirr is not None
+
+
+async def test_issue_without_cashflows_is_flagged_with_skip_reason(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    issuer = await factory.issuer(db_session)
+    issue = await factory.issue(db_session, issuer)
 
     report = await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
 
     assert report.issues_total == 1
     assert report.metrics_written == 0
     assert report.issues_skipped == 1
-    assert await db_session.scalar(select(func.count()).select_from(IssueMetrics)) == 0
+    assert report.skip_reasons == {"incomplete_data": 1}
+    assert stored is not None
+    assert stored.gross_xirr is None
+    assert stored.metrics_skip_reason is MetricsSkipReason.INCOMPLETE_DATA
+    assert await db_session.scalar(select(func.count()).select_from(IssueMetrics)) == 1
+
+
+async def test_needs_extraction_issue_has_skip_reason(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    issuer = await factory.issuer(db_session)
+    issue = await factory.issue(
+        db_session,
+        issuer,
+        extraction_status=ExtractionStatus.NEEDS_EXTRACTION,
+    )
+
+    report = await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert report.metrics_written == 0
+    assert stored is not None
+    assert stored.metrics_skip_reason is MetricsSkipReason.NEEDS_EXTRACTION
+    assert stored.gross_xirr is None
+    assert stored.spread_to_ofz_bps is None
+
+
+async def test_matured_issue_has_no_market_spreads(db_session: AsyncSession, factory: Any) -> None:
+    """Погашенный выпуск: XIRR исторический, рыночные спреды на as_of не считаются."""
+    issuer = await factory.issuer(db_session)
+    await factory.key_rate(db_session)
+    await factory.ofz_curve(db_session)
+    await factory.bond(db_session, issuer, secid="OLD-BOND", ytm=Decimal("16.100000"))
+    issue = await factory.issue(
+        db_session,
+        issuer,
+        placement_date=date(2025, 1, 15),
+        maturity_date=date(2026, 1, 15),
+        cashflows=(
+            (date(2025, 7, 15), Decimal("86.00"), FlowType.COUPON),
+            (date(2026, 1, 15), Decimal("1000.00"), FlowType.REDEMPTION),
+        ),
+    )
+
+    await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert stored is not None
+    assert stored.gross_xirr is not None
+    assert stored.days_to_maturity == 0
+    assert stored.ofz_benchmark_ytm is None
+    assert stored.spread_to_ofz_bps is None
+    assert stored.moex_benchmark_secid is None
+    assert stored.spread_to_moex_bps is None
+    assert stored.metrics_skip_reason is MetricsSkipReason.MATURED
+
+
+async def test_short_issue_marks_ofz_curve_clamped(db_session: AsyncSession, factory: Any) -> None:
+    """Срок меньше нижней точки кривой (0.25 г.) → ofz_curve_clamped = true."""
+    issuer = await factory.issuer(db_session)
+    await factory.ofz_curve(db_session)
+    issue = await factory.issue(
+        db_session,
+        issuer,
+        placement_date=date(2026, 1, 20),
+        maturity_date=date(2026, 12, 20),
+        cashflows=(
+            (date(2026, 6, 20), Decimal("86.00"), FlowType.COUPON),
+            (date(2026, 12, 20), Decimal("1000.00"), FlowType.REDEMPTION),
+        ),
+    )
+
+    await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert stored is not None
+    assert stored.ofz_benchmark_ytm is not None
+    assert stored.spread_to_ofz_bps is not None
+    assert stored.ofz_curve_clamped is True
+
+
+async def test_bond_without_real_trades_is_not_a_benchmark(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    """Бумага с нулевыми сделками/оборотом не выбирается бенчмарком."""
+    issuer = await factory.issuer(db_session)
+    await factory.key_rate(db_session)
+    await factory.ofz_curve(db_session)
+    await factory.bond(
+        db_session,
+        issuer,
+        secid="NOTRADES",
+        ytm=Decimal("16.100000"),
+        num_trades=0,
+        turnover_rub=Decimal("0"),
+    )
+    issue = await factory.issue(db_session, issuer, cashflows=COUPON_FLOWS)
+
+    await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert stored is not None
+    assert stored.gross_xirr is not None
+    assert stored.moex_benchmark_secid is None
+    assert stored.spread_to_moex_bps is None
+    assert stored.spread_to_ofz_bps is not None
+    assert stored.metrics_skip_reason is MetricsSkipReason.MISSING_BENCHMARK
+
+
+async def test_garbage_benchmark_ytm_cannot_produce_huge_negative_premium(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    """YTM 819% (мусор ISS) не даёт премию −79 000 б.п. — бенчмарк отбрасывается."""
+    issuer = await factory.issuer(db_session)
+    await factory.key_rate(db_session)
+    await factory.ofz_curve(db_session)
+    await factory.bond(db_session, issuer, secid="GARBAGE", ytm=Decimal("819.320000"))
+    issue = await factory.issue(db_session, issuer, cashflows=COUPON_FLOWS)
+
+    await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert stored is not None
+    assert stored.gross_xirr is not None
+    assert stored.moex_benchmark_secid is None
+    assert stored.moex_benchmark_ytm is None
+    assert stored.spread_to_moex_bps is None
+    assert stored.metrics_skip_reason is MetricsSkipReason.MISSING_BENCHMARK

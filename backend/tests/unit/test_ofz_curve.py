@@ -12,6 +12,7 @@ from domain.ofz import (
     YieldCurvePoint,
     days_to_maturity,
     interpolate_ofz_yield,
+    lookup_ofz_yield,
     normalize_curve,
     spread_to_ofz_bps,
     years_to_maturity,
@@ -44,6 +45,47 @@ def test_interpolation_clamps_above_longest_tenor() -> None:
 
 def test_interpolation_returns_none_for_empty_curve() -> None:
     assert interpolate_ofz_yield((), Decimal("1")) is None
+
+
+def test_lookup_marks_clamping_at_short_edge() -> None:
+    """Срок ниже 0.25 г. «зажат» к краю кривой и явно помечен."""
+    quote = lookup_ofz_yield(CURVE, Decimal("0.1"))
+
+    assert quote is not None
+    assert quote.ytm_percent == Decimal("14.7800")
+    assert quote.clamped is True
+    assert quote.clamped_edge == "short"
+
+
+def test_lookup_marks_clamping_at_long_edge() -> None:
+    quote = lookup_ofz_yield(CURVE, Decimal("30"))
+
+    assert quote is not None
+    assert quote.ytm_percent == Decimal("17.3500")
+    assert quote.clamped is True
+    assert quote.clamped_edge == "long"
+
+
+def test_lookup_interior_point_is_not_clamped() -> None:
+    quote = lookup_ofz_yield(CURVE, Decimal("2"))
+
+    assert quote is not None
+    assert quote.ytm_percent == Decimal("15.2950")
+    assert quote.clamped is False
+    assert quote.clamped_edge is None
+
+
+def test_lookup_exact_boundary_point_is_not_clamped() -> None:
+    """Точное попадание в крайнюю точку кривой — не клэмпинг."""
+    quote = lookup_ofz_yield(CURVE, Decimal("0.25"))
+
+    assert quote is not None
+    assert quote.ytm_percent == Decimal("14.7800")
+    assert quote.clamped is False
+
+
+def test_lookup_returns_none_for_empty_curve() -> None:
+    assert lookup_ofz_yield((), Decimal("1")) is None
 
 
 def test_normalize_curve_sorts_and_deduplicates() -> None:

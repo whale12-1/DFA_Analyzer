@@ -9,8 +9,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.time import now_utc
-from db.models import CashFlowRecord, DfaIssue, Issuer, RawDocument
-from domain.types import CouponType, ExtractionStatus, ValidationStatus
+from db.models import CashFlowRecord, DfaIssue, IssueMetrics, Issuer, RawDocument
+from domain.types import (
+    CouponType,
+    ExtractionStatus,
+    MetricsSkipReason,
+    ValidationStatus,
+)
 from ingestion.ois.base import RawOisIssue
 from ingestion.ois.normalizer import normalize_and_upsert, normalize_raw_issue
 from services.metrics import recompute_metrics
@@ -142,10 +147,17 @@ async def test_needs_extraction_issue_has_no_cashflows_and_no_metrics(
     ).all()
     assert flows == []
 
-    # Пересчёт метрик не падает и не создаёт строк для выпуска без параметров.
+    # Пересчёт метрик не падает: строка метрик создаётся с причиной пропуска
+    # (needs_extraction), чтобы отсутствие доходности не выглядело как «ноль».
     metrics = await recompute_metrics(db_session, as_of=date(2026, 12, 9))
     assert metrics.metrics_written == 0
-    assert metrics.issues_total == 0
+    assert metrics.issues_skipped == 1
+    assert metrics.issues_total == 1
+    assert metrics.skip_reasons == {"needs_extraction": 1}
+    stored = await db_session.scalar(select(IssueMetrics).where(IssueMetrics.issue_id == issue.id))
+    assert stored is not None
+    assert stored.gross_xirr is None
+    assert stored.metrics_skip_reason is MetricsSkipReason.NEEDS_EXTRACTION
     assert await db_session.scalar(select(func.count()).select_from(Issuer)) == 0
 
 

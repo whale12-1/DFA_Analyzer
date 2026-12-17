@@ -234,6 +234,13 @@ class IssuerCardResponse(ApiModel):
     moex_bond_count: int | None = Field(
         default=None, description="Сколько облигаций участвовало в расчёте медианного спреда"
     )
+    moex_bond_gspread_clamped: bool | None = Field(
+        default=None,
+        description=(
+            "true — срок бумаги вне диапазона теноров кривой ОФЗ: доходность "
+            "взята по краю кривой, G-spread приблизительный"
+        ),
+    )
     moex_bond_updated_at: datetime | None = Field(
         default=None, description="Момент расчёта рыночного G-spread (UTC)"
     )

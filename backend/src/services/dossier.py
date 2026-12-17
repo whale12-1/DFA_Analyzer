@@ -46,6 +46,7 @@ from db.models.moex import MoexBond
 from db.models.profile import IssuerProfileRecord
 from db.models.raw import RawDocument
 from domain.audit import AuditReportError, audit_content_from_payload
+from domain.benchmark import is_plausible_bond_ytm
 from domain.dossier import (
     CompanyProfileSection,
     CompanyProfileStatus,
@@ -198,7 +199,13 @@ def _bond_spread(
     bond: MoexBond, curve: Sequence[YieldCurvePoint], *, as_of: date
 ) -> Decimal | None:
     """G-spread одной облигации к кривой ОФЗ, б.п. (``None`` — нет данных)."""
-    if not bond.is_traded or bond.ytm <= ZERO or bond.maturity_date <= as_of or not curve:
+    if (
+        not bond.is_traded
+        or bond.ytm <= ZERO
+        or bond.maturity_date <= as_of
+        or not curve
+        or not is_plausible_bond_ytm(bond.ytm)
+    ):
         return None
     tenor = years_to_maturity(as_of=as_of, maturity_date=bond.maturity_date)
     ofz_yield = interpolate_ofz_yield(curve, tenor)
@@ -713,6 +720,7 @@ async def build_issuer_dossier(
         [bond_candidate(bond) for bond in issuer.moex_bonds],
         context.ofz_curve,
         as_of=today,
+        key_rate_percent=context.key_rate_percent,
     )
     moex_gspread_bps = gspread.gspread_bps if gspread is not None else issuer.moex_bond_gspread_bps
     moex_bond_count = gspread.bond_count if gspread is not None else issuer.moex_bond_count

@@ -83,6 +83,34 @@ def test_rescale_skips_zero_amount_coupons() -> None:
     assert [flow.flow_type for flow in rescaled] == [FlowType.REDEMPTION]
 
 
+def test_rescale_keeps_past_coupons_untouched_with_as_of() -> None:
+    """Прошедшие выплаты (payment_date <= as_of) не переписываются задним числом."""
+    stored = _floater_flows(key_rate="16.50")
+    as_of = date(2026, 10, 1)
+    # Новая ставка ниже: прошлые купоны должны остаться прежними, будущие — меньше.
+    rescaled = rescale_coupon_flows(
+        stored,
+        nominal=Decimal("1000"),
+        annual_rate_percent=floater_rate_percent(key_rate_percent="10.00", spread_percent="1.75"),
+        acquisition_date=date(2026, 3, 5),
+        as_of=as_of,
+    )
+
+    stored_coupons = {
+        flow.payment_date: flow.amount for flow in stored if flow.flow_type is FlowType.COUPON
+    }
+    rescaled_coupons = {
+        flow.payment_date: flow.amount for flow in rescaled if flow.flow_type is FlowType.COUPON
+    }
+    past = [day for day in stored_coupons if day <= as_of]
+    future = [day for day in stored_coupons if day > as_of]
+    assert past and future
+    for day in past:
+        assert rescaled_coupons[day] == stored_coupons[day]
+    for day in future:
+        assert rescaled_coupons[day] < stored_coupons[day]
+
+
 def test_rescale_rejects_negative_rate() -> None:
     with pytest.raises(ScheduleError):
         rescale_coupon_flows(

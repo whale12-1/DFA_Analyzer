@@ -168,6 +168,8 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
         spread_to_benchmark_bps=bps_to_str(metrics.spread_to_moex_bps) if metrics else None,
         ofz_benchmark_ytm=percent_to_str(metrics.ofz_benchmark_ytm) if metrics else None,
         spread_to_ofz_bps=bps_to_str(metrics.spread_to_ofz_bps) if metrics else None,
+        ofz_curve_clamped=metrics.ofz_curve_clamped if metrics else None,
+        metrics_skip_reason=metrics.metrics_skip_reason if metrics else None,
         premium_class=classify_premium(metrics.spread_to_moex_bps) if metrics else None,
     )
 
@@ -182,11 +184,16 @@ def issue_metrics_schema(metrics: IssueMetrics | None) -> IssueMetricsSchema | N
         net_xirr_15=percent_to_str(metrics.net_xirr_15),
         days_to_maturity=metrics.days_to_maturity,
         cbr_key_rate_used=percent_to_str(metrics.cbr_key_rate_used),
+        key_rate_source=metrics.key_rate_source,
         benchmark_secid=metrics.moex_benchmark_secid,
         benchmark_ytm=percent_to_str(metrics.moex_benchmark_ytm),
         spread_to_moex_bps=bps_to_str(metrics.spread_to_moex_bps),
         ofz_benchmark_ytm=percent_to_str(metrics.ofz_benchmark_ytm),
         spread_to_ofz_bps=bps_to_str(metrics.spread_to_ofz_bps),
+        ofz_curve_clamped=metrics.ofz_curve_clamped,
+        ofz_curve_date=metrics.ofz_curve_date,
+        rates_as_of=metrics.rates_as_of,
+        metrics_skip_reason=metrics.metrics_skip_reason,
         premium_class=classify_premium(metrics.spread_to_moex_bps),
         computed_at=metrics.computed_at,
     )
@@ -410,6 +417,7 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         debt_spiral=debt_spiral_schema(scoring.debt_spiral),
         moex_bond_gspread_bps=bps_to_str(issuer.moex_bond_gspread_bps),
         moex_bond_count=issuer.moex_bond_count,
+        moex_bond_gspread_clamped=issuer.moex_bond_gspread_clamped,
         moex_bond_updated_at=issuer.moex_bond_updated_at,
         issues=[issue_list_item(row) for row in data.issue_rows],
         moex_bonds=[

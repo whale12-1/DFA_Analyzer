@@ -10,6 +10,9 @@
 * интерполяция **линейная** между соседними точками кривой;
 * за пределами кривой — clamping к ближайшей (минимальной/максимальной) точке:
   экстраполяция квадратичной модели ЦБ РФ здесь была бы ложной точностью;
+* клэмпинг **явно помечается** (:class:`OfzYieldQuote` / :func:`lookup_ofz_yield`):
+  «зажатый» край кривой (например, срок 1 месяц упирается в точку 0.25 г.) —
+  приблизительный ориентир, а не точный G-spread;
 * результат — ``Decimal``, округление 0.0001 п.п.
 """
 
@@ -20,12 +23,16 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from domain.money import PERCENT_QUANT, ZERO, ensure_decimal
 from domain.returns import spread_to_benchmark_bps
 
 DAYS_IN_YEAR = Decimal(365)
 TENOR_QUANT = Decimal("0.0001")
+
+#: Край кривой, к которому «зажат» срок: короткий или длинный.
+CurveEdge = Literal["short", "long"]
 
 
 class CurveError(ValueError):
@@ -77,32 +84,73 @@ def days_to_maturity(*, as_of: date, maturity_date: date) -> int:
     return max(0, (maturity_date - as_of).days)
 
 
+@dataclass(frozen=True, slots=True)
+class OfzYieldQuote:
+    """Эталонная доходность ОФЗ на срок + признак клэмпинга края кривой.
+
+    ``clamped=True`` означает, что срок ЦФА оказался вне диапазона теноров
+    кривой и доходность взята по её краю (``clamped_edge`` = ``short``/``long``):
+    такой G-spread приблизительный и не должен выдаваться за точный.
+    """
+
+    ytm_percent: Decimal
+    clamped: bool = False
+    clamped_edge: CurveEdge | None = None
+
+
+def lookup_ofz_yield(
+    points: Sequence[YieldCurvePoint] | Iterable[YieldCurvePoint],
+    tenor_years: Decimal | int | str,
+) -> OfzYieldQuote | None:
+    """Найти доходность ОФЗ для срока ``tenor_years`` и пометить клэмпинг.
+
+    :returns: :class:`OfzYieldQuote` или ``None``, если кривая пуста.
+    """
+    curve = normalize_curve(points)
+    if not curve:
+        return None
+    tenor = ensure_decimal(tenor_years, field="tenor_years")
+    first, last = curve[0], curve[-1]
+    if tenor < first.tenor_years:
+        return OfzYieldQuote(
+            ytm_percent=first.ytm_percent.quantize(PERCENT_QUANT),
+            clamped=True,
+            clamped_edge="short",
+        )
+    if tenor > last.tenor_years:
+        return OfzYieldQuote(
+            ytm_percent=last.ytm_percent.quantize(PERCENT_QUANT),
+            clamped=True,
+            clamped_edge="long",
+        )
+
+    for left, right in itertools.pairwise(curve):
+        if left.tenor_years <= tenor <= right.tenor_years:
+            span = right.tenor_years - left.tenor_years
+            if span == ZERO:  # pragma: no cover - защита от вырожденной кривой
+                return OfzYieldQuote(ytm_percent=left.ytm_percent.quantize(PERCENT_QUANT))
+            weight = (tenor - left.tenor_years) / span
+            interpolated = left.ytm_percent + (right.ytm_percent - left.ytm_percent) * weight
+            return OfzYieldQuote(ytm_percent=interpolated.quantize(PERCENT_QUANT))
+    return OfzYieldQuote(  # pragma: no cover - защита от вырожденной кривой
+        ytm_percent=last.ytm_percent.quantize(PERCENT_QUANT),
+        clamped=True,
+        clamped_edge="long",
+    )
+
+
 def interpolate_ofz_yield(
     points: Sequence[YieldCurvePoint] | Iterable[YieldCurvePoint],
     tenor_years: Decimal | int | str,
 ) -> Decimal | None:
     """Эталонная доходность ОФЗ для срока ``tenor_years`` (линейно, с clamping).
 
+    Обёртка над :func:`lookup_ofz_yield` для тех, кому не нужен флаг клэмпинга.
+
     :returns: доходность в процентах годовых или ``None``, если кривая пуста.
     """
-    curve = normalize_curve(points)
-    if not curve:
-        return None
-    tenor = ensure_decimal(tenor_years, field="tenor_years")
-    if tenor <= curve[0].tenor_years:
-        return curve[0].ytm_percent.quantize(PERCENT_QUANT)
-    if tenor >= curve[-1].tenor_years:
-        return curve[-1].ytm_percent.quantize(PERCENT_QUANT)
-
-    for left, right in itertools.pairwise(curve):
-        if left.tenor_years <= tenor <= right.tenor_years:
-            span = right.tenor_years - left.tenor_years
-            if span == ZERO:  # pragma: no cover - защита от вырожденной кривой
-                return left.ytm_percent.quantize(PERCENT_QUANT)
-            weight = (tenor - left.tenor_years) / span
-            interpolated = left.ytm_percent + (right.ytm_percent - left.ytm_percent) * weight
-            return interpolated.quantize(PERCENT_QUANT)
-    return curve[-1].ytm_percent.quantize(PERCENT_QUANT)  # pragma: no cover
+    quote = lookup_ofz_yield(points, tenor_years)
+    return None if quote is None else quote.ytm_percent
 
 
 def spread_to_ofz_bps(

@@ -24,6 +24,8 @@ def _bond(
     years: float = 2.0,
     liquidity: LiquidityTier = LiquidityTier.HIGH,
     is_traded: bool = True,
+    num_trades: int | None = None,
+    turnover_rub: Decimal | None = None,
 ) -> BondCandidate:
     """Облигация с погашением через ``years`` лет от даты расчёта."""
     return BondCandidate(
@@ -33,6 +35,8 @@ def _bond(
         maturity_date=AS_OF + timedelta(days=round(years * 365)),
         liquidity_tier=liquidity,
         is_traded=is_traded,
+        num_trades=num_trades,
+        turnover_rub=turnover_rub,
     )
 
 
@@ -97,3 +101,58 @@ def test_matured_and_untraded_bonds_are_skipped() -> None:
 def test_empty_curve_gives_no_market_estimate() -> None:
     """Пустая кривая ОФЗ — рыночная оценка не выдумывается."""
     assert compute_issuer_gspread([_bond("A", ytm="13.5")], (), as_of=AS_OF) is None
+
+
+def test_bond_without_real_trades_is_ignored() -> None:
+    """Бумага с нулевыми сделками/оборотом не участвует в рыночной оценке."""
+    bonds = [
+        _bond("NOTRADES", ytm="30.0", num_trades=0, turnover_rub=Decimal("0")),
+        _bond("TRADED", ytm="13.0", num_trades=42, turnover_rub=Decimal("1000000")),
+    ]
+
+    result = compute_issuer_gspread(bonds, CURVE, as_of=AS_OF)
+
+    assert result is not None
+    assert result.secids == ("TRADED",)
+    assert result.gspread_bps == Decimal("200")
+
+
+def test_only_zero_trade_bonds_give_no_estimate() -> None:
+    bonds = [_bond("NOTRADES", ytm="13.0", num_trades=0, turnover_rub=Decimal("0"))]
+
+    assert compute_issuer_gspread(bonds, CURVE, as_of=AS_OF) is None
+
+
+def test_garbage_ytm_and_outlier_are_excluded() -> None:
+    """YTM 819% (мусор ISS) и относительный выброс не определяют G-spread."""
+    bonds = [
+        _bond("A", ytm="13.0"),
+        _bond("B", ytm="13.2"),
+        _bond("C", ytm="13.4"),
+        _bond("OUTLIER", ytm="40.0"),
+        _bond("GARBAGE", ytm="819.32"),
+    ]
+
+    result = compute_issuer_gspread(bonds, CURVE, as_of=AS_OF, key_rate_percent=Decimal("14"))
+
+    assert result is not None
+    assert "GARBAGE" not in result.secids
+    assert "OUTLIER" not in result.secids
+    # Медиана спредов (200, 220, 240 б.п.) = 220 б.п.
+    assert result.gspread_bps == Decimal("220")
+
+
+def test_clamped_curve_edge_is_flagged() -> None:
+    """Срок меньше нижней точки кривой (1 г.) — спред приблизительный, clamped=True."""
+    result = compute_issuer_gspread([_bond("SHORT", ytm="13.0", years=0.1)], CURVE, as_of=AS_OF)
+
+    assert result is not None
+    assert result.gspread_bps == Decimal("300")
+    assert result.clamped is True
+
+
+def test_interior_tenor_is_not_clamped() -> None:
+    result = compute_issuer_gspread([_bond("A", ytm="13.5", years=2.0)], CURVE, as_of=AS_OF)
+
+    assert result is not None
+    assert result.clamped is False

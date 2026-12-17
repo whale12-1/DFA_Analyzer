@@ -223,12 +223,17 @@ def rescale_coupon_flows(
     nominal: Decimal | int | str,
     annual_rate_percent: Decimal | int | str,
     acquisition_date: date,
+    as_of: date | None = None,
 ) -> tuple[CashFlow, ...]:
     """Пересчитать купонные выплаты под новую ставку, сохранив даты графика.
 
     Используется для флоатеров: живая ключевая ставка ЦБ меняет размер купонов,
     но не календарь выплат (он уже нормализован с переносами на рабочий день и
     при необходимости обрезан по call-опциону). Погашение остаётся неизменным.
+
+    ``as_of`` ограничивает пересчёт **будущими** выплатами (``payment_date >
+    as_of``): уже прошедшие купоны — исторические факты, их суммы задним числом
+    не переписываются. Без ``as_of`` пересчитываются все купонные потоки.
 
     Купон за период = номинал × ставка × (фактические дни периода / 365), ровно
     та же конвенция, что и в :func:`build_coupon_schedule`.
@@ -255,16 +260,28 @@ def rescale_coupon_flows(
             )
             raise ScheduleError(msg)
         if flow.flow_type is FlowType.COUPON:
-            days = (flow.payment_date - previous).days
-            amount = quantize_money(par * rate * Decimal(days) / DAYS_IN_YEAR)
-            if amount > ZERO:
-                result.append(
-                    CashFlow(
-                        payment_date=flow.payment_date,
-                        amount=amount,
-                        flow_type=FlowType.COUPON,
+            if as_of is not None and flow.payment_date <= as_of:
+                # Прошедшая выплата уже состоялась: сохраняем фактическую сумму.
+                paid = quantize_money(flow.amount)
+                if paid > ZERO:
+                    result.append(
+                        CashFlow(
+                            payment_date=flow.payment_date,
+                            amount=paid,
+                            flow_type=FlowType.COUPON,
+                        )
                     )
-                )
+            else:
+                days = (flow.payment_date - previous).days
+                amount = quantize_money(par * rate * Decimal(days) / DAYS_IN_YEAR)
+                if amount > ZERO:
+                    result.append(
+                        CashFlow(
+                            payment_date=flow.payment_date,
+                            amount=amount,
+                            flow_type=FlowType.COUPON,
+                        )
+                    )
         else:
             result.append(
                 CashFlow(
