@@ -26,6 +26,21 @@
   эмитента к кривой ОФЗ (:mod:`domain.market_risk`): ``>= 600 б.п.`` — заметный
   рыночный риск, ``>= 1000 б.п.`` — сильный рыночный стресс.
 
+Блок Б (тип эмитента, баланс факторов, пробелы данных):
+
+* **тип эмитента** (:mod:`domain.issuer_kind`, ``bank`` / ``spv`` / ``leasing`` /
+  ``corporate``) выбирает применимые пороги: к SPV не применяются промышленные
+  долг/капитал, долг/выручка, дебиторка и объём ЦФА к капиталу; у лизинга
+  пороги долг/капитал выше, а долг/выручка и дебиторка не оцениваются как у
+  производства; банк оценивается по рейтингу и рынку, а не по форме ГИР БО;
+* **один риск учитывается один раз** — факторы группируются
+  (:data:`FACTOR_RISK_GROUPS`), а «сочетание спирали» требует двух
+  *независимых* групп сигналов (:data:`SPIRAL_RISK_GROUPS`);
+* **контрбаланс рейтинга** — один косвенный фактор ``high`` не делает эмитента
+  с инвестиционным рейтингом ``high`` (для ``AA-`` и выше — ``info``);
+* **пробелы данных** — отсутствие облигационного бенчмарка это ``data_gap``
+  (``info``), а не признак давления рефинансирования.
+
 Принципы:
 
 * **прозрачность** — каждый фактор несёт код, серьёзность, заголовок и
@@ -53,9 +68,16 @@ from domain.debt_spiral import (
     DfaIssueSnapshot,
     detect_debt_spiral,
 )
+from domain.issuer_kind import (
+    ISSUER_KIND_LABELS,
+    IssuerKind,
+    IssuerKindClassification,
+    classify_issuer,
+)
 from domain.money import ZERO, ensure_decimal, format_rub, safe_divide
 from domain.ratings import (
     GRADE_INVESTMENT_MAX,
+    GRADE_PRIME_MAX,
     GRADE_STRONG_MAX,
     IssuerRatingSnapshot,
     active_ratings,
@@ -137,7 +159,15 @@ class IssuerRiskInput:
 
 @dataclass(frozen=True, slots=True)
 class IssueRiskInput:
-    """Параметры конкретного выпуска, влияющие на риск."""
+    """Параметры конкретного выпуска, влияющие на риск.
+
+    Флаги выпуска согласованы с :class:`domain.monte_carlo.SimulationInput`:
+    обеспечение (``has_collateral``) снижает потери при дефолте и потому
+    смягчает риск, put-опцион даёт инвестору право досрочного погашения,
+    call-опцион — право эмитента выкупить выпуск, ``is_qualified_only``
+    сужает круг инвесторов. ``None`` в ``has_collateral`` — «в документе не
+    указано» (пробел данных, а не отсутствие обеспечения).
+    """
 
     coupon_type: CouponType = CouponType.FIXED
     nominal: Decimal = Decimal("1000")
@@ -146,6 +176,8 @@ class IssueRiskInput:
     maturity_date: date | None = None
     is_qualified_only: bool = False
     has_call_option: bool = False
+    has_put_option: bool = False
+    has_collateral: bool | None = None
     validation_status: ValidationStatus = ValidationStatus.VALIDATED
     spread_to_benchmark_bps: Decimal | None = None
 
@@ -174,7 +206,7 @@ class RiskAssessment:
     @property
     def reason_texts(self) -> tuple[str, ...]:
         """Причины в формате «формулировка (+балл)» — для UI и логов."""
-        return tuple(f"{reason.text} (+{reason.points})" for reason in self.reasons)
+        return tuple(f"{reason.text} ({reason.points:+d})" for reason in self.reasons)
 
 
 def normalize_rating(credit_rating: str) -> str:
@@ -220,9 +252,20 @@ class _ScoreBuilder:
         self._score += points
         self._reasons.append(RiskReason(text=reason, points=points))
 
+    def credit(self, points: int, reason: str) -> None:
+        """Смягчающий фактор: уменьшить балл и объяснить, почему он снижен."""
+        if points <= 0:
+            return
+        self._score -= points
+        self._reasons.append(RiskReason(text=reason, points=-points))
+
+    def note(self, reason: str) -> None:
+        """Пробел данных: показать в объяснении, но не менять балл."""
+        self._reasons.append(RiskReason(text=reason, points=0))
+
     @property
     def score(self) -> int:
-        return min(self._score, MAX_SCORE)
+        return min(max(self._score, 0), MAX_SCORE)
 
     def build(self) -> RiskAssessment:
         return RiskAssessment(
@@ -291,6 +334,12 @@ def _add_issue_factors(
         builder.add(6, "Выпуск доступен только квалифицированным инвесторам")
     if issue.has_call_option:
         builder.add(10, "Call-опцион: эмитент может выкупить выпуск досрочно")
+    if issue.has_put_option:
+        builder.credit(4, "Put-опцион: досрочное погашение по требованию владельца")
+    if issue.has_collateral is True:
+        builder.credit(10, "Выпуск обеспечен (залог/поручительство) — потери при дефолте ниже")
+    elif issue.has_collateral is None:
+        builder.note("Пробел данных: наличие обеспечения в документе не указано")
 
     if issue.maturity_date is not None and reference_date is not None:
         horizon_days = (issue.maturity_date - reference_date).days
@@ -305,7 +354,7 @@ def _add_issue_factors(
             builder.add(3, "Объём выпуска менее 1 млрд ₽")
 
     if issue.spread_to_benchmark_bps is None:
-        builder.add(2, "Нет облигационного бенчмарка эмитента на Мосбирже")
+        builder.note("Пробел данных: нет облигационного бенчмарка эмитента на Мосбирже")
     elif ensure_decimal(issue.spread_to_benchmark_bps, field="spread") < ZERO:
         builder.add(10, "Доходность ЦФА ниже доходности облигаций эмитента")
 
@@ -406,14 +455,83 @@ FACTOR_POINTS: dict[RiskSeverity, int] = {
     RiskSeverity.INFO: 0,
 }
 
-#: Признаки кредитной организации в наименовании (БФО в ГИР БО не публикуется).
-_BANK_NAME_PATTERN = re.compile(r"(банк|\bаб\b|\bнко\b)", re.IGNORECASE)
+#: Код фактора-пробела данных (отсутствие бенчмарка, отчётности и т.п.).
+DATA_GAP_CODE = "data_gap"
+#: Код справочного фактора о типе эмитента (bank / spv / leasing / corporate).
+ISSUER_KIND_CODE = "issuer_kind"
+
+#: Коды факторов, которые означают **пробел данных**, а не подтверждённый риск.
+#: Используются сервисами, чтобы отличить «данных нет» от «риск medium/high».
+DATA_GAP_CODES: frozenset[str] = frozenset(
+    {
+        DATA_GAP_CODE,
+        "financials_missing",
+        "financials_not_disclosed_bank",
+        "financials_not_disclosed_spv",
+        "financials_not_disclosed_public",
+        "financials_not_applicable_bank",
+        "credit_rating_missing",
+    }
+)
+
+#: Справочные коды, которые сами по себе не подтверждают оценку риска
+#: (пробелы данных и тип эмитента). Если в факторах эмитента нет ничего, кроме
+#: них, риск считается «данных недостаточно», а не подтверждённым.
+NEUTRAL_FACTOR_CODES: frozenset[str] = DATA_GAP_CODES | frozenset({ISSUER_KIND_CODE})
+
+#: Лизинговый баланс: долг/капитал структурно выше промышленного, а долг/выручка
+#: и дебиторка/выручка не сопоставимы с производственным бизнесом.
+LEASING_LEVERAGE_ELEVATED = Decimal("8")
+LEASING_LEVERAGE_CRITICAL = Decimal("12")
+#: Активные ЦФА лизинговой компании к капиталу: порог выше промышленного (50%).
+LEASING_DFA_TO_EQUITY_THRESHOLD = Decimal("1")
+
+#: Группы риска для дедупликации: один и тот же риск (например, долг/капитал и
+#: долг/выручка) не засчитывается дважды как независимый «тяжёлый» сигнал.
+FACTOR_RISK_GROUPS: dict[str, str] = {
+    "negative_equity": "leverage",
+    "leverage_critical": "leverage",
+    "leverage_elevated": "leverage",
+    "debt_to_revenue_critical": "leverage",
+    "debt_to_revenue_elevated": "leverage",
+    "net_loss": "profitability",
+    "loss_with_high_debt": "profitability",
+    "revenue_drop": "profitability",
+    "interest_coverage_critical": "debt_service",
+    "interest_coverage_low": "debt_service",
+    "short_term_debt_pressure": "liquidity",
+    "receivables_high": "receivables",
+    "receivables_growth_outpacing_revenue": "receivables",
+    REFINANCING_CODE: "refinancing",
+    SERIAL_CODE: "refinancing",
+    FUNDING_COST_CODE: "funding_cost",
+    DFA_VOLUME_CODE: "dfa_volume",
+    "debt_spiral_combination": "spiral_combo",
+    "market_gspread_stress": "market_spread",
+    "market_gspread_elevated": "market_spread",
+    "rating_distressed": "rating",
+    "rating_speculative": "rating",
+}
+
+#: Группы сигналов долговой спирали: рефинансирование встык и серийные займы —
+#: один и тот же рисунок рефинансирования, а не два независимых риска.
+SPIRAL_RISK_GROUPS: dict[str, str] = {
+    REFINANCING_CODE: "refinancing_pattern",
+    SERIAL_CODE: "refinancing_pattern",
+    FUNDING_COST_CODE: "funding_cost",
+    DFA_VOLUME_CODE: "dfa_volume",
+}
+
+#: Косвенные факторы высокого уровня: один такой фактор не должен автоматически
+#: поднимать эмитента с инвестиционным рейтингом до ``high``.
+INDIRECT_HIGH_CODES: frozenset[str] = frozenset(
+    {"market_gspread_stress", "debt_spiral_combination"}
+)
 
 
 def looks_like_bank(name: str, short_name: str | None = None) -> bool:
     """Наименование указывает на банк / НКО (отчётность по форме ЦБ, а не в ГИР БО)."""
-    haystack = f"{name} {short_name or ''}"
-    return _BANK_NAME_PATTERN.search(haystack) is not None
+    return classify_issuer(name=name, short_name=short_name).kind is IssuerKind.BANK
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,6 +597,24 @@ class IssuerProfile:
     moex_gspread_bps: Decimal | None = None
     #: Сколько облигаций участвовало в расчёте рыночного спреда.
     moex_bond_count: int | None = None
+    #: Явное переопределение типа эмитента (``bank``/``spv``/``leasing``/``corporate``).
+    #: По умолчанию тип определяется по ИНН и названию (:mod:`domain.issuer_kind`).
+    issuer_kind: IssuerKind | str | None = None
+
+    @property
+    def kind_classification(self) -> IssuerKindClassification:
+        """Тип эмитента и правило, по которому он определён."""
+        return classify_issuer(
+            inn=self.inn,
+            name=self.name,
+            short_name=self.short_name,
+            override=self.issuer_kind,
+        )
+
+    @property
+    def kind(self) -> IssuerKind:
+        """Тип эмитента для выбора применимых порогов скоринга."""
+        return self.kind_classification.kind
 
     @property
     def best_rating(self) -> IssuerRatingSnapshot | None:
@@ -506,6 +642,7 @@ class IssuerRiskScoring:
     factors: tuple[RiskFactor, ...]
     ratios: FinancialRatios
     debt_spiral: DebtSpiralAssessment
+    issuer_kind: IssuerKind = IssuerKind.CORPORATE
 
     @property
     def reason_texts(self) -> tuple[str, ...]:
@@ -527,13 +664,83 @@ class IssuerRiskScoring:
         return [factor.as_payload() for factor in self.factors]
 
 
-def _has_high_debt(ratios: FinancialRatios) -> bool:
-    """Долговая нагрузка выше повышенного порога хотя бы по одной метрике."""
-    if ratios.negative_equity:
+@dataclass(frozen=True, slots=True)
+class _FinancialPolicy:
+    """Какие «промышленные» проверки применимы к типу эмитента."""
+
+    apply_negative_equity: bool = True
+    apply_leverage: bool = True
+    leverage_elevated: Decimal = LEVERAGE_ELEVATED
+    leverage_critical: Decimal = LEVERAGE_CRITICAL
+    apply_debt_to_revenue: bool = True
+    debt_to_revenue_elevated: Decimal = DEBT_REVENUE_ELEVATED
+    debt_to_revenue_critical: Decimal = DEBT_REVENUE_CRITICAL
+    apply_net_loss: bool = True
+    apply_material_loss: bool = True
+    apply_revenue_drop: bool = True
+    apply_interest_coverage: bool = True
+    apply_receivables: bool = True
+    apply_short_term_pressure: bool = True
+
+
+_POLICIES: dict[IssuerKind, _FinancialPolicy] = {
+    IssuerKind.CORPORATE: _FinancialPolicy(),
+    # Банк отчитывается по форме Банка России: промышленные коэффициенты к нему
+    # не применяются, риск оценивается по рейтингу и рыночным данным.
+    IssuerKind.BANK: _FinancialPolicy(
+        apply_negative_equity=False,
+        apply_leverage=False,
+        apply_debt_to_revenue=False,
+        apply_net_loss=False,
+        apply_material_loss=False,
+        apply_revenue_drop=False,
+        apply_interest_coverage=False,
+        apply_receivables=False,
+        apply_short_term_pressure=False,
+    ),
+    # SPV / структура фондирования: капитал символический, выручки может не быть,
+    # долг — это и есть выпуск, поэтому «промышленные» пороги не применяются.
+    # Остаются покрытие процентов и краткосрочная ликвидность, если они раскрыты.
+    IssuerKind.SPV: _FinancialPolicy(
+        apply_negative_equity=False,
+        apply_leverage=False,
+        apply_debt_to_revenue=False,
+        apply_material_loss=False,
+        apply_revenue_drop=False,
+        apply_receivables=False,
+    ),
+    # Лизинг: долг и дебиторка — бизнес-модель; пороги долг/капитал выше,
+    # долг/выручка и дебиторка к выручке не сопоставимы с производством.
+    IssuerKind.LEASING: _FinancialPolicy(
+        leverage_elevated=LEASING_LEVERAGE_ELEVATED,
+        leverage_critical=LEASING_LEVERAGE_CRITICAL,
+        apply_debt_to_revenue=False,
+        apply_receivables=False,
+    ),
+}
+
+
+def _policy(kind: IssuerKind) -> _FinancialPolicy:
+    """Политика применимых проверок для типа эмитента."""
+    return _POLICIES.get(kind, _POLICIES[IssuerKind.CORPORATE])
+
+
+def _has_high_debt(ratios: FinancialRatios, *, kind: IssuerKind = IssuerKind.CORPORATE) -> bool:
+    """Долговая нагрузка выше повышенного порога с учётом типа эмитента."""
+    policy = _policy(kind)
+    if policy.apply_negative_equity and ratios.negative_equity:
         return True
-    if ratios.debt_to_revenue is not None and ratios.debt_to_revenue >= DEBT_REVENUE_ELEVATED:
+    if (
+        policy.apply_debt_to_revenue
+        and ratios.debt_to_revenue is not None
+        and ratios.debt_to_revenue >= policy.debt_to_revenue_elevated
+    ):
         return True
-    return ratios.debt_to_equity is not None and ratios.debt_to_equity >= LEVERAGE_ELEVATED
+    return (
+        policy.apply_leverage
+        and ratios.debt_to_equity is not None
+        and ratios.debt_to_equity >= policy.leverage_elevated
+    )
 
 
 def _is_material_loss(latest: FinancialYear) -> bool:
@@ -549,12 +756,15 @@ def _is_material_loss(latest: FinancialYear) -> bool:
     return False
 
 
-def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[RiskFactor]:
-    """Факторы по коэффициентам последнего раскрытого года."""
+def _financial_factors(
+    latest: FinancialYear, ratios: FinancialRatios, *, kind: IssuerKind = IssuerKind.CORPORATE
+) -> list[RiskFactor]:
+    """Факторы по коэффициентам последнего раскрытого года (с учётом типа эмитента)."""
+    policy = _policy(kind)
     factors: list[RiskFactor] = []
     year = latest.year
 
-    if ratios.negative_equity:
+    if policy.apply_negative_equity and ratios.negative_equity:
         factors.append(
             RiskFactor(
                 code="negative_equity",
@@ -567,8 +777,8 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
             )
         )
 
-    if ratios.debt_to_equity is not None:
-        if ratios.debt_to_equity > LEVERAGE_CRITICAL:
+    if policy.apply_leverage and ratios.debt_to_equity is not None:
+        if ratios.debt_to_equity > policy.leverage_critical:
             factors.append(
                 RiskFactor(
                     code="leverage_critical",
@@ -576,11 +786,11 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
                     title="Критическая долговая нагрузка (долг / капитал)",
                     detail=(
                         f"долг/капитал = {ratios.debt_to_equity:.2f} "
-                        f"(порог {LEVERAGE_CRITICAL}) за {year} год"
+                        f"(порог {policy.leverage_critical}) за {year} год"
                     ),
                 )
             )
-        elif ratios.debt_to_equity >= LEVERAGE_ELEVATED:
+        elif ratios.debt_to_equity >= policy.leverage_elevated:
             factors.append(
                 RiskFactor(
                     code="leverage_elevated",
@@ -588,13 +798,13 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
                     title="Повышенная долговая нагрузка (долг / капитал)",
                     detail=(
                         f"долг/капитал = {ratios.debt_to_equity:.2f} "
-                        f"(порог {LEVERAGE_ELEVATED}) за {year} год"
+                        f"(порог {policy.leverage_elevated}) за {year} год"
                     ),
                 )
             )
 
-    if ratios.debt_to_revenue is not None:
-        if ratios.debt_to_revenue > DEBT_REVENUE_CRITICAL:
+    if policy.apply_debt_to_revenue and ratios.debt_to_revenue is not None:
+        if ratios.debt_to_revenue > policy.debt_to_revenue_critical:
             factors.append(
                 RiskFactor(
                     code="debt_to_revenue_critical",
@@ -602,11 +812,11 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
                     title="Долг кратно превышает выручку",
                     detail=(
                         f"долг/выручка = {ratios.debt_to_revenue:.2f} "
-                        f"(порог {DEBT_REVENUE_CRITICAL}) за {year} год"
+                        f"(порог {policy.debt_to_revenue_critical}) за {year} год"
                     ),
                 )
             )
-        elif ratios.debt_to_revenue >= DEBT_REVENUE_ELEVATED:
+        elif ratios.debt_to_revenue >= policy.debt_to_revenue_elevated:
             factors.append(
                 RiskFactor(
                     code="debt_to_revenue_elevated",
@@ -614,12 +824,12 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
                     title="Повышенная долговая нагрузка (долг / выручка)",
                     detail=(
                         f"долг/выручка = {ratios.debt_to_revenue:.2f} "
-                        f"(порог {DEBT_REVENUE_ELEVATED}) за {year} год"
+                        f"(порог {policy.debt_to_revenue_elevated}) за {year} год"
                     ),
                 )
             )
 
-    if latest.net_profit is not None and latest.net_profit < ZERO:
+    if policy.apply_net_loss and latest.net_profit is not None and latest.net_profit < ZERO:
         factors.append(
             RiskFactor(
                 code="net_loss",
@@ -628,7 +838,11 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
                 detail=f"чистый убыток за {year} год: {format_rub(-latest.net_profit)}",
             )
         )
-        if _has_high_debt(ratios) and _is_material_loss(latest):
+        if (
+            policy.apply_material_loss
+            and _has_high_debt(ratios, kind=kind)
+            and _is_material_loss(latest)
+        ):
             factors.append(
                 RiskFactor(
                     code="loss_with_high_debt",
@@ -641,8 +855,10 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
                 )
             )
 
-    if ratios.revenue_yoy_percent is not None and (
-        ratios.revenue_yoy_percent <= REVENUE_DROP_PERCENT
+    if (
+        policy.apply_revenue_drop
+        and ratios.revenue_yoy_percent is not None
+        and ratios.revenue_yoy_percent <= REVENUE_DROP_PERCENT
     ):
         factors.append(
             RiskFactor(
@@ -657,7 +873,8 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
         )
 
     if (
-        ratios.short_term_debt_share is not None
+        policy.apply_short_term_pressure
+        and ratios.short_term_debt_share is not None
         and ratios.short_term_debt_share > SHORT_TERM_DEBT_SHARE_HIGH
         and (
             ratios.cash_to_short_term_debt is None
@@ -681,7 +898,7 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
             )
         )
 
-    if ratios.interest_coverage is not None:
+    if policy.apply_interest_coverage and ratios.interest_coverage is not None:
         if ratios.interest_coverage < INTEREST_COVERAGE_CRITICAL:
             factors.append(
                 RiskFactor(
@@ -710,7 +927,8 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
             )
 
     if (
-        ratios.receivables_to_revenue is not None
+        policy.apply_receivables
+        and ratios.receivables_to_revenue is not None
         and ratios.receivables_to_revenue > RECEIVABLES_TO_REVENUE_HIGH
     ):
         factors.append(
@@ -726,7 +944,8 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
         )
 
     if (
-        ratios.receivables_growth_gap is not None
+        policy.apply_receivables
+        and ratios.receivables_growth_gap is not None
         and ratios.receivables_growth_gap > RECEIVABLES_GROWTH_GAP_PP
     ):
         factors.append(
@@ -744,18 +963,31 @@ def _financial_factors(latest: FinancialYear, ratios: FinancialRatios) -> list[R
         )
 
     if not factors:
-        factors.append(
-            RiskFactor(
-                code="financial_health_ok",
-                severity=RiskSeverity.LOW,
-                title="Долговая нагрузка и рентабельность в пределах нормы",
-                detail=(
-                    f"за {year} год: долг/капитал {_ratio_text(ratios.debt_to_equity)}, "
-                    f"долг/выручка {_ratio_text(ratios.debt_to_revenue)}, "
-                    f"рентабельность {_margin_text(ratios.net_margin)}"
-                ),
+        if kind is IssuerKind.BANK:
+            factors.append(
+                RiskFactor(
+                    code="financials_not_applicable_bank",
+                    severity=RiskSeverity.INFO,
+                    title="Промышленные коэффициенты к банку не применяются",
+                    detail=(
+                        "кредитная организация отчитывается по форме Банка России — "
+                        "риск оценивается по кредитному рейтингу и рыночным данным"
+                    ),
+                )
             )
-        )
+        else:
+            factors.append(
+                RiskFactor(
+                    code="financial_health_ok",
+                    severity=RiskSeverity.LOW,
+                    title="Долговая нагрузка и рентабельность в пределах нормы",
+                    detail=(
+                        f"за {year} год: долг/капитал {_ratio_text(ratios.debt_to_equity)}, "
+                        f"долг/выручка {_ratio_text(ratios.debt_to_revenue)}, "
+                        f"рентабельность {_margin_text(ratios.net_margin)}"
+                    ),
+                )
+            )
     return factors
 
 
@@ -769,14 +1001,17 @@ def _margin_text(value: Decimal | None) -> str:
     return "н/д" if value is None else f"{value:.1%}"
 
 
-def _missing_financials_factor(profile: IssuerProfile) -> RiskFactor:
-    """Фактор отсутствия БФО в ГИР БО с учётом публичности эмитента.
+def _missing_financials_factor(
+    profile: IssuerProfile, *, kind: IssuerKind = IssuerKind.CORPORATE
+) -> RiskFactor:
+    """Фактор отсутствия БФО в ГИР БО с учётом типа и публичности эмитента.
 
-    Банк публикует отчётность по форме ЦБ РФ, а публичный эмитент (рейтинг или
-    облигации на Мосбирже) оценивается рынком — для них отсутствие БФО в ГИР БО
+    Банк публикует отчётность по форме ЦБ РФ, SPV — структура фондирования без
+    промышленной отчётности, а публичный эмитент (рейтинг или облигации на
+    Мосбирже) оценивается рынком — для них отсутствие БФО в ГИР БО
     информационное примечание, а не автоматический «красный» уровень.
     """
-    if looks_like_bank(profile.name, profile.short_name):
+    if kind is IssuerKind.BANK:
         return RiskFactor(
             code="financials_not_disclosed_bank",
             severity=RiskSeverity.INFO,
@@ -784,6 +1019,16 @@ def _missing_financials_factor(profile: IssuerProfile) -> RiskFactor:
             detail=(
                 "кредитная организация публикует отчётность по форме Банка России, "
                 "а не в ГИР БО — отсутствие данных не является риском"
+            ),
+        )
+    if kind is IssuerKind.SPV:
+        return RiskFactor(
+            code="financials_not_disclosed_spv",
+            severity=RiskSeverity.INFO,
+            title="Отчётность в ГИР БО не раскрывается: SPV / структура фондирования",
+            detail=(
+                "спецюрлицо выпускает ЦФА под конкретный актив или портфель — "
+                "промышленная БФО для него не показана, отсутствие данных не является риском"
             ),
         )
     if profile.rating_code is not None or profile.has_moex_bonds:
@@ -953,12 +1198,16 @@ def _strong_debt_coverage(ratios: FinancialRatios) -> bool:
 
 
 def _routine_funding_basis(
-    profile: IssuerProfile, ratios: FinancialRatios
+    profile: IssuerProfile,
+    ratios: FinancialRatios,
+    *,
+    kind: IssuerKind = IssuerKind.CORPORATE,
 ) -> tuple[str, str] | None:
     """Почему рисунок фондирования эмитента — рутина, а не риск.
 
     Возвращает ``(вид, пояснение)`` или ``None``:
 
+    * ``spv`` — структура фондирования: серийные выпуски её бизнес-модель;
     * ``rating`` — действующий инвестиционный рейтинг (``BBB-`` и выше);
     * ``coverage`` — проценты и краткосрочный долг покрываются с запасом;
     * ``scale`` — крупный бизнес (выручка от 10 млрд ₽) с умеренной нагрузкой
@@ -968,6 +1217,8 @@ def _routine_funding_basis(
     ставки фиксируются как **наблюдаемые факты** (``info``), но не поднимают
     «светофор»: рынок и рейтинг уже учитывают его кредитное качество.
     """
+    if kind is IssuerKind.SPV:
+        return "spv", "SPV / структура фондирования: серийные выпуски — модель фондирования"
     investment = _investment_rating_code(profile)
     if investment is not None:
         return "rating", f"у эмитента инвестиционный рейтинг {investment}"
@@ -977,17 +1228,18 @@ def _routine_funding_basis(
     if latest is not None and latest.revenue is not None:
         revenue = ensure_decimal(latest.revenue, field="revenue")
         profit_ok = latest.net_profit is None or latest.net_profit >= ZERO
-        if revenue >= REVENUE_MEDIUM and profit_ok and not _has_high_debt(ratios):
+        if revenue >= REVENUE_MEDIUM and profit_ok and not _has_high_debt(ratios, kind=kind):
             return "scale", "крупный масштаб бизнеса и умеренная долговая нагрузка"
     return None
 
 
-def _refinancing_pressure(
-    profile: IssuerProfile, ratios: FinancialRatios, spiral: DebtSpiralAssessment
-) -> tuple[str, ...]:
+def _refinancing_pressure(ratios: FinancialRatios, spiral: DebtSpiralAssessment) -> tuple[str, ...]:
     """Причины, превращающие частые выпуски в реальный риск рефинансирования.
 
     Пустой кортеж — признаков давления нет: сама серийность штрафа не даёт.
+    Отсутствие ликвидного облигационного бенчмарка сюда **не** входит: это
+    пробел данных (отдельный ``info``-фактор ``data_gap``), а не признак
+    давления рефинансирования.
     """
     reasons: list[str] = []
     if (
@@ -1004,8 +1256,6 @@ def _refinancing_pressure(
         reasons.append(
             f"покрытие краткосрочного долга деньгами {ratios.cash_to_short_term_debt:.2f}"
         )
-    if not profile.has_moex_bonds and profile.moex_gspread_bps is None:
-        reasons.append("нет ликвидного рыночного бенчмарка по облигациям")
     return tuple(reasons)
 
 
@@ -1067,6 +1317,7 @@ def _spiral_factors(
     meaningful = [
         factor for factor in factors if factor.severity in (RiskSeverity.MEDIUM, RiskSeverity.HIGH)
     ]
+    meaningful_groups = {SPIRAL_RISK_GROUPS.get(factor.code, factor.code) for factor in meaningful}
     if spiral.signal_count >= SPIRAL_COMBO_SIGNALS:
         if routine_note is not None:
             factors.append(
@@ -1080,14 +1331,15 @@ def _spiral_factors(
                     ),
                 )
             )
-        elif len(meaningful) >= SPIRAL_COMBO_SIGNALS:
+        elif len(meaningful_groups) >= SPIRAL_COMBO_SIGNALS:
             factors.append(
                 RiskFactor(
                     code="debt_spiral_combination",
                     severity=RiskSeverity.HIGH,
                     title="Сочетание сигналов долговой спирали",
                     detail=(
-                        f"{len(meaningful)} значимых сигнала одновременно: "
+                        f"{len(meaningful_groups)} независимых группы признаков одновременно "
+                        f"({', '.join(sorted(meaningful_groups))}): "
                         + "; ".join(signal.title.lower() for signal in spiral.signals)
                     ),
                 )
@@ -1099,7 +1351,7 @@ def _spiral_factors(
                     severity=RiskSeverity.INFO,
                     title="Фондирование без подтверждённых признаков спирали",
                     detail=(
-                        f"{spiral.signal_count} сигнала по выпускам ЦФА, но значимых "
+                        f"{spiral.signal_count} сигнала по выпускам ЦФА, но независимых "
                         "признаков рефинансирования меньше двух — уровень не поднимается"
                     ),
                 )
@@ -1182,41 +1434,160 @@ def _level_from_factors(factors: Sequence[RiskFactor]) -> RiskLevel:
 
 
 def _score_from_factors(factors: Sequence[RiskFactor]) -> int:
-    """Балл 0..100 для совместимости с UI (уровень определяется факторами)."""
-    return min(sum(factor.points for factor in factors), MAX_SCORE)
+    """Балл 0..100: один и тот же риск не засчитывается дважды.
+
+    Факторы одной группы (:data:`FACTOR_RISK_GROUPS`) вносят вклад один раз —
+    по максимальному баллу. Например, ``leverage_critical`` и
+    ``debt_to_revenue_critical`` описывают одну долговую нагрузку.
+    """
+    group_points: dict[str, int] = {}
+    for factor in factors:
+        group = FACTOR_RISK_GROUPS.get(factor.code, factor.code)
+        group_points[group] = max(group_points.get(group, 0), factor.points)
+    return min(sum(group_points.values()), MAX_SCORE)
+
+
+def _data_gap_factor() -> RiskFactor:
+    """Явный пробел данных: нет ликвидного облигационного бенчмарка.
+
+    Отсутствие рыночного бенчмарка — это отсутствие оценки, а не риск: фактор
+    всегда ``info`` и не участвует в «светофоре» и давлении рефинансирования.
+    """
+    return RiskFactor(
+        code=DATA_GAP_CODE,
+        severity=RiskSeverity.INFO,
+        title="Пробел данных: нет рыночного бенчмарка облигаций",
+        detail=(
+            "биржевые облигации эмитента на Мосбирже не найдены или не торгуются — "
+            "медианный G-spread к ОФЗ не рассчитан; это отсутствие данных, а не риск"
+        ),
+        params={"gap": "missing_market_benchmark"},
+    )
+
+
+def _issuer_kind_factor(classification: IssuerKindClassification) -> RiskFactor:
+    """Справочный фактор о типе эмитента и правиле классификации."""
+    return RiskFactor(
+        code=ISSUER_KIND_CODE,
+        severity=RiskSeverity.INFO,
+        title=f"Тип эмитента: {ISSUER_KIND_LABELS[classification.kind]}",
+        detail=classification.reason,
+        params={"kind": classification.kind.value, "reason": classification.reason},
+    )
+
+
+def _conservative_grade(profile: IssuerProfile) -> int | None:
+    """Грейд консервативного действующего рейтинга (реестры → legacy-колонка)."""
+    conservative = worst_active_rating(profile.ratings)
+    if conservative is not None:
+        return conservative.grade
+    return rating_grade(profile.credit_rating)
+
+
+def _has_negative_rating_outlook(profile: IssuerProfile) -> bool:
+    """Хотя бы один действующий рейтинг имеет негативный прогноз."""
+    return any(item.has_negative_outlook for item in active_ratings(profile.ratings))
+
+
+def _apply_rating_counterbalance(
+    factors: Sequence[RiskFactor], profile: IssuerProfile
+) -> list[RiskFactor]:
+    """Контрбаланс инвестиционного рейтинга (Блок Б).
+
+    Один косвенный фактор высокого уровня (рыночный стресс по G-spread или
+    агрегированное сочетание сигналов спирали) не должен автоматически делать
+    эмитента ``high``, если у него инвестиционный рейтинг (``BBB-`` и выше) и
+    нет негативного прогноза. Для первоклассного рейтинга (``AA-`` и выше)
+    такой фактор переводится в ``info`` (как демпфирование рыночной поправки в
+    Монте-Карло), для инвестиционного среднего уровня (``A+``..``BBB-``) — в
+    ``medium``. Подтверждённые фундаментальные риски (долг, покрытие
+    процентов, убыток) контрбалансом не снимаются.
+    """
+    grade = _conservative_grade(profile)
+    if grade is None or grade > GRADE_INVESTMENT_MAX:
+        return list(factors)
+    rating_code = profile.rating_code or "инвестиционный"
+    prime = grade <= GRADE_PRIME_MAX and not _has_negative_rating_outlook(profile)
+    adjusted: list[RiskFactor] = []
+    for factor in factors:
+        if factor.severity is not RiskSeverity.HIGH or factor.code not in INDIRECT_HIGH_CODES:
+            adjusted.append(factor)
+            continue
+        if prime:
+            note = (
+                f"инвестиционный рейтинг {rating_code} первоклассного уровня (AA- и выше) "
+                "— одномоментный косвенный фактор не поднимает уровень"
+            )
+            severity = RiskSeverity.INFO
+        else:
+            note = (
+                f"инвестиционный рейтинг {rating_code} ограничивает вклад одного "
+                "косвенного фактора — уровень не поднимается до high"
+            )
+            severity = RiskSeverity.MEDIUM
+        adjusted.append(
+            RiskFactor(
+                code=factor.code,
+                severity=severity,
+                title=factor.title,
+                detail=f"{factor.detail}; {note}" if factor.detail else note,
+                params=factor.params,
+            )
+        )
+    return adjusted
 
 
 def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
     """Посчитать «светофор» эмитента по БФО ГИР БО, выпускам ЦФА и рынку.
 
-    Шаги: коэффициенты последнего раскрытого года → калибровка серийности
-    (рейтинг / покрытие долга / давление рефинансирования) → сигналы долговой
-    спирали → рыночный G-spread облигаций → набор объяснимых факторов →
-    уровень как максимум подтверждённой серьёзности.
+    Шаги: тип эмитента (:mod:`domain.issuer_kind`) → коэффициенты последнего
+    раскрытого года с порогами под тип → калибровка серийности (рейтинг /
+    покрытие долга / давление рефинансирования) → сигналы долговой спирали →
+    рыночный G-spread облигаций → пробел данных о бенчмарке → контрбаланс
+    инвестиционного рейтинга → уровень как максимум подтверждённой серьёзности.
     """
+    classification = profile.kind_classification
+    kind = classification.kind
     ratios = compute_financial_ratios(profile.financials)
     latest = ratios.latest
-    spiral = detect_debt_spiral(
-        profile.issues,
-        revenue=latest.revenue if latest is not None else None,
-        equity=latest.equity if latest is not None else None,
-        reference_date=profile.reference_date,
-    )
+    if kind is IssuerKind.SPV:
+        # SPV: объём ЦФА к капиталу/выручке не показатель — фондирование и есть
+        # назначение структуры, поэтому доли к капиталу/выручке не передаются.
+        spiral = detect_debt_spiral(profile.issues, reference_date=profile.reference_date)
+    elif kind is IssuerKind.LEASING:
+        spiral = detect_debt_spiral(
+            profile.issues,
+            revenue=latest.revenue if latest is not None else None,
+            equity=latest.equity if latest is not None else None,
+            reference_date=profile.reference_date,
+            equity_threshold=LEASING_DFA_TO_EQUITY_THRESHOLD,
+        )
+    else:
+        spiral = detect_debt_spiral(
+            profile.issues,
+            revenue=latest.revenue if latest is not None else None,
+            equity=latest.equity if latest is not None else None,
+            reference_date=profile.reference_date,
+        )
     factors: list[RiskFactor] = []
     if latest is None:
-        factors.append(_missing_financials_factor(profile))
+        factors.append(_missing_financials_factor(profile, kind=kind))
     else:
-        factors.extend(_financial_factors(latest, ratios))
+        factors.extend(_financial_factors(latest, ratios, kind=kind))
     factors.extend(
         _spiral_factors(
             spiral,
-            routine_basis=_routine_funding_basis(profile, ratios),
-            refinancing_reasons=_refinancing_pressure(profile, ratios, spiral),
+            routine_basis=_routine_funding_basis(profile, ratios, kind=kind),
+            refinancing_reasons=_refinancing_pressure(ratios, spiral),
         )
     )
     factors.extend(_rating_factors(profile))
     factors.extend(_market_factors(profile))
     factors.append(_credit_rating_factor(profile))
+    if profile.moex_gspread_bps is None:
+        factors.append(_data_gap_factor())
+    factors.append(_issuer_kind_factor(classification))
+    factors = _apply_rating_counterbalance(factors, profile)
 
     return IssuerRiskScoring(
         level=_level_from_factors(factors),
@@ -1224,4 +1595,5 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
         factors=tuple(factors),
         ratios=ratios,
         debt_spiral=spiral,
+        issuer_kind=kind,
     )

@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -177,39 +177,68 @@ def _refinancing_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal 
     размещение»: это наблюдаемый факт перекладывания долга, а не любое
     формальное совпадение дат. Выпуск, размещённый позже текущего, в качестве
     «предыдущего» не рассматривается.
+
+    Сложность O(n log n): выпуски обходятся по возрастанию даты размещения, а
+    даты погашения уже размещённых выпусков держатся в отсортированном списке,
+    поэтому кандидаты в окне ±30 дней находятся двоичным поиском, а не полным
+    перебором пар (важно для эмитентов с сотнями выпусков, например ГПБ).
     """
     placed = _placed(issues)
-    best: tuple[int, DebtSpiralSignal] | None = None
-    for current_date, current in placed:
-        for previous_date, previous in placed:
-            if previous is current or previous.maturity_date is None:
-                continue
-            if previous_date >= current_date:
-                continue
-            gap = (current_date - previous.maturity_date).days
-            if abs(gap) > REFINANCING_WINDOW_DAYS:
-                continue
-            signal = DebtSpiralSignal(
-                code=REFINANCING_CODE,
-                severity=RiskSeverity.MEDIUM,
-                title="Рефинансирование выпуска встык",
-                detail=(
-                    f"«{current.external_id}» размещён {current_date:%d.%m.%Y}, "
-                    f"погашение «{previous.external_id}» — {previous.maturity_date:%d.%m.%Y}; "
-                    f"разрыв {gap} дн. (порог ±{REFINANCING_WINDOW_DAYS} дн.)"
-                ),
-                params={
-                    "current_issue": current.external_id,
-                    "previous_issue": previous.external_id,
-                    "current_placement_date": current_date.isoformat(),
-                    "previous_maturity_date": previous.maturity_date.isoformat(),
-                    "gap_days": gap,
-                    "window_days": REFINANCING_WINDOW_DAYS,
-                },
-            )
-            if best is None or abs(gap) < best[0]:
-                best = (abs(gap), signal)
-    return None if best is None else best[1]
+    # (дата погашения, порядковый номер размещения, выпуск) — по дате погашения.
+    maturities: list[tuple[date, int, DfaIssueSnapshot]] = []
+    best_key: tuple[int, int, int] | None = None
+    best_pair: tuple[date, DfaIssueSnapshot, DfaIssueSnapshot, date, int] | None = None
+    total = len(placed)
+    index = 0
+    while index < total:
+        group_date = placed[index][0]
+        group_end = index
+        while group_end < total and placed[group_end][0] == group_date:
+            group_end += 1
+        # Сначала ищем «предыдущие» только среди более ранних дат размещения.
+        for position in range(index, group_end):
+            current_date, current = placed[position]
+            window_start = current_date - timedelta(days=REFINANCING_WINDOW_DAYS)
+            window_end = current_date + timedelta(days=REFINANCING_WINDOW_DAYS)
+            cursor = bisect_left(maturities, window_start, key=lambda item: item[0])
+            while cursor < len(maturities) and maturities[cursor][0] <= window_end:
+                maturity_date, previous_index, previous = maturities[cursor]
+                gap = (current_date - maturity_date).days
+                key = (abs(gap), position, previous_index)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_pair = (current_date, current, previous, maturity_date, gap)
+                cursor += 1
+        for position in range(index, group_end):
+            _, current = placed[position]
+            if current.maturity_date is not None:
+                insort(
+                    maturities,
+                    (current.maturity_date, position, current),
+                    key=lambda item: item[0],
+                )
+        index = group_end
+    if best_pair is None:
+        return None
+    current_date, current, previous, maturity_date, gap = best_pair
+    return DebtSpiralSignal(
+        code=REFINANCING_CODE,
+        severity=RiskSeverity.MEDIUM,
+        title="Рефинансирование выпуска встык",
+        detail=(
+            f"«{current.external_id}» размещён {current_date:%d.%m.%Y}, "
+            f"погашение «{previous.external_id}» — {maturity_date:%d.%m.%Y}; "
+            f"разрыв {gap} дн. (порог ±{REFINANCING_WINDOW_DAYS} дн.)"
+        ),
+        params={
+            "current_issue": current.external_id,
+            "previous_issue": previous.external_id,
+            "current_placement_date": current_date.isoformat(),
+            "previous_maturity_date": maturity_date.isoformat(),
+            "gap_days": gap,
+            "window_days": REFINANCING_WINDOW_DAYS,
+        },
+    )
 
 
 def _serial_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal | None:
@@ -314,9 +343,18 @@ def _funding_cost_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal
 
 
 def _volume_signal(
-    active_volume: Decimal | None, *, revenue: Decimal | None, equity: Decimal | None
+    active_volume: Decimal | None,
+    *,
+    revenue: Decimal | None,
+    equity: Decimal | None,
+    equity_threshold: Decimal = DFA_TO_EQUITY_THRESHOLD,
+    revenue_threshold: Decimal = DFA_TO_REVENUE_THRESHOLD,
 ) -> DebtSpiralSignal | None:
-    """Активные ЦФА превышают 50% капитала или 30% годовой выручки."""
+    """Активные ЦФА превышают порог к капиталу или к годовой выручке.
+
+    Пороги — параметры конфигурации: для лизинга доля к капиталу считается по
+    повышенному порогу, для SPV сигнал не применяется вовсе.
+    """
     if active_volume is None or active_volume <= ZERO:
         return None
     reasons: list[str] = []
@@ -324,12 +362,16 @@ def _volume_signal(
     revenue_share: Decimal | None = None
     if equity is not None and equity > ZERO:
         equity_share = active_volume / equity
-        if equity_share > DFA_TO_EQUITY_THRESHOLD:
-            reasons.append(f"{_percent(equity_share)} собственного капитала (порог 50%)")
+        if equity_share > equity_threshold:
+            reasons.append(
+                f"{_percent(equity_share)} собственного капитала (порог {equity_threshold:.0%})"
+            )
     if revenue is not None and revenue > ZERO:
         revenue_share = active_volume / revenue
-        if revenue_share > DFA_TO_REVENUE_THRESHOLD:
-            reasons.append(f"{_percent(revenue_share)} годовой выручки (порог 30%)")
+        if revenue_share > revenue_threshold:
+            reasons.append(
+                f"{_percent(revenue_share)} годовой выручки (порог {revenue_threshold:.0%})"
+            )
     if not reasons:
         return None
     params: dict[str, object] = {"active_volume_rub": str(active_volume)}
@@ -352,13 +394,17 @@ def detect_debt_spiral(
     revenue: Decimal | None = None,
     equity: Decimal | None = None,
     reference_date: date | None = None,
+    equity_threshold: Decimal = DFA_TO_EQUITY_THRESHOLD,
+    revenue_threshold: Decimal = DFA_TO_REVENUE_THRESHOLD,
 ) -> DebtSpiralAssessment:
     """Найти объяснимые сигналы долговой спирали по выпускам одного эмитента.
 
     :param issues: снимки выпусков ЦФА эмитента (порядок не важен);
     :param revenue: выручка последнего отчётного года, ₽;
     :param equity: собственный капитал последнего отчётного года, ₽;
-    :param reference_date: дата расчёта — какие выпуски считать активными.
+    :param reference_date: дата расчёта — какие выпуски считать активными;
+    :param equity_threshold: порог активных ЦФА к собственному капиталу;
+    :param revenue_threshold: порог активных ЦФА к годовой выручке.
     """
     snapshots = tuple(issues)
     active_volume = _active_volume(snapshots, reference_date=reference_date)
@@ -370,6 +416,8 @@ def detect_debt_spiral(
             active_volume,
             revenue=_parse(revenue, field="revenue"),
             equity=_parse(equity, field="equity"),
+            equity_threshold=equity_threshold,
+            revenue_threshold=revenue_threshold,
         ),
     )
     signals = tuple(signal for signal in candidates if signal is not None)

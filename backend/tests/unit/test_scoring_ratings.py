@@ -184,8 +184,11 @@ def test_prime_boundary_and_below_are_different() -> None:
     # С v2 инвестиционный рейтинг (A и выше BBB-) уже снимает штраф за серийность.
     assert _severity(below_prime, SERIAL_CODE) is RiskSeverity.INFO
     assert score_issuer(below_prime).level is not RiskLevel.HIGH
-    # BB+ — спекулятивный рейтинг: серийные займы без рыночного бенчмарка остаются medium.
-    assert _severity(speculative, SERIAL_CODE) is RiskSeverity.MEDIUM
+    # BB+ — спекулятивный рейтинг: уровень medium даёт сам рейтинг, а отсутствие
+    # бенчмарка — пробел данных (info), а не признак давления рефинансирования.
+    assert _severity(speculative, SERIAL_CODE) is RiskSeverity.INFO
+    assert score_issuer(speculative).level is RiskLevel.MEDIUM
+    assert _severity(speculative, "rating_speculative") is RiskSeverity.MEDIUM
 
 
 def test_negative_outlook_adds_medium_factor() -> None:

@@ -19,6 +19,7 @@ from core.time import moscow_today
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
 from db.models.metrics import IssueMetrics
+from domain.scoring import NEUTRAL_FACTOR_CODES
 from domain.types import CouponType, ExtractionStatus, RiskLevel
 
 SortField = Literal[
@@ -111,6 +112,91 @@ class IssueRow:
 
     issue: DfaIssue
     metrics: IssueMetrics | None
+
+    @property
+    def data_gaps(self) -> tuple[str, ...]:
+        """Коды пробелов данных строки (пусто — данных достаточно для оценки)."""
+        return issue_data_gaps(self.issue, self.metrics, self.issue.issuer)
+
+    @property
+    def risk_data_status(self) -> RiskDataStatus:
+        """Статус данных о риске: ``assessed`` / ``data_insufficient`` / ..."""
+        return risk_data_status(self.issue, self.metrics, self.issue.issuer)
+
+
+#: Статус данных о риске строки скринера (отличает пробел данных от риска).
+#:
+#: * ``assessed`` — риск эмитента подтверждён содержательными факторами;
+#: * ``data_insufficient`` — эмитент есть, но его факторы — только пробелы данных;
+#: * ``unknown`` — выпуск с ИНН есть, а эмитент не оценён (нет ``risk_reasons``);
+#: * ``missing_inn`` — у выпуска нет ИНН эмитента;
+#: * ``missing_metrics`` — нет материализованной доходности (``gross_xirr``).
+RiskDataStatus = Literal[
+    "assessed", "data_insufficient", "unknown", "missing_inn", "missing_metrics"
+]
+RISK_DATA_STATUSES: tuple[RiskDataStatus, ...] = (
+    "assessed",
+    "data_insufficient",
+    "unknown",
+    "missing_inn",
+    "missing_metrics",
+)
+
+
+def _reason_codes(issuer: Issuer) -> set[str]:
+    """Коды факторов риска материализованного эмитента (``risk_reasons``)."""
+    codes: set[str] = set()
+    for item in issuer.risk_reasons or []:
+        if isinstance(item, dict) and item.get("code"):
+            codes.add(str(item["code"]))
+    return codes
+
+
+def issue_data_gaps(
+    issue: DfaIssue, metrics: IssueMetrics | None, issuer: Issuer | None
+) -> tuple[str, ...]:
+    """Явные пробелы данных строки скринера (пусто — данных достаточно).
+
+    Отличает отсутствие данных (``missing_inn``, ``missing_metrics``,
+    ``unknown``, ``data_insufficient``) от подтверждённого риска эмитента.
+    Эмитент считается оценённым, если в его ``risk_reasons`` есть хотя бы один
+    содержательный фактор (не только коды из :data:`domain.scoring.NEUTRAL_FACTOR_CODES`).
+    """
+    gaps: list[str] = []
+    if not issue.issuer_inn:
+        gaps.append("missing_inn")
+    if metrics is None or metrics.gross_xirr is None:
+        gaps.append("missing_metrics")
+    if issue.issuer_inn:
+        if issuer is None:
+            gaps.append("unknown")
+        else:
+            codes = _reason_codes(issuer)
+            if not codes or codes <= NEUTRAL_FACTOR_CODES:
+                gaps.append("data_insufficient")
+    return tuple(gaps)
+
+
+def risk_data_status(
+    issue: DfaIssue, metrics: IssueMetrics | None, issuer: Issuer | None
+) -> RiskDataStatus:
+    """Главный статус данных о риске (первый по приоритету пробел).
+
+    Приоритет: ``missing_inn`` → ``missing_metrics`` → ``unknown`` →
+    ``data_insufficient`` → ``assessed``. Статус не подменяет ``risk_level``:
+    он отвечает на вопрос «можно ли верить отсутствию/наличию риска».
+    """
+    gaps = set(issue_data_gaps(issue, metrics, issuer))
+    priority: tuple[RiskDataStatus, ...] = (
+        "missing_inn",
+        "missing_metrics",
+        "unknown",
+        "data_insufficient",
+    )
+    for status in priority:
+        if status in gaps:
+            return status
+    return "assessed"
 
 
 async def fetch_issue_card(session: AsyncSession, issue_id: int) -> IssueRow | None:

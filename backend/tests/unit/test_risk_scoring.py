@@ -232,7 +232,12 @@ def test_short_term_debt_pressure_is_medium_risk() -> None:
     assert "short_term_debt_pressure" in _code_set(profile)
 
 
-def test_two_debt_spiral_signals_raise_level_to_high() -> None:
+def test_related_refinancing_signals_are_not_double_counted() -> None:
+    """Рефинансирование встык + серийность — один рисунок рефинансирования.
+
+    Два связанных сигнала не превращаются в «сочетание спирали» (``high``):
+    без подтверждённого давления рефинансирования они остаются ``info``.
+    """
     profile = IssuerProfile(
         inn="7701234571",
         name="ООО «Спираль»",
@@ -279,8 +284,9 @@ def test_two_debt_spiral_signals_raise_level_to_high() -> None:
 
     assert {REFINANCING_CODE, SERIAL_CODE} <= codes
     assert DFA_VOLUME_CODE not in codes
-    assert "debt_spiral_combination" in codes
-    assert scoring.level is RiskLevel.HIGH
+    # Один и тот же риск (рисунок рефинансирования) не засчитан дважды.
+    assert "debt_spiral_combination" not in codes
+    assert scoring.level is RiskLevel.LOW
     assert scoring.debt_spiral.signal_count >= 2
 
 
