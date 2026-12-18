@@ -292,7 +292,14 @@ function Histogram({ bins }: { bins: SimulationHistogramBin[] }) {
 }
 
 /** Клиентский блок симуляции: слайдеры стресс-теста + метрики + график. */
-export function MonteCarloPanel({ issueId }: { issueId: number }) {
+export function MonteCarloPanel({
+  issueId,
+  initialUnavailable = null,
+}: {
+  issueId: number;
+  /** Если уже по карточке понятно, что симуляция неприменима — не шлём лишний 422-запрос. */
+  initialUnavailable?: { code: string; message: string } | null;
+}) {
   const [keyRateShift, setKeyRateShift] = useState(0);
   const [revenueShock, setRevenueShock] = useState(0);
   const debouncedKeyRateShift = useDebouncedValue(keyRateShift, STRESS_DEBOUNCE_MS);
@@ -306,13 +313,15 @@ export function MonteCarloPanel({ issueId }: { issueId: number }) {
         keyRateShiftBps: debouncedKeyRateShift,
         revenueShockPct: debouncedRevenueShock,
       }),
+    enabled: !initialUnavailable,
     // При движении слайдера держим прошлый результат на экране, пока идёт
     // пересчёт: карточка не «прыгает» и не мигает пустотой.
     placeholderData: keepPreviousData,
   });
 
-  const simulation = data && !("unavailable" in data) ? data : null;
-  const simulationUnavailable = data && "unavailable" in data ? data : null;
+  const simulation = !initialUnavailable && data && !("unavailable" in data) ? data : null;
+  const simulationUnavailable =
+    initialUnavailable ?? (data && "unavailable" in data ? data : null);
   const varPct = useMemo(() => toNumber(simulation?.var_95_xirr_pct), [simulation]);
   const maturityYears = useMemo(
     () => (simulation ? yearsFormatter.format(simulation.maturity_years) : "—"),
@@ -363,7 +372,7 @@ export function MonteCarloPanel({ issueId }: { issueId: number }) {
         </div>
       ) : null}
 
-      {!data && !isError ? (
+      {!initialUnavailable && !data && !isError ? (
         <p className="rounded-md border border-dashed border-line bg-surface-muted px-3 py-6 text-sm text-muted">
           Считаем 10 000 сценариев Монте-Карло…
         </p>

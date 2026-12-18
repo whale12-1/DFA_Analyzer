@@ -26,6 +26,7 @@ import {
   FLOW_TYPE_LABELS,
   couponDescription,
   documentUnavailableReasonHint,
+  formatBpsValue,
   formatDate,
   formatDateTime,
   formatMoney,
@@ -155,6 +156,32 @@ export default async function IssuePage({ params }: PageProps) {
     : null;
 
   const metrics = issue.metrics;
+  const hasCalculatedYield = Boolean(
+    metrics &&
+      (metrics.gross_xirr !== null ||
+        metrics.net_xirr_13 !== null ||
+        metrics.net_xirr_15 !== null),
+  );
+  const simulationUnavailable =
+    issue.extraction_status !== "complete"
+      ? {
+          code: "extraction_incomplete",
+          message: `Выпуск не разобран: параметров недостаточно для симуляции (extraction_status = ${issue.extraction_status}).`,
+        }
+      : issue.is_matured
+        ? {
+            code: "issue_matured",
+            message: "Выпуск уже погашен — симуляция будущих денежных потоков не применима.",
+          }
+        : !hasCalculatedYield
+          ? {
+              code: metrics?.metrics_skip_reason ?? "metrics_unavailable",
+              message:
+                (metrics?.metrics_skip_reason
+                  ? metricsSkipReasonHint(metrics.metrics_skip_reason)
+                  : undefined) ?? "Доходность выпуска не рассчитана — симуляция недоступна.",
+            }
+          : null;
   const documentUrl = issue.has_document ? issueDocumentUrl(issue.id) : null;
   const issuerHref = issue.issuer_inn ? `/issuers/${issue.issuer_inn}` : null;
   const needsReview = issue.extraction_status === "needs_review";
@@ -274,7 +301,7 @@ export default async function IssuePage({ params }: PageProps) {
             <MetricsSkipBadge reason={metrics.metrics_skip_reason} />
           ) : null}
         </div>
-        {metrics ? (
+        {metrics && hasCalculatedYield ? (
           <>
             {metrics.metrics_skip_reason ? (
               <div className="rounded-md border border-line bg-surface-muted/50 px-3 py-2 text-xs text-muted">
@@ -299,7 +326,7 @@ export default async function IssuePage({ params }: PageProps) {
                 value={
                   metrics.spread_to_ofz_bps === null || metrics.spread_to_ofz_bps === undefined
                     ? "нет кривой"
-                    : `${metrics.spread_to_ofz_bps} б.п.`
+                    : formatBpsValue(metrics.spread_to_ofz_bps)
                 }
                 hint={
                   metrics.ofz_benchmark_ytm
@@ -314,7 +341,7 @@ export default async function IssuePage({ params }: PageProps) {
                 value={
                   metrics.spread_to_moex_bps === null || metrics.spread_to_moex_bps === undefined
                     ? "нет бенчмарка"
-                    : `${metrics.spread_to_moex_bps} б.п.`
+                    : formatBpsValue(metrics.spread_to_moex_bps)
                 }
                 hint={
                   metrics.benchmark_secid
@@ -340,7 +367,7 @@ export default async function IssuePage({ params }: PageProps) {
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+          <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-line bg-surface px-4 py-5 text-sm text-muted">
             <div className="flex flex-wrap items-center gap-2">
               <span>
                 Метрики не рассчитаны (статус «
@@ -348,6 +375,9 @@ export default async function IssuePage({ params }: PageProps) {
               </span>
               <DocumentUnavailableBadge reason={issue.document_unavailable_reason} />
             </div>
+            {metrics?.metrics_skip_reason ? (
+              <span className="text-xs">{metricsSkipReasonHint(metrics.metrics_skip_reason)}</span>
+            ) : null}
             {issue.document_unavailable_reason ? (
               <span className="text-xs">
                 {documentUnavailableReasonHint(issue.document_unavailable_reason)}
@@ -361,7 +391,7 @@ export default async function IssuePage({ params }: PageProps) {
         <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
           Параметры выпуска
         </h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Parameter label="Номинал" value={formatMoney(issue.nominal, true)} />
           <Parameter label="Объём выпуска" value={formatMoneyCompact(issue.issue_volume)} />
           <Parameter
@@ -444,7 +474,7 @@ export default async function IssuePage({ params }: PageProps) {
         )}
       </section>
 
-      <MonteCarloPanel issueId={issue.id} />
+      <MonteCarloPanel issueId={issue.id} initialUnavailable={simulationUnavailable} />
 
       <AnalystReportPanel issueId={issue.id} />
 

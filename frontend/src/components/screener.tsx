@@ -299,8 +299,10 @@ export function Screener({
         </p>
       </div>
 
-      {/* Жизненный цикл + быстрые действия */}
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
+      {/* Объединённая панель фильтров */}
+      <div className="divide-y divide-line rounded-xl border border-line bg-surface shadow-panel">
+        {/* Жизненный цикл + быстрые действия */}
+        <div className="flex flex-wrap items-end gap-3 px-4 py-3">
         <div className="flex flex-col gap-1 text-xs text-muted">
           Жизненный цикл
           <div
@@ -370,12 +372,12 @@ export function Screener({
               Сбросить
             </button>
           ) : null}
-          <span>{isFetching ? "обновляю…" : `всего: ${total}`}</span>
+          <span className="tabular">{isFetching ? "обновляю…" : `всего: ${total}`}</span>
         </div>
-      </div>
+        </div>
 
-      {/* Основные фильтры */}
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
+        {/* Основные фильтры */}
+        <div className="flex flex-wrap items-end gap-3 px-4 py-3">
         <div className="flex flex-col gap-1 text-xs text-muted">
           Данные
           <div
@@ -473,6 +475,7 @@ export function Screener({
           />
           Доступно неквалам
         </label>
+        </div>
       </div>
 
       {/* Сворачиваемая панель дат */}
@@ -557,11 +560,12 @@ export function Screener({
         sorting={sorting}
         onSortingChange={handleSortingChange}
         manualSorting
+        isFetching={isFetching}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
         <span>
-          Сортировка и пагинация — серверные (SQL, `NULLS LAST`): строки{" "}
+          Сортировка и пагинация — серверные (SQL, NULLS LAST): строки{" "}
           <span className="tabular">
             {total === 0 ? 0 : offset + 1}–{pageEnd}
           </span>{" "}

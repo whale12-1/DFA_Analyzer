@@ -44,7 +44,7 @@ const RISK_STYLES: Record<RiskLevel, string> = {
 export function RiskBadge({ level, compact = false }: { level: RiskLevel; compact?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${RISK_STYLES[level]}`}
+      className={`inline-flex whitespace-nowrap items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${RISK_STYLES[level]}`}
       title={`Уровень риска: ${RISK_LEVEL_LABELS[level].toLowerCase()}`}
     >
       <span aria-hidden="true">●</span>
@@ -150,7 +150,7 @@ const COUPON_STYLES: Record<CouponType, string> = {
 export function CouponBadge({ type }: { type: CouponType }) {
   return (
     <span
-      className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${COUPON_STYLES[type]}`}
+      className={`inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${COUPON_STYLES[type]}`}
     >
       {COUPON_TYPE_LABELS[type]}
     </span>
@@ -161,7 +161,7 @@ export function CouponBadge({ type }: { type: CouponType }) {
 export function DemoBadge() {
   return (
     <span
-      className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line"
+      className="inline-flex whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line"
       title="Демонстрационные данные seed, а не живой выпуск ОИС"
     >
       Демо
@@ -176,7 +176,7 @@ export function DemoBadge() {
 export function MaturedBadge() {
   return (
     <span
-      className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line"
+      className="inline-flex whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line"
       title="Выпуск погашен: дата погашения в прошлом"
     >
       Погашен
@@ -201,7 +201,7 @@ export function ExtractionBadge({ status }: { status: ExtractionStatus }) {
         : "Ошибка разбора";
   return (
     <span
-      className="rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] text-risk-medium ring-1 ring-inset ring-risk-medium/30"
+      className="inline-flex whitespace-nowrap rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] text-risk-medium ring-1 ring-inset ring-risk-medium/30"
       title={`Статус данных: ${EXTRACTION_STATUS_LABELS[status] ?? status}`}
     >
       {label}
@@ -257,7 +257,7 @@ export function LegalFlags({
         <span
           key={flag.key}
           title={flag.title}
-          className={`rounded px-1.5 py-0.5 text-[11px] ring-1 ring-inset ${flag.className}`}
+          className={`inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] ring-1 ring-inset ${flag.className}`}
         >
           {flag.label}
         </span>
@@ -312,7 +312,7 @@ export function PremiumBadge({
   const sign = spread > 0 ? "+" : "";
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ring-1 ring-inset ${palette}`}
+      className={`inline-flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-xs ring-1 ring-inset ${palette}`}
       title={PREMIUM_LABELS[premiumClass]}
     >
       {sign}

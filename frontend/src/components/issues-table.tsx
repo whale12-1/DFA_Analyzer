@@ -56,20 +56,21 @@ const columns = [
       const name = issue.issuer_inn ? (
         <Link
           href={`/issuers/${issue.issuer_inn}`}
-          className="font-medium text-foreground underline-offset-2 hover:text-accent hover:underline"
+          title={issue.issuer_name}
+          className="line-clamp-2 font-medium leading-snug text-foreground underline-offset-2 transition-colors hover:text-accent hover:underline"
         >
           {issue.issuer_name}
         </Link>
       ) : (
         <span
-          className="font-medium text-foreground"
-          title="ИНН не сопоставлен: параметры и реквизиты — в PDF «Решение о выпуске»"
+          className="line-clamp-2 font-medium leading-snug text-foreground"
+          title={`${issue.issuer_name} — ИНН не сопоставлен: реквизиты в PDF «Решение о выпуске»`}
         >
           {issue.issuer_name}
         </span>
       );
       return (
-        <div className="flex flex-col gap-1">
+        <div className="flex max-w-[210px] flex-col gap-1">
           {name}
           <div className="flex flex-wrap items-center gap-1">
             {issue.risk_level ? <RiskBadge level={issue.risk_level} /> : null}
@@ -85,11 +86,6 @@ const columns = [
             )}
             {issue.is_demo ? <DemoBadge /> : null}
             <ExtractionBadge status={issue.extraction_status} />
-            {issue.is_qualified_only ? (
-              <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line">
-                только квалы
-              </span>
-            ) : null}
           </div>
         </div>
       );
@@ -100,28 +96,28 @@ const columns = [
     cell: (info) => {
       const issue = info.row.original;
       return (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex max-w-[240px] flex-col gap-1">
           <Link
             href={`/issues/${issue.id}`}
-            className="font-mono text-xs text-foreground underline-offset-2 hover:text-accent hover:underline"
-            title={`Карточка выпуска: ${issue.title}`}
+            className="block max-w-[180px] truncate font-mono text-xs text-foreground underline-offset-2 transition-colors hover:text-accent hover:underline"
+            title={`${issue.external_id} — ${issue.title}`}
           >
             {issue.external_id}
           </Link>
-          <span className="text-xs text-muted" title={issue.title}>
-            <span className="flex flex-wrap items-center gap-1">
-              <OisBadge name={issue.ois_name} />
-              {issue.instrument_kind && issue.instrument_kind !== "debt" ? (
-                <InstrumentKindBadge kind={issue.instrument_kind} />
-              ) : null}
-              <span className="min-w-0">{issue.title}</span>
-            </span>
+          <div className="flex flex-wrap items-center gap-1">
+            <OisBadge name={issue.ois_name} />
+            {issue.instrument_kind && issue.instrument_kind !== "debt" ? (
+              <InstrumentKindBadge kind={issue.instrument_kind} />
+            ) : null}
+            <LegalFlags
+              hasCallOption={issue.has_call_option}
+              hasPutOption={issue.has_put_option}
+              hasCollateral={issue.has_collateral}
+            />
+          </div>
+          <span className="line-clamp-2 text-xs leading-snug text-muted" title={issue.title}>
+            {issue.title}
           </span>
-          <LegalFlags
-            hasCallOption={issue.has_call_option}
-            hasPutOption={issue.has_put_option}
-            hasCollateral={issue.has_collateral}
-          />
         </div>
       );
     },
@@ -163,11 +159,12 @@ const columns = [
       const hasYield = issue.yield_net_percent != null || issue.yield_gross_percent != null;
       const showSkipBadge =
         Boolean(issue.metrics_skip_reason) &&
+        issue.metrics_skip_reason !== "matured" &&
         (!hasYield ||
           (issue.metrics_skip_reason !== "missing_benchmark" &&
             issue.metrics_skip_reason !== "missing_ofz_curve"));
       return (
-        <div className="flex flex-col items-end gap-0.5">
+        <div className="flex flex-col items-end gap-0.5 whitespace-nowrap">
           <span className="tabular font-semibold text-foreground">
             {formatPercent(issue.yield_net_percent)}
           </span>
@@ -210,12 +207,12 @@ const columns = [
       const issue = info.row.original;
       const spread = toNumber(issue.spread_to_ofz_bps);
       return (
-        <div className="flex flex-col items-start gap-1">
+        <div className="flex flex-col items-start gap-1 whitespace-nowrap">
           <span className="tabular text-sm font-semibold text-foreground">
             {spread === null ? "нет кривой" : `${spread > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU").format(spread)} б.п.`}
           </span>
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-xs text-muted">
+            <span className="tabular text-xs text-muted">
               ОФЗ {formatPercent(issue.ofz_benchmark_ytm)}
             </span>
             <OfzClampedBadge clamped={issue.ofz_curve_clamped} compact />
@@ -230,7 +227,7 @@ const columns = [
       const issue = info.row.original;
       const volume = formatMoneyCompact(issue.issue_volume);
       return (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0.5 whitespace-nowrap">
           <span className="tabular text-sm text-foreground">{formatDate(issue.maturity_date)}</span>
           {issue.is_matured ? (
             // Погашенный выпуск: вместо «0 дн.» — спокойный бейдж из API (`is_matured`).
@@ -255,7 +252,7 @@ const columns = [
     cell: (info) => {
       const issue = info.row.original;
       return (
-        <div className="flex flex-col items-start gap-1 text-xs">
+        <div className="flex flex-col items-start gap-1 text-xs whitespace-nowrap">
           <div className="flex flex-wrap items-center gap-1">
             {issue.has_document ? (
               <a
@@ -277,7 +274,7 @@ const columns = [
               href={issue.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
+              className="whitespace-nowrap text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
               title="Страница выпуска на сайте ОИС"
             >
               страница ОИС ↗
@@ -297,6 +294,8 @@ export function IssuesTable({
   sorting,
   onSortingChange,
   manualSorting = false,
+  pageSize,
+  isFetching = false,
 }: {
   items: IssueListItem[];
   emptyMessage?: string;
@@ -306,15 +305,25 @@ export function IssuesTable({
   onSortingChange?: OnChangeFn<SortingState>;
   /** `true` — порядок строк задаёт API, клиентская сортировка не применяется. */
   manualSorting?: boolean;
+  /** Клиентская пагинация (например, для карточек эмитентов с десятками/сотнями выпусков). */
+  pageSize?: number;
+  /** Мягкая индикация фонового обновления без схлопывания высоты таблицы. */
+  isFetching?: boolean;
 }) {
   const [localSorting, setLocalSorting] = useState<SortingState>(defaultSorting);
+  const [clientPage, setClientPage] = useState(0);
   const isControlled = sorting !== undefined && onSortingChange !== undefined;
 
   const table = useReactTable({
     data: items,
     columns,
     state: { sorting: isControlled ? sorting : localSorting },
-    onSortingChange: isControlled ? onSortingChange : setLocalSorting,
+    onSortingChange: isControlled
+      ? onSortingChange
+      : (updater) => {
+          setLocalSorting(updater);
+          setClientPage(0);
+        },
     manualSorting,
     getCoreRowModel: getCoreRowModel(),
     ...(manualSorting ? {} : { getSortedRowModel: getSortedRowModel() }),
@@ -328,58 +337,110 @@ export function IssuesTable({
     );
   }
 
+  const allRows = table.getRowModel().rows;
+  const effectivePageSize = pageSize && pageSize > 0 ? pageSize : null;
+  const totalPages = effectivePageSize ? Math.max(1, Math.ceil(allRows.length / effectivePageSize)) : 1;
+  const safePage = Math.min(clientPage, totalPages - 1);
+  const visibleRows = effectivePageSize
+    ? allRows.slice(safePage * effectivePageSize, (safePage + 1) * effectivePageSize)
+    : allRows;
+
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
-      <table className="w-full min-w-[900px] border-collapse text-sm">
-        <thead className="bg-surface-muted/80">
-          {table.getHeaderGroups().map((headerGroup) => (
-            <tr key={headerGroup.id}>
-              {headerGroup.headers.map((header) => {
-                const canSort = header.column.getCanSort();
-                const sorted = header.column.getIsSorted();
-                return (
-                  <th
-                    key={header.id}
-                    scope="col"
-                    aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none"}
-                    className="border-b border-line px-3 py-2 text-left text-xs font-semibold tracking-wide text-muted uppercase"
-                  >
-                    {canSort ? (
-                      <button
-                        type="button"
-                        onClick={header.column.getToggleSortingHandler()}
-                        className="flex items-center gap-1 uppercase transition-colors hover:text-accent"
-                        title="Сортировать"
-                      >
-                        {flexRender(header.column.columnDef.header, header.getContext())}
-                        <span aria-hidden="true">{sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "↕"}</span>
-                      </button>
-                    ) : (
-                      flexRender(header.column.columnDef.header, header.getContext())
-                    )}
-                  </th>
-                );
-              })}
-            </tr>
-          ))}
-        </thead>
-        <tbody>
-          {table.getRowModel().rows.map((row) => (
-            <tr
-              key={row.id}
-              className={`border-b border-line last:border-b-0 hover:bg-surface-muted/60 ${
-                row.original.is_matured ? "opacity-70" : ""
-              }`}
+    <div className="flex flex-col gap-2.5">
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
+        <div className="loading-bar-track" aria-hidden="true">
+          {isFetching ? <div className="loading-bar-indicator" /> : null}
+        </div>
+        <table
+          className={`w-full min-w-[860px] border-collapse text-sm transition-opacity duration-150 ${
+            isFetching ? "opacity-65" : "opacity-100"
+          }`}
+        >
+          <thead className="bg-surface-muted/80">
+            {table.getHeaderGroups().map((headerGroup) => (
+              <tr key={headerGroup.id}>
+                {headerGroup.headers.map((header) => {
+                  const canSort = header.column.getCanSort();
+                  const sorted = header.column.getIsSorted();
+                  return (
+                    <th
+                      key={header.id}
+                      scope="col"
+                      aria-sort={
+                        sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none"
+                      }
+                      className="border-b border-line px-2.5 py-2 text-left text-[11px] font-semibold tracking-wider text-muted uppercase"
+                    >
+                      {canSort ? (
+                        <button
+                          type="button"
+                          onClick={header.column.getToggleSortingHandler()}
+                          className="flex items-center gap-1 uppercase transition-colors hover:text-accent"
+                          title="Сортировать"
+                        >
+                          {flexRender(header.column.columnDef.header, header.getContext())}
+                          <span aria-hidden="true">
+                            {sorted === "asc" ? "▲" : sorted === "desc" ? "▼" : "↕"}
+                          </span>
+                        </button>
+                      ) : (
+                        flexRender(header.column.columnDef.header, header.getContext())
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
+          </thead>
+          <tbody>
+            {visibleRows.map((row) => (
+              <tr
+                key={row.id}
+                className={`border-b border-line last:border-b-0 transition-colors duration-150 hover:bg-surface-muted/50 ${
+                  row.original.is_matured ? "opacity-70" : ""
+                }`}
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <td key={cell.id} className="px-2.5 py-2.5 align-top">
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {effectivePageSize && allRows.length > effectivePageSize ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <span className="tabular">
+            Показаны {safePage * effectivePageSize + 1}–
+            {Math.min((safePage + 1) * effectivePageSize, allRows.length)} из {allRows.length}{" "}
+            выпусков
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setClientPage(Math.max(0, safePage - 1))}
+              disabled={safePage === 0}
+              className="h-8 rounded-md border border-line px-3 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-40"
             >
-              {row.getVisibleCells().map((cell) => (
-                <td key={cell.id} className="px-3 py-3 align-top">
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              ← Назад
+            </button>
+            <span className="tabular text-[11px]">
+              {safePage + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setClientPage(Math.min(totalPages - 1, safePage + 1))}
+              disabled={safePage >= totalPages - 1}
+              className="h-8 rounded-md border border-line px-3 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-40"
+            >
+              Вперёд →
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

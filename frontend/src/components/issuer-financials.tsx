@@ -147,14 +147,10 @@ export function FinancialRatiosGrid({
       </div>
 
       <p className="text-xs text-muted">
-        Дебиторская задолженность — расчёты с покупателями (оборачиваемость), а не
-        кредитный долг. Покрытие процентов ниже 1.5x — предупреждение, ниже 1.0x —
-        стресс. Значения считаются на backend в <code>Decimal</code> по ГИР БО.
-      </p>
-
-      <p className="text-xs text-muted">
-        Коэффициенты считаются на backend в <code>Decimal</code> по последнему раскрытому
-        году; <code>—</code> означает, что соответствующая строка отчётности не раскрыта.
+        Дебиторская задолженность — расчёты с покупателями (оборачиваемость), а не кредитный
+        долг. Покрытие процентов ниже 1.5x — предупреждение, ниже 1.0x — стресс. Все
+        коэффициенты считаются на backend в <code>Decimal</code> по последнему раскрытому году
+        ГИР БО; <code>—</code> означает, что строка отчётности не раскрыта.
       </p>
     </section>
   );
@@ -185,36 +181,36 @@ export function FinancialsTable({ items }: { items: IssuerFinancialItem[] }) {
             <thead className="bg-surface-muted">
               <tr className="text-left text-xs text-muted uppercase">
                 <th className="px-3 py-2 font-semibold">Год</th>
-                <th className="px-3 py-2 font-semibold">Выручка</th>
-                <th className="px-3 py-2 font-semibold">Чистая прибыль</th>
-                <th className="px-3 py-2 font-semibold">Совокупный долг</th>
-                <th className="px-3 py-2 font-semibold">Собственный капитал</th>
-                <th className="px-3 py-2 font-semibold">Денежные средства</th>
-                <th className="px-3 py-2 font-semibold">Активы</th>
+                <th className="px-3 py-2 text-right font-semibold">Выручка</th>
+                <th className="px-3 py-2 text-right font-semibold">Чистая прибыль</th>
+                <th className="px-3 py-2 text-right font-semibold">Совокупный долг</th>
+                <th className="px-3 py-2 text-right font-semibold">Собственный капитал</th>
+                <th className="px-3 py-2 text-right font-semibold">Денежные средства</th>
+                <th className="px-3 py-2 text-right font-semibold">Активы</th>
                 <th className="px-3 py-2 font-semibold">Источник</th>
                 <th className="px-3 py-2 font-semibold">Обновлено</th>
               </tr>
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item.year} className="border-t border-line align-top">
+                <tr key={item.year} className="border-t border-line align-top transition-colors duration-150 hover:bg-surface-muted/40">
                   <td className="tabular px-3 py-2 font-semibold">{item.year}</td>
-                  <td className="tabular px-3 py-2">{formatMoney(item.revenue)}</td>
-                  <td className="tabular px-3 py-2">{formatMoney(item.net_profit)}</td>
-                  <td className="px-3 py-2">
-                    <div className="tabular">{formatMoney(item.total_debt)}</div>
-                    <div className="tabular text-[11px] text-muted">
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.revenue)}</td>
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.net_profit)}</td>
+                  <td className="px-3 py-2 text-right">
+                    <div className="tabular whitespace-nowrap">{formatMoney(item.total_debt)}</div>
+                    <div className="tabular whitespace-nowrap text-[11px] text-muted">
                       кратк. {formatMoney(item.short_term_debt)} · долгоср.{" "}
                       {formatMoney(item.long_term_debt)}
                     </div>
                   </td>
-                  <td className="tabular px-3 py-2">{formatMoney(item.equity)}</td>
-                  <td className="tabular px-3 py-2">{formatMoney(item.cash)}</td>
-                  <td className="tabular px-3 py-2">{formatMoney(item.total_assets)}</td>
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.equity)}</td>
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.cash)}</td>
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.total_assets)}</td>
                   <td className="px-3 py-2 text-xs text-muted">
                     {financialSourceLabel(item.source)}
                   </td>
-                  <td className="tabular px-3 py-2 text-xs text-muted">
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-xs text-muted">
                     {formatDateTime(item.fetched_at)}
                   </td>
                 </tr>

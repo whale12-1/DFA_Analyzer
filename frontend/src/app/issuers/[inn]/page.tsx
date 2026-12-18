@@ -197,14 +197,18 @@ export default async function IssuerPage({ params }: PageProps) {
       <IssuerAuditPanel issuerId={issuer.issuer_id} />
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">
+        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
           Выпуски ЦФА эмитента ({issuer.issues.length})
         </h2>
-        <IssuesTable items={issuer.issues} emptyMessage="У эмитента нет выпусков ЦФА в базе." />
+        <IssuesTable
+          items={issuer.issues}
+          pageSize={15}
+          emptyMessage="У эмитента нет выпусков ЦФА в базе."
+        />
       </section>
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">
+        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
           Облигации на Мосбирже — бенчмарк доходности ({issuer.moex_bonds.length})
         </h2>
         {issuer.moex_bonds.length === 0 ? (
