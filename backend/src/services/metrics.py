@@ -51,7 +51,7 @@ from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from domain.benchmark import BondCandidate, is_reasonable_spread, select_benchmark
 from domain.cashflow import CashFlow, CashFlowError, InvestmentPosition
-from domain.money import HUNDRED, PERCENT_QUANT, MoneyError
+from domain.money import HUNDRED, PERCENT_QUANT, ZERO, MoneyError
 from domain.ofz import (
     OfzYieldQuote,
     YieldCurvePoint,
@@ -188,8 +188,8 @@ def build_position(issue: DfaIssue, *, context: MarketContext) -> InvestmentPosi
     """
     nominal = issue.nominal
     placement_date = issue.placement_date
-    if nominal is None or placement_date is None:
-        msg = "Для расчёта позиции нужны номинал и дата размещения"
+    if nominal is None or nominal <= ZERO or placement_date is None:
+        msg = "Для расчёта позиции нужны положительный номинал и дата размещения"
         raise CashFlowError(msg)
 
     receipts: tuple[CashFlow, ...] = tuple(
@@ -363,6 +363,7 @@ def evaluate_issue_metrics(
     if (
         issue.coupon_type is None
         or issue.nominal is None
+        or issue.nominal <= ZERO
         or issue.placement_date is None
         or issue.maturity_date is None
         or not issue.cashflows

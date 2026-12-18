@@ -300,3 +300,23 @@ async def test_garbage_benchmark_ytm_cannot_produce_huge_negative_premium(
     assert stored.moex_benchmark_ytm is None
     assert stored.spread_to_moex_bps is None
     assert stored.metrics_skip_reason is MetricsSkipReason.MISSING_BENCHMARK
+
+
+async def test_non_positive_nominal_is_incomplete_data_not_calculation_error(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    """Нулевой номинал (как у DLNA3) → incomplete_data, а не calculation_error."""
+    issuer = await factory.issuer(db_session)
+    await factory.ofz_curve(db_session)
+    issue = await factory.issue(db_session, issuer, cashflows=COUPON_FLOWS)
+    issue.nominal = Decimal("0.00")
+    await db_session.flush()
+
+    report = await recompute_metrics(db_session, as_of=AS_OF)
+    stored = await _metrics_row(db_session, issue.id)
+
+    assert report.metrics_written == 0
+    assert report.issues_skipped == 1
+    assert stored is not None
+    assert stored.gross_xirr is None
+    assert stored.metrics_skip_reason is MetricsSkipReason.INCOMPLETE_DATA

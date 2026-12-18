@@ -221,3 +221,27 @@ async def test_metrics_are_computed_for_complete_live_issue(db_session: AsyncSes
 
     assert report.metrics_written == 1
     assert report.issues_total == 1
+
+
+def test_normalize_discards_non_positive_nominal() -> None:
+    """Нулевой и отрицательный номинал не сохраняются в БД и переводят выпуск в needs_extraction."""
+    base = _complete_raw()
+    for bad_nominal in (Decimal("0"), Decimal("-100")):
+        raw = RawOisIssue(
+            ois_name=base.ois_name,
+            external_id="TEST-ZERO-NOM",
+            title=base.title,
+            issuer_name=base.issuer_name,
+            coupon_type=base.coupon_type,
+            nominal=bad_nominal,
+            placement_price_percent=base.placement_price_percent,
+            coupon_rate=base.coupon_rate,
+            placement_date=base.placement_date,
+            maturity_date=base.maturity_date,
+            payment_dates=base.payment_dates,
+        )
+        normalized = normalize_raw_issue(raw, assumed_key_rate_percent=ASSUMED_KEY_RATE)
+        assert normalized.nominal is None
+        assert normalized.extraction_status is ExtractionStatus.NEEDS_EXTRACTION
+        assert "nominal" in normalized.missing_fields
+        assert normalized.cashflows == ()

@@ -142,6 +142,7 @@ def normalize_raw_issue(
 
     nominal = raw.nominal
     if nominal is None or nominal <= ZERO:
+        nominal = None
         missing.append(MISSING_NOMINAL)
 
     placement_date = raw.placement_date
