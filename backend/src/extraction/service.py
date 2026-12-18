@@ -26,9 +26,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from typing import Final
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage, StorageError
@@ -69,6 +70,16 @@ logger = structlog.get_logger(__name__)
 
 #: Ошибки домена, которые не должны ронять разбор остальных документов.
 SCHEDULE_ERRORS = (ScheduleError, CashFlowError)
+#: Версия детерминированного экстрактора: при обновлении правил парсера
+#: инкремент версии автоматически включает переразбор ``needs_extraction`` и
+#: ``needs_review`` даже при неизменном ``sha256`` документа.
+EXTRACTOR_VERSION: Final[str] = "1"
+#: Статусы, которые автоматически переразбираются при новом документе или
+#: новой версии экстрактора (``complete`` без ``force`` не трогаем).
+REPARSEABLE_STATUSES: Final[tuple[ExtractionStatus, ...]] = (
+    ExtractionStatus.NEEDS_EXTRACTION,
+    ExtractionStatus.NEEDS_REVIEW,
+)
 
 
 @dataclass
@@ -119,9 +130,12 @@ class IssueExtractionOutcome:
 
 
 __all__ = [
+    "EXTRACTOR_VERSION",
+    "REPARSEABLE_STATUSES",
     "ExtractionReport",
     "IssueExtractionOutcome",
     "build_schedule_from_terms",
+    "documents_to_extract_count",
     "extract_issue_document",
     "extract_pending_documents",
     "read_document",
@@ -371,12 +385,16 @@ async def extract_issue_document(
     assumed_key_rate_percent: Decimal,
     reader: PdfReader | None = None,
     extractor: BasePdfExtractor | None = None,
+    extractor_version: str = EXTRACTOR_VERSION,
 ) -> IssueExtractionOutcome:
     """Разобрать PDF одного выпуска, провалидировать и обогатить запись.
 
     Документ читается из ``FileStorage`` по ``dfa_issues.document_raw_id``.
-    Если файла нет или он повреждён, выпуск помечается ``needs_review`` с
-    понятным замечанием — молча пропускать такие случаи нельзя.
+    Если файла нет или произошла I/O-ошибка чтения (``StorageError``), выпуск
+    помечается ``needs_review``, но штамп ``extracted_document_sha256`` /
+    ``extractor_version`` **не проставляется**, чтобы выпуск не зависал и
+    попал на повторную попытку. При детерминированном исходе (разбор, скан,
+    битый бинарник или legacy ``.doc``) штамп фиксируется.
     """
     pdf_reader = reader or PdfReader()
     pdf_extractor = extractor or DeterministicPdfExtractor()
@@ -388,6 +406,7 @@ async def extract_issue_document(
 
     if document is None:
         return await _fail_issue(
+            session,
             issue,
             code="document_missing",
             message="PDF «Решение о выпуске» не найден в контуре Raw.",
@@ -395,8 +414,23 @@ async def extract_issue_document(
 
     try:
         data = await storage.read(document.storage_path)
+    except StorageError as exc:
+        logger.warning(
+            "pdf_extraction_storage_failed",
+            issue_id=issue.id,
+            storage_path=document.storage_path,
+            error=type(exc).__name__,
+        )
+        return await _fail_issue(
+            session,
+            issue,
+            code="document_unreadable",
+            message=f"Документ не удалось прочитать: {type(exc).__name__}: {exc}",
+        )
+
+    try:
         pdf = read_document(data, content_type=document.content_type, reader=pdf_reader)
-    except (StorageError, PdfReaderError, OfficeDocumentError) as exc:
+    except (PdfReaderError, OfficeDocumentError) as exc:
         logger.warning(
             "pdf_extraction_document_failed",
             issue_id=issue.id,
@@ -404,9 +438,12 @@ async def extract_issue_document(
             error=type(exc).__name__,
         )
         return await _fail_issue(
+            session,
             issue,
             code="document_unreadable",
             message=f"Документ не удалось прочитать: {type(exc).__name__}: {exc}",
+            document_sha256=document.sha256,
+            extractor_version=extractor_version,
         )
     if pdf is None:
         logger.warning(
@@ -415,12 +452,15 @@ async def extract_issue_document(
             storage_path=document.storage_path,
         )
         return await _fail_issue(
+            session,
             issue,
             code="document_format_unsupported",
             message=(
                 "Legacy .doc не удалось разобрать чисто: метаданные сохранены, "
                 "параметры выпуска требуют ручной проверки."
             ),
+            document_sha256=document.sha256,
+            extractor_version=extractor_version,
         )
 
     terms = pdf_extractor.extract(pdf, ois_name=issue.ois_name)
@@ -441,16 +481,35 @@ async def extract_issue_document(
         issue,
         verdict,
         assumed_key_rate_percent=assumed_key_rate_percent,
+        document_sha256=document.sha256,
+        extractor_version=extractor_version,
     )
 
 
-async def _fail_issue(issue: DfaIssue, *, code: str, message: str) -> IssueExtractionOutcome:
-    """Пометить выпуск как требующий ручной проверки (документ недоступен)."""
+async def _fail_issue(
+    session: AsyncSession,
+    issue: DfaIssue,
+    *,
+    code: str,
+    message: str,
+    document_sha256: str | None = None,
+    extractor_version: str | None = None,
+) -> IssueExtractionOutcome:
+    """Пометить выпуск как требующий ручной проверки (документ недоступен/неподдерживаем).
+
+    Штамп ``document_sha256`` / ``extractor_version`` записывается только при
+    детерминированном отказе по содержимому файла; при I/O-ошибке чтения
+    аргументы остаются ``None``, и штамп не фиксируется.
+    """
     note = ExtractionNote(code=code, message=message)
     issue.extraction_status = ExtractionStatus.NEEDS_REVIEW
     issue.validation_status = ValidationStatus.REQUIRES_REVIEW
     issue.extraction_notes = [note.as_dict()]
     issue.extracted_at = now_utc()
+    if document_sha256 is not None and extractor_version is not None:
+        issue.extracted_document_sha256 = document_sha256
+        issue.extractor_version = extractor_version
+    await session.flush()
     return IssueExtractionOutcome(
         issue_id=issue.id,
         status=ExtractionStatus.NEEDS_REVIEW,
@@ -466,6 +525,8 @@ async def _apply_verdict(
     verdict: ExtractionVerdict,
     *,
     assumed_key_rate_percent: Decimal,
+    document_sha256: str,
+    extractor_version: str,
 ) -> IssueExtractionOutcome:
     """Записать результат разбора в выпуск (аккуратное слияние с данными ОИС)."""
     terms = verdict.terms
@@ -503,6 +564,8 @@ async def _apply_verdict(
         else ValidationStatus.REQUIRES_REVIEW
     )
     issue.extracted_at = now_utc()
+    issue.extracted_document_sha256 = document_sha256
+    issue.extractor_version = extractor_version
 
     written = 0
     has_cashflows = bool(
@@ -557,6 +620,33 @@ async def _apply_verdict(
     )
 
 
+def _pending_extraction_filter(
+    *,
+    extractor_version: str = EXTRACTOR_VERSION,
+) -> ColumnElement[bool]:
+    """SQL-предикат для отбора выпусков на разбор без ``force``.
+
+    Выпуск попадает в выборку, если:
+    1. он ни разу не разбирался (``extracted_at IS NULL``);
+    2. либо его статус ``needs_extraction`` / ``needs_review``, и при этом
+       штамп ``(extracted_document_sha256, extractor_version)`` пуст либо
+       отличается от актуального ``raw_documents.sha256`` / версии экстрактора.
+    """
+    stale_stamp = or_(
+        DfaIssue.extracted_document_sha256.is_(None),
+        DfaIssue.extracted_document_sha256 != RawDocument.sha256,
+        DfaIssue.extractor_version.is_(None),
+        DfaIssue.extractor_version != extractor_version,
+    )
+    return or_(
+        DfaIssue.extracted_at.is_(None),
+        and_(
+            DfaIssue.extraction_status.in_(REPARSEABLE_STATUSES),
+            stale_stamp,
+        ),
+    )
+
+
 async def extract_pending_documents(
     session: AsyncSession,
     storage: FileStorage,
@@ -565,26 +655,33 @@ async def extract_pending_documents(
     limit: int = 0,
     force: bool = False,
     ois_names: Sequence[str] | None = None,
+    statuses: Sequence[ExtractionStatus] | None = None,
     reader: PdfReader | None = None,
     extractor: BasePdfExtractor | None = None,
+    extractor_version: str = EXTRACTOR_VERSION,
 ) -> ExtractionReport:
-    """Разобрать PDF всех выпусков, которым это нужно, и обогатить БД.
+    """Разобрать PDF/DOCX всех выпусков, которым это нужно, и обогатить БД.
 
     :param limit: максимум выпусков за прогон (``0`` — без ограничения).
-    :param force: разбирать все выпуски с документом, а не только новые и
-        ``needs_extraction`` (полезно после правки правил).
+    :param force: разбирать все выпуски с документом вне зависимости от
+        ``extracted_document_sha256`` и ``extractor_version`` (полезно после
+        правки правил в Фазе 2).
     :param ois_names: ограничить прогон конкретными ОИС (``--source`` в CLI).
+    :param statuses: ограничить прогон конкретными статусами извлечения
+        (например ``(ExtractionStatus.NEEDS_REVIEW,)`` для точечного переразбора).
+    :param extractor_version: версия экстрактора для штампа и отбора устаревших.
     """
-    statement = select(DfaIssue).where(DfaIssue.document_raw_id.is_not(None))
+    statement = (
+        select(DfaIssue)
+        .join(RawDocument, DfaIssue.document_raw_id == RawDocument.id)
+        .where(DfaIssue.document_raw_id.is_not(None))
+    )
     if ois_names:
         statement = statement.where(DfaIssue.ois_name.in_(tuple(ois_names)))
+    if statuses:
+        statement = statement.where(DfaIssue.extraction_status.in_(tuple(statuses)))
     if not force:
-        statement = statement.where(
-            or_(
-                DfaIssue.extracted_at.is_(None),
-                DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION,
-            )
-        )
+        statement = statement.where(_pending_extraction_filter(extractor_version=extractor_version))
     statement = statement.order_by(DfaIssue.id)
     if limit > 0:
         statement = statement.limit(limit)
@@ -599,6 +696,7 @@ async def extract_pending_documents(
             assumed_key_rate_percent=assumed_key_rate_percent,
             reader=reader,
             extractor=extractor,
+            extractor_version=extractor_version,
         )
         report.processed += 1
         report.cashflows_written += outcome.cashflows_written
@@ -627,16 +725,17 @@ async def extract_pending_documents(
     return report
 
 
-async def documents_to_extract_count(session: AsyncSession) -> int:
-    """Сколько выпусков с PDF ещё ждут разбора (для CLI и статуса)."""
+async def documents_to_extract_count(
+    session: AsyncSession,
+    *,
+    extractor_version: str = EXTRACTOR_VERSION,
+) -> int:
+    """Сколько выпусков с документом ещё ждут разбора (для CLI и статуса)."""
     statement = (
-        select(DfaIssue.id)
+        select(func.count(DfaIssue.id))
+        .select_from(DfaIssue)
+        .join(RawDocument, DfaIssue.document_raw_id == RawDocument.id)
         .where(DfaIssue.document_raw_id.is_not(None))
-        .where(
-            or_(
-                DfaIssue.extracted_at.is_(None),
-                DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION,
-            )
-        )
+        .where(_pending_extraction_filter(extractor_version=extractor_version))
     )
-    return len((await session.scalars(statement)).all())
+    return int(await session.scalar(statement) or 0)

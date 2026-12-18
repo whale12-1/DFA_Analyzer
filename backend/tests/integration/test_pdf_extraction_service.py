@@ -25,7 +25,12 @@ from core.storage import LocalFileStorage, make_binary_storage_key
 from core.time import now_utc
 from db.models import CashFlowRecord, DfaIssue, Issuer, RawDocument
 from domain.types import ExtractionStatus
-from extraction.service import extract_pending_documents
+from extraction.office import DOC_CONTENT_TYPE
+from extraction.service import (
+    EXTRACTOR_VERSION,
+    documents_to_extract_count,
+    extract_pending_documents,
+)
 from services.metrics import recompute_metrics
 from tests.integration.conftest import DbFactory
 from tests.pdf_helpers import (
@@ -255,3 +260,175 @@ async def test_api_issue_card_returns_terms_cashflows_and_metrics(
     assert payload["metrics"]["gross_xirr"] is not None
     assert payload["metrics"]["spread_to_ofz_bps"] is not None
     assert not_found.status_code == 404
+
+
+async def test_needs_review_skipped_by_sha256_and_reparsed_on_change_or_version(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalFileStorage(tmp_path)
+    issue = await _issue_with_document(
+        db_session, storage, fixture=CFAHUB_BROKEN, external_id="REVIEW-SHA-1", ois_name="ЦФА Хаб"
+    )
+    first_doc = await db_session.scalar(
+        select(RawDocument).where(RawDocument.id == issue.document_raw_id)
+    )
+    assert first_doc is not None
+
+    first = await extract_pending_documents(
+        db_session, storage, assumed_key_rate_percent=ASSUMED_KEY_RATE
+    )
+    assert first.processed == 1
+    assert first.needs_review == 1
+    assert issue.extracted_document_sha256 == first_doc.sha256
+    assert issue.extractor_version == EXTRACTOR_VERSION
+
+    # Неизменившийся документ в needs_review повторно не разбирается.
+    assert await documents_to_extract_count(db_session) == 0
+    second = await extract_pending_documents(
+        db_session, storage, assumed_key_rate_percent=ASSUMED_KEY_RATE
+    )
+    assert second.processed == 0
+
+    # Инкремент версии экстрактора (Фаза 2) автоматически переразбирает needs_review.
+    assert await documents_to_extract_count(db_session, extractor_version="2") == 1
+    bumped = await extract_pending_documents(
+        db_session,
+        storage,
+        assumed_key_rate_percent=ASSUMED_KEY_RATE,
+        extractor_version="2",
+    )
+    assert bumped.processed == 1
+    assert issue.extractor_version == "2"
+
+    # Принудительный точечный переразбор по статусу (--force --status needs_review).
+    forced = await extract_pending_documents(
+        db_session,
+        storage,
+        assumed_key_rate_percent=ASSUMED_KEY_RATE,
+        force=True,
+        statuses=(ExtractionStatus.NEEDS_REVIEW,),
+        extractor_version="2",
+    )
+    assert forced.processed == 1
+
+    # Подмена документа новым PDF (другой sha256) запускает разбор без --force.
+    replacement = await _store_pdf(
+        db_session, storage, fixture=CFAHUB_COMPLETE, external_id="REVIEW-SHA-1-V2"
+    )
+    issue.document_raw_id = replacement.id
+    await db_session.flush()
+    assert await documents_to_extract_count(db_session, extractor_version="2") == 1
+    reparsed = await extract_pending_documents(
+        db_session,
+        storage,
+        assumed_key_rate_percent=ASSUMED_KEY_RATE,
+        extractor_version="2",
+    )
+    assert reparsed.processed == 1
+    assert reparsed.complete == 1
+    assert issue.extraction_status is ExtractionStatus.COMPLETE
+    assert issue.extracted_document_sha256 == replacement.sha256
+
+
+async def test_storage_error_does_not_stamp_sha256_and_retries(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalFileStorage(tmp_path)
+    pdf_bytes = render_fixture_pdf(CFAHUB_COMPLETE)
+    key = make_binary_storage_key(source="ois_cfahub", payload=pdf_bytes, suffix="pdf")
+    document = RawDocument(
+        source="ois_cfahub",
+        external_id="IO-RETRY-1",
+        sha256=hashlib.sha256(pdf_bytes).hexdigest(),
+        storage_path=key,
+        content_type="application/pdf",
+        raw_payload={"file_name": "IO-RETRY-1.pdf"},
+        fetched_at=now_utc(),
+    )
+    db_session.add(document)
+    await db_session.flush()
+    issue = DfaIssue(
+        ois_name="ЦФА Хаб",
+        external_id="IO-RETRY-1",
+        title="Выпуск IO-RETRY-1",
+        placement_price_percent=Decimal("100"),
+        is_qualified_only=False,
+        has_call_option=False,
+        extraction_status=ExtractionStatus.NEEDS_EXTRACTION,
+        is_demo=False,
+        document_raw_id=document.id,
+    )
+    db_session.add(issue)
+    await db_session.flush()
+
+    # Файла ещё нет на диске → StorageError: выпуск в needs_review, но штамп пуст.
+    failed = await extract_pending_documents(
+        db_session, storage, assumed_key_rate_percent=ASSUMED_KEY_RATE
+    )
+    assert failed.processed == 1
+    assert failed.failed == 1
+    assert issue.extraction_status is ExtractionStatus.NEEDS_REVIEW
+    assert issue.extracted_document_sha256 is None
+    assert issue.extractor_version is None
+    assert await documents_to_extract_count(db_session) == 1
+
+    # Файл появился → следующий прогон без --force успешно завершает разбор.
+    await storage.save(key, pdf_bytes)
+    recovered = await extract_pending_documents(
+        db_session, storage, assumed_key_rate_percent=ASSUMED_KEY_RATE
+    )
+    assert recovered.processed == 1
+    assert recovered.complete == 1
+    refreshed = await db_session.get(DfaIssue, issue.id)
+    assert refreshed is not None
+    assert refreshed.extraction_status is ExtractionStatus.COMPLETE
+    assert refreshed.extracted_document_sha256 == document.sha256
+    assert refreshed.extractor_version == EXTRACTOR_VERSION
+    assert await documents_to_extract_count(db_session) == 0
+
+
+async def test_legacy_doc_stamps_sha256_and_skips_repeat(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalFileStorage(tmp_path)
+    doc_bytes = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+    key = make_binary_storage_key(source="ois_efbank", payload=doc_bytes, suffix="doc")
+    await storage.save(key, doc_bytes)
+    document = RawDocument(
+        source="ois_efbank",
+        external_id="EF-DOC-1",
+        sha256=hashlib.sha256(doc_bytes).hexdigest(),
+        storage_path=key,
+        content_type=DOC_CONTENT_TYPE,
+        raw_payload={"file_name": "EF-DOC-1.doc"},
+        fetched_at=now_utc(),
+    )
+    db_session.add(document)
+    await db_session.flush()
+    issue = DfaIssue(
+        ois_name="Еврофинанс Моснарбанк",
+        external_id="EF-DOC-1",
+        title="Выпуск EF-DOC-1",
+        placement_price_percent=Decimal("100"),
+        is_qualified_only=False,
+        has_call_option=False,
+        extraction_status=ExtractionStatus.NEEDS_EXTRACTION,
+        is_demo=False,
+        document_raw_id=document.id,
+    )
+    db_session.add(issue)
+    await db_session.flush()
+
+    first = await extract_pending_documents(
+        db_session, storage, assumed_key_rate_percent=ASSUMED_KEY_RATE
+    )
+    assert first.processed == 1
+    assert first.failed == 1
+    assert issue.extraction_status is ExtractionStatus.NEEDS_REVIEW
+    assert issue.extracted_document_sha256 == document.sha256
+    assert issue.extractor_version == EXTRACTOR_VERSION
+
+    second = await extract_pending_documents(
+        db_session, storage, assumed_key_rate_percent=ASSUMED_KEY_RATE
+    )
+    assert second.processed == 0

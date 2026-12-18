@@ -29,7 +29,7 @@ from core.config import Settings, get_settings
 from core.logging import configure_logging
 from core.storage import FileStorage, get_file_storage
 from db.session import create_engine, create_session_factory
-from domain.types import MarketSource
+from domain.types import ExtractionStatus, MarketSource
 from extraction.service import ExtractionReport, extract_pending_documents
 from extraction.templates import ois_names_for_slugs
 from ingestion.runs import SyncStepResult, run_sync_step
@@ -62,21 +62,45 @@ class ExtractPdfsReport:
         return lines
 
 
+def parse_status_filter(value: str | None) -> tuple[ExtractionStatus, ...] | None:
+    """Разобрать ``--status needs_review,needs_extraction`` в кортеж статусов."""
+    if value is None or not value.strip():
+        return None
+    allowed = {status.value: status for status in ExtractionStatus}
+    parsed: list[ExtractionStatus] = []
+    for raw in value.split(","):
+        token = raw.strip().lower()
+        if not token:
+            continue
+        status = allowed.get(token)
+        if status is None:
+            valid = ", ".join(sorted(allowed))
+            msg = f"неизвестный статус {token!r}; допустимы: {valid}"
+            raise ValueError(msg)
+        if status not in parsed:
+            parsed.append(status)
+    return tuple(parsed) or None
+
+
 async def run_extract_pdfs(
     settings: Settings | None = None,
     *,
     limit: int = 0,
     force: bool = False,
     sources: str | None = None,
+    statuses: str | None = None,
 ) -> ExtractPdfsReport:
     """Разобрать PDF выпусков и пересчитать метрики.
 
     :param sources: слаги площадок через запятую (``spbexchange,vtb``) —
         точечный прогон только по ним.
+    :param statuses: статусы извлечения через запятую (``needs_review``) —
+        точечный переразбор (например вместе с ``force=True`` в Фазе 2).
     """
     app_settings = settings or get_settings()
     configure_logging(app_settings)
     ois_names = ois_names_for_slugs(sources) if sources else None
+    parsed_statuses = parse_status_filter(statuses)
     engine = create_engine(app_settings)
     factory = create_session_factory(engine)
     storage: FileStorage = get_file_storage(app_settings)
@@ -93,6 +117,7 @@ async def run_extract_pdfs(
             limit=limit,
             force=force,
             ois_names=ois_names,
+            statuses=parsed_statuses,
         )
         reports.append(report)
         return report.processed
@@ -132,7 +157,18 @@ def main() -> None:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Разбирать все выпуски с документом, а не только новые и needs_extraction",
+        help=(
+            "Принудительно разбирать выпуски с документом вне зависимости от "
+            "extracted_document_sha256 и extractor_version (можно сочетать с --status/--source)"
+        ),
+    )
+    parser.add_argument(
+        "--status",
+        default=None,
+        help=(
+            "Фильтр по статусу извлечения через запятую "
+            "(complete, needs_extraction, needs_review, failed)"
+        ),
     )
     parser.add_argument(
         "--source",
@@ -150,6 +186,7 @@ def main() -> None:
                 limit=max(0, args.limit),
                 force=args.force,
                 sources=args.source,
+                statuses=args.status,
             )
         )
     except ValueError as exc:

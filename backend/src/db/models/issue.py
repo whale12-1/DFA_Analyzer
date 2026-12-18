@@ -149,6 +149,19 @@ class DfaIssue(TimestampMixin, Base):
         nullable=True,
         doc="Момент последнего разбора PDF «Решение о выпуске» (UTC)",
     )
+    extracted_document_sha256: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        doc=(
+            "SHA-256 документа в raw_documents, по которому выполнен последний "
+            "детерминированный разбор (защита от повторного разбора неизменных файлов)"
+        ),
+    )
+    extractor_version: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        doc="Версия детерминированного экстрактора при последнем разборе документа",
+    )
     validation_status: Mapped[ValidationStatus] = mapped_column(
         enum_column(ValidationStatus, "validation_status", length=32),
         nullable=False,
