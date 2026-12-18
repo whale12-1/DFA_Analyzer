@@ -133,18 +133,18 @@ def test_cfahub_no_collateral_and_default_terms_with_quote() -> None:
     assert default.page is not None and default.page >= 9
 
 
-def test_ozon_style_document_needs_extraction_but_flags_put_option() -> None:
+def test_ozon_style_document_is_complete_bullet_and_flags_put_option() -> None:
     terms = extract_terms("cfahub_decision_ozon.txt")
     verdict = validate_extracted_terms(terms)
 
-    assert verdict.status is ExtractionStatus.NEEDS_EXTRACTION
-    assert "missing_schedule" in verdict.note_codes()
+    assert verdict.status is ExtractionStatus.COMPLETE
     assert terms.nominal is not None and terms.nominal == 1000
     assert terms.quantity == 4_000_000
     assert terms.coupon_rate is not None and terms.coupon_rate == 18.5
-    # «Период обращения: 365 календарных дней» + дата размещения → дата погашения.
+    # «Период обращения: 365 календарных дней» + дата размещения → дата погашения и bullet-выплата.
     assert terms.maturity_date is not None
     assert terms.maturity_date.isoformat() == "2027-11-27"
+    assert terms.payment_dates == (date(2027, 11, 27),)
     assert terms.detected(LegalClauseCode.PUT_OPTION) is False
     assert terms.detected(LegalClauseCode.COLLATERAL_OR_GUARANTEE) is False
     assert terms.detected(LegalClauseCode.DEFAULT_TERMS) is True

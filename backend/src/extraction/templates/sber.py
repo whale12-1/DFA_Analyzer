@@ -42,7 +42,6 @@ from domain.types import CouponType
 from extraction.reader import PdfDocument
 from extraction.templates.common import (
     CALL_ANCHORS,
-    FLOATER_RE,
     ISSUER_CUT,
     MATURITY_LABELS,
     NOMINAL_LABELS,
@@ -54,7 +53,9 @@ from extraction.templates.common import (
     clean_numbering,
     first_any_date,
     index_of_any,
+    issuer_inn,
     issuer_ogrn,
+    parse_floater_spread,
     period_pairs,
     section,
     value_after_any_label,
@@ -78,12 +79,25 @@ OPERATOR_OGRN = "1027700132195"
 NAME: tuple[str, ...] = (r"Полное наименование\s+Эмитента",)
 SHORT_NAME: tuple[str, ...] = (r"Сокращ[её]нное наименование\s+Эмитента",)
 
-#: «ИНН Эмитента:» — подпись с уточнением, которую не ловит общий шаблон.
-_ISSUER_INN_RE = re.compile(r"ИНН\s*(?:Эмитента)?\s*:?\s*(\d{10}|\d{12})")
+#: «ИНН Эмитента:» — общий шаблон уже поддерживает 12/10 знаков и отсечку физлиц.
+_ISSUER_INN_RE = re.compile(r"ИНН\s*(?:Эмитента)?\s*:?\s*(?<!\d)(\d{12}|\d{10})(?!\d)")
 
 NOMINAL: tuple[str, ...] = (
-    r"Цена приобретения ЦФА Инвесторами при их выпуске",
+    r"Цена приобретения ЦФА Инвесторами(?:\s+при их выпуске)?",
     *NOMINAL_LABELS,
+)
+#: Таблица 4 Сбера: многострочная подпись «Максимальное количество выпускаемых ЦФА … :»
+#: и две соседние ячейки на отдельных строках («1» и «100 000 000»), которые при
+#: ``flatten`` склеивались в «1 100 000 000».
+_QTY_MULTILINE_CELL_RE = re.compile(
+    r"Максимальное\s+количество\s+выпускаемых\s+ЦФА[\s\S]{0,180}?:\s*\n\s*"
+    r"(\d{1,3}(?:[ \u00a0\u2007\u202f]\d{3})*)(?:\s*\(|\s*\n)",
+    re.IGNORECASE,
+)
+#: Маржа флоатера в шаблоне «С = KC(∆t) + S»: «Фиксированная маржа (S): 1,95 %».
+_FLOATER_MARGIN_RE = re.compile(
+    r"Фиксированн\w*\s+марж\w*\s*(?:\(\s*S\s*\))?\s*:?\s*([+\-\u2212\u2013\u2014])?\s*(\d+(?:[.,]\d+)?)\s*%",
+    re.IGNORECASE,
 )
 QUANTITY: tuple[str, ...] = (
     r"Максимальное количество\s+выпускаемых ЦФА",
@@ -130,16 +144,8 @@ PUT_ANCHORS_SBER: tuple[str, ...] = (
 
 
 def issuer_inn_value(section_text: str, *, forbidden: frozenset[str] = frozenset()) -> str | None:
-    """ИНН эмитента из раздела 1: подпись «ИНН Эмитента», реквизиты ОИС — мимо."""
-    candidates = [
-        match.group(1)
-        for match in _ISSUER_INN_RE.finditer(section_text)
-        if match.group(1) not in forbidden
-    ]
-    legal_entity = [value for value in candidates if len(value) == 10]
-    if legal_entity:
-        return legal_entity[0]
-    return candidates[0] if candidates else None
+    """ИНН эмитента из раздела 1: 10 знаков для юрлиц, 12 знаков только для ИП."""
+    return issuer_inn(section_text, forbidden=forbidden)
 
 
 def schedule_block(document: PdfDocument) -> str:
@@ -208,18 +214,38 @@ class SberProfile(BaseTermsProfile):
     # ------------------------------------------------------------------
     # Параметры выпуска
     # ------------------------------------------------------------------
+    def quantity(self, document: PdfDocument) -> int | None:
+        """Количество ЦФА без склейки двух соседних столбцов таблицы 4.
+
+        В части решений Сбера в таблице 4 стоят две колонки («Количество, шт.»
+        и «Сумма, руб.») без словесной расшифровки в скобках — при ``flatten``
+        ``1`` и ``100 000 000`` склеиваются в ``1 100 000 000``. Чтение по
+        исходному тексту страницы с сохранением переносов строк берёт значение
+        первого столбца отдельно.
+        """
+        for page in document.pages:
+            match = _QTY_MULTILINE_CELL_RE.search(page.text)
+            if match is not None:
+                parsed = parse_amount(match.group(1))
+                if parsed is not None and parsed == parsed.to_integral_value() and parsed > 0:
+                    return int(parsed)
+        return super().quantity(document)
+
     def coupon(
         self, document: PdfDocument
     ) -> tuple[CouponType | None, Decimal | None, Decimal | None]:
-        """Тип купона: формула флоатера «КС ± спред» либо фиксированный процент."""
+        """Тип купона: флоатер («КС ± спред» или «Фиксированная маржа (S)») либо фикс."""
         for page in document.pages:
-            floater = FLOATER_RE.search(flatten(page.text))
-            if floater is None:
-                continue
-            value = parse_amount(floater.group(2))
-            if value is not None:
-                negative = floater.group(1) in ("-", "\u2212", "\u2013", "\u2014")
-                return CouponType.FLOATER, None, (-value if negative else value)
+            flat = flatten(page.text)
+            spread = parse_floater_spread(flat)
+            if spread is not None:
+                return CouponType.FLOATER, None, spread
+            margin = _FLOATER_MARGIN_RE.search(flat)
+            if margin is not None:
+                value = parse_amount(margin.group(2))
+                if value is not None:
+                    negative = margin.group(1) in ("-", "\u2212", "\u2013", "\u2014")
+                    return CouponType.FLOATER, None, (-value if negative else value)
         for page in document.pages:
             match = FIXED_RATE_RE.search(flatten(page.text))
             if match is None:

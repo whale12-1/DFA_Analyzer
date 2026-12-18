@@ -37,7 +37,6 @@ from domain.types import CouponType
 from extraction.reader import PdfDocument
 from extraction.templates.common import (
     CALL_ANCHORS,
-    FLOATER_RE,
     MATURITY_LABELS,
     NOMINAL_LABELS,
     PLACEMENT_LABELS,
@@ -46,6 +45,7 @@ from extraction.templates.common import (
     BaseTermsProfile,
     bounded_block,
     first_any_date,
+    parse_floater_spread,
     period_pairs,
     qualified_only,
 )
@@ -145,13 +145,9 @@ class SpbexchangeProfile(BaseTermsProfile):
         «КС ± спред», поэтому выпуск останется ``needs_extraction``.
         """
         for page in document.pages:
-            floater = FLOATER_RE.search(flatten(page.text))
-            if floater is None:
-                continue
-            value = parse_amount(floater.group(2))
-            if value is not None:
-                negative = floater.group(1) in ("-", "\u2212", "\u2013", "\u2014")
-                return CouponType.FLOATER, None, (-value if negative else value)
+            spread = parse_floater_spread(flatten(page.text))
+            if spread is not None:
+                return CouponType.FLOATER, None, spread
         for pattern in (RATE_PERCENT_RE, RATE_EQUAL_RE):
             for page in document.pages:
                 match = pattern.search(flatten(page.text))

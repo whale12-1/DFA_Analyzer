@@ -46,13 +46,16 @@ from extraction.templates.common import (
     PLACEMENT_LABELS,
     PUT_ANCHORS,
     QUANTITY_LABELS,
+    RU_MONTHS,
     SCHEDULE_STOP,
     VOLUME_LABELS,
     BaseTermsProfile,
     first_amount,
     first_any_date,
     index_of_any,
+    parse_floater_spread,
     parse_numeric_date,
+    parse_ru_date,
     period_pairs,
     volume_from_labels,
 )
@@ -81,9 +84,23 @@ NOMINAL: tuple[str, ...] = (
     r"Цена приобретения ЦФА в течение Периода сбора заявок",
     r"Цена приобретения ЦФА при их размещении[^.]{0,140}?составляет",
 )
+#: Табличный номинал в п. 2.4 («… Цена приобретения … Валюта 1 000,00»).
+_NOMINAL_TABLE_RE = re.compile(
+    r"2\.4\.\s*Цена приобретения.{0,360}?Валюта\s+"
+    r"(\d{1,3}(?:[ \u00a0\u2007\u202f]\d{3})*(?:[.,]\d+)?)",
+    re.IGNORECASE,
+)
+#: Текстовый номинал 2024–2025 гг. («в течение Периода размещения, п. 2.7. … составляет 1 000,00»).
+_NOMINAL_TEXT_RE = re.compile(
+    r"Цена приобретения(?:\s+ЦФА)?\s+в течение Периода размещения.{0,220}?"
+    r"составляет\s*:?\s*(\d{1,3}(?:[ \u00a0\u2007\u202f]\d{3})*(?:[.,]\d+)?)"
+    r"\s*(?:\([^)]+\)\s*)?(?:российск|рубл|₽)",
+    re.IGNORECASE,
+)
 QUANTITY: tuple[str, ...] = (
-    r"Предельное \(максимальное\) количество размещаемых ЦФА",
-    r"Максимальное количество размещаемых ЦФА",
+    r"Максимальное\s+значение\s*\(Hardcap\)\s*Предельное\s*\(максимальное\)",
+    r"Предельное \(максимальное\) количество (?:размещаемых|выпускаемых) ЦФА",
+    r"Максимальное количество (?:размещаемых|выпускаемых) ЦФА",
     *QUANTITY_LABELS,
 )
 VOLUME: tuple[str, ...] = (
@@ -92,14 +109,16 @@ VOLUME: tuple[str, ...] = (
 )
 PLACEMENT: tuple[str, ...] = (r"Дата Размещения ЦФА:", *PLACEMENT_LABELS)
 
-#: «применяется фиксированная процентная ставка … в размере 14,00 процентов».
+#: «применяется фиксированная процентная ставка … в размере 14,00 (Четырнадцать) процентов».
 FIXED_RATE_RE = re.compile(
-    r"фиксированн\w*\s+процентн\w*\s+ставк\w*[^.]{0,140}?в размере\s*(\d+(?:[.,]\d+)?)",
+    r"(?:фиксированн\w*\s+)?процентн\w*\s+ставк\w*[^.]{0,140}?"
+    r"(?:в размере|равн\w*|составляет)\s*(\d+(?:[.,]\d+)?)"
+    r"(?:\s*\([^)]+\))?\s*(?:%|процент)",
     re.IGNORECASE,
 )
-#: Формула флоатера А-Токена: «ДД%𝒊= ∑КC𝑖 / T + 1,35%» (КC — К+латинская C).
+#: Формула флоатера А-Токена: «ДД%ᵢ = ∑КCᵢ / T + 1,35%», «ПВ%ᵢ = ∑КCᵢ / T + 3,6%».
 FLOATER_FORMULA_RE = re.compile(
-    r"ДД%\S{0,4}\s*=\s*[^%]{0,180}?([+\-\u2212\u2013\u2014])\s*(\d+(?:[.,]\d+)?)\s*%",
+    r"(?:ДД|ПВ)%\S{0,4}\s*=\s*[^%]{0,180}?([+\-\u2212\u2013\u2014])\s*(\d+(?:[.,]\d+)?)\s*%",
     re.IGNORECASE,
 )
 #: Короткая форма «КС + 1,5%» (на случай иной вёрстки того же шаблона).
@@ -108,28 +127,48 @@ FLOATER_KEY_RATE_RE = re.compile(
     re.IGNORECASE,
 )
 
-#: Заголовок таблицы купонных периодов.
-SCHEDULE_ANCHOR = r"Дата окончания\s+расчетного\s+периода"
+#: Заголовок таблицы купонных периодов (после склейки мягких переносов дефисом).
+#: Предпочтение отдаётся заголовку столбца («Дата окончания расчетного периода»),
+#: чтобы абзац-преамбула после «График Периодических выплат…:» не обрывал таблицу.
+SCHEDULE_ANCHOR = (
+    r"(?:Дата окончания\s+расч[её]тного\s+периода|"
+    r"График\s+Периодических\s+выплат(?:\s*\(выплаты\))?\s+по\s+ЦФА\s*:|"
+    r"График\s+выплаты\s+Дополнительного\s+дохода\s*:)"
+)
 #: После таблицы идёт пояснение «Расчетные периоды начисления …», затем формулы.
 SCHEDULE_STOP_ATOKEN: tuple[str, ...] = (
     r"Расчетные периоды начисления Дополнительного дохода",
     r"Расчет суммы Дополнительного дохода",
     r"Начисление Дополнительного дохода",
+    r"Периодические выплаты \(выплата\) по ЦФА осуществляются",
     r"Адресность размещаемых ЦФА",
     r"Приложение № 1",
     *SCHEDULE_STOP,
 )
 #: Защита от «утечки» таблицы в приложения, если стоп-маркер не найден.
 MAX_SCHEDULE_CHARS = 14_000
-#: Строка периода: начало — окончание — дни — дата выплаты (даты с «г.»).
-SCHEDULE_ROW_RE = re.compile(
-    r"(\d{2}\.\d{2}\.\d{4})\s*(?:г\.)?\s+"
-    r"(\d{2}\.\d{2}\.\d{4})\s*(?:г\.)?\s+"
-    r"\d+\s+"
-    r"(\d{2}\.\d{2}\.\d{4})"
+#: Единый токен даты в таблицах А-Токена: ``07.12.2026 г.`` или ``25 сентября 2026 г.``.
+_ATOKEN_DATE_TOKEN = (
+    r"(?:\d{2}\.\d{2}\.\d{4}\s*(?:г\.)?|"
+    r"[«\"]?\d{1,2}[»\"]?\s+(?:" + "|".join(RU_MONTHS) + r")\s+\d{4}\s*(?:г\.|года)?)"
 )
-#: Фолбэк: пары «начало — окончание» без даты выплаты.
-SCHEDULE_PAIR_RE = re.compile(r"(\d{2}\.\d{2}\.\d{4})\s*(?:г\.)?\s+(\d{2}\.\d{2}\.\d{4})")
+#: Строка периода: начало — окончание — дни — дата выплаты (числовые или русские даты).
+SCHEDULE_ROW_RE = re.compile(
+    rf"({_ATOKEN_DATE_TOKEN})\s+"
+    rf"({_ATOKEN_DATE_TOKEN})\s+"
+    r"\d+\s+"
+    rf"({_ATOKEN_DATE_TOKEN})",
+    re.IGNORECASE,
+)
+#: Фолбэк: пары «начало — окончание» без даты выплаты (числовые или русские даты).
+SCHEDULE_PAIR_RE = re.compile(
+    rf"({_ATOKEN_DATE_TOKEN})\s+({_ATOKEN_DATE_TOKEN})",
+    re.IGNORECASE,
+)
+#: Одиночная русская/числовая дата в таблице выплат (например, «26 июня 2025 г.»).
+_SINGLE_PAYMENT_DATE_RE = re.compile(_ATOKEN_DATE_TOKEN, re.IGNORECASE)
+#: Склейка дефисных переносов слов в узких колонках таблиц («окон- чания» → «окончания»).
+_HYPHEN_WRAP_RE = re.compile(r"([а-яёА-ЯЁ])-\s+([а-яёА-ЯЁ])")
 
 #: Признак амортизации: погашение частями (Термолэнд и подобные).
 PARTIAL_REDEMPTION_MARKER = "части цены приобретения"
@@ -167,44 +206,62 @@ DEFAULT_TERMS_PATTERNS_ATOKEN: tuple[str, ...] = (
 )
 
 
+def _dehyphenate(text: str) -> str:
+    """Склеить перенесённые дефисом слова в заголовках таблиц («окон- чания»)."""
+    return _HYPHEN_WRAP_RE.sub(r"\1\2", text)
+
+
+def _parse_atoken_date(raw: str) -> date | None:
+    """Разобрать числовую или русскую дату из таблицы А-Токена."""
+    return parse_numeric_date(raw) or parse_ru_date(raw)
+
+
 def schedule_block(document: PdfDocument) -> str:
     """Текст таблицы купонных периодов от заголовка до стоп-маркера.
 
     Таблица может продолжаться на следующей странице; сбор обрывается на
     пояснении после графика и на приложениях, чтобы даты из отчётности не
-    попали в выплаты.
+    попали в выплаты. Слова в узких столбцах («окон- чания») предварительно
+    склеиваются. Если текст «График Периодических выплат…:» стоит перед
+    абзацем-пояснением, а сама таблица идёт ниже — ищем первую позицию,
+    содержащую хотя бы одну дату.
     """
-    block = ""
-    for page in document.pages:
-        flat = flatten(page.text)
-        if not block:
-            header = re.search(SCHEDULE_ANCHOR, flat, re.IGNORECASE)
-            if header is None:
-                continue
+    best_fallback = ""
+    for start_index, page in enumerate(document.pages):
+        flat = _dehyphenate(flatten(page.text))
+        for header in re.finditer(SCHEDULE_ANCHOR, flat, re.IGNORECASE):
             block = flat[header.end() :]
-        else:
-            block = f"{block} {flat}"
-        stop = index_of_any(block, SCHEDULE_STOP_ATOKEN)
-        if stop is not None:
-            return block[:stop]
-        if len(block) > MAX_SCHEDULE_CHARS:
-            break
-    return block
+            for following in document.pages[start_index + 1 : start_index + 5]:
+                block = f"{block} {_dehyphenate(flatten(following.text))}"
+                if index_of_any(block, SCHEDULE_STOP_ATOKEN) is not None:
+                    break
+                if len(block) > MAX_SCHEDULE_CHARS:
+                    break
+            stop = index_of_any(block, SCHEDULE_STOP_ATOKEN)
+            if stop is not None:
+                block = block[:stop]
+            block = block[:MAX_SCHEDULE_CHARS]
+            if _SINGLE_PAYMENT_DATE_RE.search(block) is not None:
+                return block
+            if not best_fallback:
+                best_fallback = block
+    return best_fallback
 
 
 def period_dates(block: str) -> tuple[tuple[date, ...], tuple[date, ...]]:
     """Даты начала периодов и даты выплат из таблицы А-Токена.
 
     Основной разбор — строки «начало — окончание — дни — дата выплаты»
-    (даты записаны как ``07.12.2026 г.``). Если разметка иная, используется
-    фолбэк по парам «начало — окончание»: дата выплаты — окончание периода.
+    (числовые ``07.12.2026 г.`` и русские ``25 сентября 2026 г.``). Если
+    разметка иная, используется фолбэк по парам «начало — окончание», а затем
+    по одиночным датам в таблице графика выплат.
     """
     starts: list[date] = []
     payments: list[date] = []
     for match in SCHEDULE_ROW_RE.finditer(block):
-        start = parse_numeric_date(match.group(1))
-        end = parse_numeric_date(match.group(2))
-        payment = parse_numeric_date(match.group(3))
+        start = _parse_atoken_date(match.group(1))
+        end = _parse_atoken_date(match.group(2))
+        payment = _parse_atoken_date(match.group(3))
         if start is None or end is None or payment is None:
             continue
         if end <= start or payment < end:
@@ -217,12 +274,22 @@ def period_dates(block: str) -> tuple[tuple[date, ...], tuple[date, ...]]:
     pairs = period_pairs(block)
     if pairs:
         return tuple(start for start, _ in pairs), tuple(end for _, end in pairs)
-    fallback: list[date] = []
+    fallback_starts: list[date] = []
+    fallback_ends: list[date] = []
     for match in SCHEDULE_PAIR_RE.finditer(block):
-        end = parse_numeric_date(match.group(2))
-        if end is not None:
-            fallback.append(end)
-    return (), tuple(fallback)
+        start = _parse_atoken_date(match.group(1))
+        end = _parse_atoken_date(match.group(2))
+        if start is not None and end is not None and end > start:
+            fallback_starts.append(start)
+            fallback_ends.append(end)
+    if fallback_ends:
+        return tuple(fallback_starts), tuple(fallback_ends)
+    singles: list[date] = []
+    for match in _SINGLE_PAYMENT_DATE_RE.finditer(block):
+        parsed = _parse_atoken_date(match.group(0))
+        if parsed is not None and parsed not in singles:
+            singles.append(parsed)
+    return (), tuple(singles)
 
 
 def redemption_dates(document: PdfDocument) -> tuple[date, ...]:
@@ -250,8 +317,8 @@ def redemption_dates(document: PdfDocument) -> tuple[date, ...]:
         if len(block) > 4000:
             break
     dates: list[date] = []
-    for match in _REDEMPTION_DATE_RE.finditer(block):
-        parsed = parse_numeric_date(match.group(1))
+    for match in _SINGLE_PAYMENT_DATE_RE.finditer(block):
+        parsed = _parse_atoken_date(match.group(0))
         if parsed is not None:
             dates.append(parsed)
     return tuple(sorted(set(dates)))
@@ -288,7 +355,15 @@ class AtokenProfile(BaseTermsProfile):
     # Параметры выпуска
     # ------------------------------------------------------------------
     def nominal(self, document: PdfDocument) -> Decimal | None:
-        """Цена приобретения одного ЦФА: таблица 2.4 идёт через подпись поля."""
+        """Цена приобретения одного ЦФА: таблица 2.4 («Валюта <сумма>») или текст 2024–2025 гг."""
+        for pattern in (_NOMINAL_TABLE_RE, _NOMINAL_TEXT_RE):
+            for page in document.pages:
+                match = pattern.search(flatten(page.text))
+                if match is None:
+                    continue
+                value = parse_amount(match.group(1))
+                if value is not None and value > 0:
+                    return value
         return first_amount(document, self.nominal_labels, window=320)
 
     def volume(self, document: PdfDocument) -> Decimal | None:
@@ -310,6 +385,9 @@ class AtokenProfile(BaseTermsProfile):
                     continue
                 negative = match.group(1) in ("-", "\u2212", "\u2013", "\u2014")
                 return CouponType.FLOATER, None, (-value if negative else value)
+            spread = parse_floater_spread(flat)
+            if spread is not None:
+                return CouponType.FLOATER, None, spread
         for page in document.pages:
             match = FIXED_RATE_RE.search(flatten(page.text))
             if match is None:

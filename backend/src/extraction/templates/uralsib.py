@@ -53,6 +53,7 @@ from extraction.templates.common import (
     index_of_any,
     issuer_inn,
     issuer_ogrn,
+    parse_floater_spread,
     parse_numeric_date,
     section,
     value_after_any_label,
@@ -84,7 +85,7 @@ SHORT_NAME_LABELS: tuple[str, ...] = (
 )
 
 NOMINAL: tuple[str, ...] = (
-    r"Цена приобретения одного ЦФА при его выпуске",
+    r"Цена приобретения одного ЦФА(?:\s+при его выпуске)?",
     *NOMINAL_LABELS,
 )
 
@@ -112,12 +113,17 @@ RATE_TEXT_RE = re.compile(
 )
 #: Дата погашения в пункте 5.5 (первое вхождение с датой рядом).
 MATURITY_RE = re.compile(r"Дата погашения ЦФА\s+(\d{2}\.\d{2}\.\d{4})", re.IGNORECASE)
-#: Заголовок таблицы графика выплаты процентного дохода (в PDF слова рвутся).
-TABLE_ANCHOR = r"СТАВКА В %\s*ГОДОВЫХ"
-#: Строка таблицы: номер периода, начало, дней, дата выплаты, ставка, доход.
+#: Заголовок таблицы графика выплаты процентного дохода (полный и компактный шаблоны).
+TABLE_ANCHOR = r"(?:СТАВКА В %\s*ГОДОВЫХ|Ставка\s+P,\s*%\s*годовых)"
+#: Строка таблицы: начало, дней, дата выплаты, ставка, доход (полный шаблон ИнтЛиз).
 ROW_RE = re.compile(
     r"(\d{2}\.\d{2}\.\d{4})\s+(\d{1,3})\s+(\d{2}\.\d{2}\.\d{4})\s+"
     r"(\d+(?:[.,]\d+)?)\s+(\d+(?:[.,]\d+)?)"
+)
+#: Строка компактной таблицы (Уралсиб Д-1/Д-2): начало, дата выплаты, дней, ставка %.
+COMPACT_ROW_RE = re.compile(
+    r"(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{1,3})\s+"
+    r"(\d+(?:[.,]\d+)?)\s*%"
 )
 #: Конец таблицы выплат: дальше идёт формула дохода и юридические разделы.
 #: Стоп-маркер начинается с «Размер Процентного дохода, выплачиваемого» —
@@ -174,13 +180,22 @@ def _table_block(document: PdfDocument) -> str:
 def table_rows(block: str) -> tuple[tuple[date, date, Decimal | None], ...]:
     """Строки таблицы: ``(начало периода, дата выплаты, ставка)``.
 
-    Ставка берётся из колонки «СТАВКА В % ГОДОВЫХ» (в таблице она без знака
-    «%»). Строки с неразборчивой датой пропускаются — догадываться нельзя.
+    Поддерживает два варианта таблицы площадки: полный («начало / дни /
+    выплата / ставка / доход») и компактный («начало / выплата / дни / ставка %»).
+    Строки с неразборчивой датой пропускаются — догадываться нельзя.
     """
     rows: list[tuple[date, date, Decimal | None]] = []
     for match in ROW_RE.finditer(block):
         start = parse_numeric_date(match.group(1))
         payment = parse_numeric_date(match.group(3))
+        if start is None or payment is None or payment <= start:
+            continue
+        rows.append((start, payment, parse_amount(match.group(4))))
+    if rows:
+        return tuple(rows)
+    for match in COMPACT_ROW_RE.finditer(block):
+        start = parse_numeric_date(match.group(1))
+        payment = parse_numeric_date(match.group(2))
         if start is None or payment is None or payment <= start:
             continue
         rows.append((start, payment, parse_amount(match.group(4))))
@@ -243,12 +258,16 @@ class UralsibProfile(BaseTermsProfile):
     def coupon(
         self, document: PdfDocument
     ) -> tuple[CouponType | None, Decimal | None, Decimal | None]:
-        """Тип купона и ставка: текст пункта 5.10.2, иначе ставка из таблицы.
+        """Тип купона и ставка: флоатер (КС ± спред), текст п. 5.10.2 или таблица.
 
         Ставки в таблице проверенных выпусков одинаковы для всех периодов.
         Если они различаются (нестандартный профиль дохода), ставка не
         выбирается: доменный валидатор переведёт выпуск в ``needs_extraction``.
         """
+        for page in document.pages:
+            spread = parse_floater_spread(flatten(page.text))
+            if spread is not None:
+                return CouponType.FLOATER, None, spread
         for page in document.pages:
             text = flatten(page.text)
             match = RATE_TEXT_RE.search(text)

@@ -67,7 +67,8 @@ SHORT_NAME_LABELS: tuple[str, ...] = (
 _NAME_STOP = (
     r"(?:\d+(?:\.\d+)*\.?\s*)?"
     r"(?:Сокращенное|Сокращ[её]нное|Адрес|Место нахождения|Юридический|"
-    r"Сведения о государственной|Дата регистрации|"
+    r"Сведения о государственной|Дата государственной регистрации|Дата регистрации|"
+    r"Наименование регистрирующего органа|"
     r"ОГРН|ИНН|Сайт|Лицо, подписавшее|Информация|Кредитный рейтинг|"
     r"Описание деятельности|Дополнительная информация|Электронный адрес|Телефон)"
 )
@@ -106,10 +107,13 @@ MATURITY_LABELS: tuple[str, ...] = (
 )
 
 #: Заголовки таблицы процентных периодов (даты идут парами).
+#: Общий «Купонный период» сюда не входит: на стр. 2 (в глоссарии терминов) он
+#: перебивал таблицу раздела 9.2 и тянул даты законов/регистрации эмитента.
 SCHEDULE_HEADERS: tuple[str, ...] = (
-    r"Дата окончания процентного периода",
-    r"Дата окончания периода",
-    r"Купонн\w* период",
+    r"Дата окончания\s+(?:процентного|купонного|расч[её]тного)\s+периода",
+    r"Дата окончания\s+периода",
+    r"Дата начала\s+(?:\([^)]*\)\s+)?и\s+(?:дата\s+)?окончания\s+(?:\([^)]*\)\s+)?"
+    r"(?:процентного|купонного|расч[её]тного)\s+периода",
 )
 #: Текстовые маркеры конца таблицы выплат (числовые не используем: «10.03.2027»).
 #: Оставляем только однозначные начала разделов: абзацы внутри таблицы
@@ -131,7 +135,16 @@ FLOATER_RE = re.compile(
     r"(?:КС|ключев\w*\s+ставк\w*)[^.]{0,60}?([+\-\u2212\u2013\u2014])\s*(\d+(?:[.,]\d+)?)\s*%",
     re.IGNORECASE,
 )
-TERM_DAYS_RE = re.compile(r"Период обращения[^.]{0,40}?(\d+)\s+календарных\s+дн", re.IGNORECASE)
+#: Флоатер словами: «ключевой ставки …, увеличенной на 1,5%», «уменьшенная на 1 %».
+FLOATER_WORDS_RE = re.compile(
+    r"(?:КС|ключев\w*\s+ставк\w*)[^.]{0,160}?"
+    r"(увеличен\w*|уменьшен\w*|плюс|минус)\s*(?:на\s*)?(\d+(?:[.,]\d+)?)\s*%",
+    re.IGNORECASE,
+)
+TERM_DAYS_RE = re.compile(
+    r"Период обращения[^.]{0,40}?(\d+)\s*(?:\([^)]+\)\s*)?календарн\w*\s+дн?(?:ей|я|ень)",
+    re.IGNORECASE,
+)
 
 #: Отрицание для опционов: «не предусмотрено», «отсутствует», «не вправе».
 #: Формулировки «не может заявить о досрочном погашении части выпуска» — это
@@ -329,10 +342,10 @@ def first_date(document: PdfDocument, labels: tuple[str, ...], *, window: int = 
 def quantity_from_labels(
     document: PdfDocument, labels: tuple[str, ...] = QUANTITY_LABELS, *, window: int = 120
 ) -> int | None:
-    """Количество выпускаемых ЦФА (для объёма используется максимум)."""
-    for page in document.pages:
-        flat = flatten(page.text)
-        for label in labels:
+    """Количество выпускаемых ЦФА (приоритет — порядок подписей, затем страницы)."""
+    for label in labels:
+        for page in document.pages:
+            flat = flatten(page.text)
             value = amount_after(flat, label, window=window)
             if value is not None and value == value.to_integral_value() and value > 0:
                 return int(value)
@@ -417,25 +430,42 @@ def first_any_date(
     return None
 
 
+def parse_floater_spread(text: str) -> Decimal | None:
+    """Извлечь спред флоатера к ключевой ставке (символьный ``±`` или словами).
+
+    Поддерживаются формулы ``КС + 3,5%``, ``КС − 0,7%`` и словесные записи
+    «ключевая ставка …, увеличенная на 1,5%» / «уменьшенная на 1 %».
+    """
+    floater = FLOATER_RE.search(text)
+    if floater is not None:
+        value = parse_amount(floater.group(2))
+        if value is not None:
+            negative = floater.group(1) in ("-", "\u2212", "\u2013", "\u2014")
+            return -value if negative else value
+    words = FLOATER_WORDS_RE.search(text)
+    if words is not None:
+        value = parse_amount(words.group(2))
+        if value is not None:
+            negative = words.group(1).lower().startswith(("уменьшен", "минус"))
+            return -value if negative else value
+    return None
+
+
 def coupon_terms(
     document: PdfDocument,
 ) -> tuple[CouponType | None, Decimal | None, Decimal | None]:
     """Тип купона, ставка и спред флоатера.
 
-    Флоатер определяется по формуле «КС ± спред», фиксированная ставка — по
-    проценту в контексте ставки купона («процентная ставка, равная 24%
-    годовых», «I = Nom × 16,0% / 365»). Проценты вне этого контекста
-    (неустойка 0,05%, достаточность капитала 12%) игнорируются.
+    Флоатер определяется по формуле «КС ± спред» (или словесно «увеличенная на
+    X%»), фиксированная ставка — по проценту в контексте ставки купона
+    («процентная ставка, равная 24% годовых», «I = Nom × 16,0% / 365»).
+    Проценты вне этого контекста (неустойка 0,05%, достаточность капитала 12%)
+    игнорируются.
     """
     for page in document.pages:
-        flat = flatten(page.text)
-        floater = FLOATER_RE.search(flat)
-        if floater is not None:
-            value = parse_amount(floater.group(2))
-            if value is not None:
-                negative = floater.group(1) in ("-", "\u2212", "\u2013", "\u2014")
-                spread = -value if negative else value
-                return CouponType.FLOATER, None, spread
+        spread = parse_floater_spread(flatten(page.text))
+        if spread is not None:
+            return CouponType.FLOATER, None, spread
     for page in document.pages:
         flat = flatten(page.text)
         for match in RATE_RE.finditer(flat):
@@ -476,12 +506,13 @@ def schedule_dates(document: PdfDocument) -> tuple[tuple[date, ...], tuple[date,
 def period_pairs(block: str, *, max_pairs: int = 96) -> tuple[tuple[date, date], ...]:
     """Пары «начало периода — окончание периода» из таблицы расчётных периодов.
 
-    Дата окончания периода — это дата выплаты. Пары ищутся жёстко как две
-    подряд идущие даты ``dd.mm.yyyy``: номера периодов и длительности между
-    ними (``1 15.02.2026 17.03.2026 30 2 …``) на результат не влияют.
+    Дата окончания периода — это дата выплаты. Поддерживаются записи через
+    пробел, через дефис/тире (Мастерчейн: ``29.11.2024-27.12.2024``) и с
+    суффиксом «г.» (СПБ Биржа: ``23.08.2025 г. 22.09.2025 г.``).
     """
     pairs: list[tuple[date, date]] = []
-    for match in re.finditer(r"(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})", block):
+    pattern = r"(\d{2}\.\d{2}\.\d{4})(?:\s*г\.?)?(?:\s*[-–—]\s*|\s+)(\d{2}\.\d{2}\.\d{4})"
+    for match in re.finditer(pattern, block):
         start = parse_numeric_date(match.group(1))
         end = parse_numeric_date(match.group(2))
         if start is None or end is None or end <= start:
@@ -597,22 +628,60 @@ def default_terms_flag(
     return None
 
 
-def issuer_inn(section_text: str, *, forbidden: frozenset[str] = frozenset()) -> str | None:
+#: Признаки индивидуального предпринимателя (для него допустим 12-значный ИНН).
+_INDIVIDUAL_ISSUER_RE = re.compile(
+    r"(индивидуальн\w*\s+предпринимател|\bип\b|\bогрнип\b|(?<!\d)\d{15}(?!\d))",
+    re.IGNORECASE,
+)
+#: Признаки юридического лица: 12-значный ИНН в его разделе — это ИНН директора
+#: или подписанта, его нельзя принимать за ИНН эмитента.
+_LEGAL_ENTITY_ISSUER_RE = re.compile(
+    r"(общество\s+с\s+ограниченной|акционерное\s+общество|"
+    r"\b(?:ооо|ао|пао|оао|зао|нко|ано|пк|мкао|мкк|фгуп|гуп|муп)\b)",
+    re.IGNORECASE,
+)
+#: Поиск ИНН с приоритетом 12-значного и защитой границ цифр (иначе `\d{10}|\d{12}`
+#: отрезает первые 10 цифр от 12-значного ИНН и ломает контрольную сумму).
+INN_RE = re.compile(r"ИНН\s*(?:Эмитента)?\s*:?\s*(?<!\d)(\d{12}|\d{10})(?!\d)")
+
+
+def is_individual_entrepreneur(section_text: str) -> bool:
+    """Определить, относится ли раздел реквизитов к ИП, а не к юрлицу."""
+    has_ip = _INDIVIDUAL_ISSUER_RE.search(section_text) is not None
+    has_legal_opf = _LEGAL_ENTITY_ISSUER_RE.search(section_text) is not None
+    has_13_ogrn = re.search(r"(?<!\d)\d{13}(?!\d)", section_text) is not None
+    return has_ip and not has_legal_opf and not has_13_ogrn
+
+
+def issuer_inn(
+    section_text: str,
+    *,
+    forbidden: frozenset[str] = frozenset(),
+    allow_individual: bool | None = None,
+) -> str | None:
     """ИНН эмитента из раздела реквизитов.
 
-    Предпочтение — 10-значному ИНН юридического лица: 12-значные в решениях
-    о выпуске принадлежат поручителям-физлицам. Реквизиты оператора ОИС
+    Предпочтение — 10-значному ИНН юридического лица. 12-значный ИНН
+    принимается **только** для индивидуального предпринимателя (ИП / ОГРНИП):
+    в решениях юрлиц (ООО/АО/ПАО) 12-значные ИНН принадлежат гендиректорам и
+    подписантам и не должны подменять ИНН компании. Реквизиты оператора ОИС
     отбрасываются явно (``forbidden``).
     """
     candidates = [
-        match.group(1)
-        for match in re.finditer(r"ИНН\s*:?\s*(\d{10}|\d{12})", section_text)
-        if match.group(1) not in forbidden
+        match.group(1) for match in INN_RE.finditer(section_text) if match.group(1) not in forbidden
     ]
     legal_entity = [value for value in candidates if len(value) == 10]
     if legal_entity:
         return legal_entity[0]
-    return candidates[0] if candidates else None
+    individual = [value for value in candidates if len(value) == 12]
+    if not individual:
+        return None
+    can_use_individual = (
+        allow_individual
+        if allow_individual is not None
+        else is_individual_entrepreneur(section_text)
+    )
+    return individual[0] if can_use_individual else None
 
 
 def issuer_ogrn(section_text: str, *, forbidden: frozenset[str] = frozenset()) -> str | None:
@@ -849,6 +918,8 @@ __all__ = [
     "COLLATERAL_POSITIVE",
     "DEFAULT_TERMS_PATTERNS",
     "FLOATER_RE",
+    "FLOATER_WORDS_RE",
+    "INN_RE",
     "ISSUER_CUT",
     "ISSUER_SECTION_LEGACY",
     "MATURITY_LABELS",
@@ -882,9 +953,11 @@ __all__ = [
     "first_any_date",
     "first_date",
     "index_of_any",
+    "is_individual_entrepreneur",
     "issuer_inn",
     "issuer_ogrn",
     "option_flag",
+    "parse_floater_spread",
     "parse_numeric_date",
     "parse_ru_date",
     "period_pairs",

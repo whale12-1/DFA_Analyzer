@@ -51,7 +51,6 @@ from domain.types import CouponType
 from extraction.reader import PdfDocument
 from extraction.templates.common import (
     CALL_ANCHORS,
-    FLOATER_RE,
     ISSUER_CUT,
     MATURITY_LABELS,
     NOMINAL_LABELS,
@@ -64,6 +63,7 @@ from extraction.templates.common import (
     index_of_any,
     issuer_inn,
     issuer_ogrn,
+    parse_floater_spread,
     parse_numeric_date,
     period_pairs,
     section,
@@ -98,7 +98,8 @@ SHORT_NAME: tuple[str, ...] = (
 
 NOMINAL: tuple[str, ...] = (
     r"4\.3\.\s*Номинальная стоимость одного ЦФА",
-    r"Номинальная стоимость одного ЦФА",
+    r"фиксированную номинальную стоимость в размере",
+    r"Номинальная стоимость одного ЦФА(?!\s+в соответствии с п\.)",
     *NOMINAL_LABELS,
 )
 
@@ -130,9 +131,17 @@ RATE_PERCENT_RE = re.compile(
     r"Процентн\w*\s+ставк\w*[^.%]{0,30}?(\d+(?:[.,]\d+)?)\s*%",
     re.IGNORECASE,
 )
+#: Старый шаблон NDM: «размер процентной ставки в процентах годовых, равный 28 (двадцать восемь)».
+RATE_EQUAL_RE = re.compile(
+    r"процентн\w*\s+ставк\w*[^.]{0,80}?равн\w*\s+(\d+(?:[.,]\d+)?)",
+    re.IGNORECASE,
+)
 
-#: Заголовок таблицы процентных периодов (в PDF слова рвутся переносом).
-SCHEDULE_ANCHOR = r"Даты начала и окончания процентных периодов"
+#: Заголовок таблицы процентных периодов (новый и старый шаблоны NDM).
+SCHEDULE_ANCHOR = (
+    r"(?:Даты начала и окончания процентных периодов|"
+    r"Дата начала процентного периода\s+Дата окончания процентного периода)"
+)
 #: Первая строка таблицы: «1 Дата признания выпуска завершенным 10.01.2027».
 FIRST_PERIOD_END_RE = re.compile(
     r"1\s+Дата признания выпуска[^0-9]{0,40}(\d{2}\.\d{2}\.\d{4})",
@@ -140,6 +149,12 @@ FIRST_PERIOD_END_RE = re.compile(
 )
 #: Один процентный период — выплата в дату погашения.
 SINGLE_PERIOD_RE = re.compile(r"Количество процентных периодов\s*[-–—:]?\s*1(?!\d)", re.IGNORECASE)
+#: Однопериодный NDM без счётчика: «Процентный период – период … до даты погашения».
+SINGLE_PERIOD_SPAN_RE = re.compile(
+    r"Процентный период\s*[–—−-]\s*период,\s*который\s+исчисляется\s+с\s+даты"
+    r"[^.]{0,160}до\s+даты\s+погашения",
+    re.IGNORECASE,
+)
 BULLET_PATTERNS: tuple[str, ...] = (
     r"Выплата Дополнительного дохода[^.]{0,120}в Дату погашения",
     r"Начисление Дополнительного дохода[^.]{0,120}в Дату погашения",
@@ -166,7 +181,7 @@ COLLATERAL_NEGATIVE_ATOMYZE: tuple[str, ...] = (
     r"Обеспечение исполнения обязательств[^.]{0,80}не предусмотрен",
     r"Вид обеспечения[^.]{0,80}не предусмотрен",
 )
-_INN_IN_WINDOW_RE = re.compile(r"ИНН\s*:?\s*(\d{10}|\d{12})")
+_INN_IN_WINDOW_RE = re.compile(r"ИНН\s*:?\s*(?<!\d)(\d{12}|\d{10})(?!\d)")
 _OGRN_IN_WINDOW_RE = re.compile(r"(?<!\d)(\d{13})(?!\d)")
 
 
@@ -249,14 +264,10 @@ class AtomyzeProfile(BaseTermsProfile):
         останется ``needs_extraction``.
         """
         for page in document.pages:
-            floater = FLOATER_RE.search(flatten(page.text))
-            if floater is None:
-                continue
-            value = parse_amount(floater.group(2))
-            if value is not None:
-                negative = floater.group(1) in ("-", "\u2212", "\u2013", "\u2014")
-                return CouponType.FLOATER, None, (-value if negative else value)
-        for pattern in (RATE_DASH_RE, RATE_PERCENT_RE):
+            spread = parse_floater_spread(flatten(page.text))
+            if spread is not None:
+                return CouponType.FLOATER, None, spread
+        for pattern in (RATE_DASH_RE, RATE_PERCENT_RE, RATE_EQUAL_RE):
             for page in document.pages:
                 match = pattern.search(flatten(page.text))
                 if match is None:
@@ -314,6 +325,8 @@ class AtomyzeProfile(BaseTermsProfile):
         """Единственная выплата в дату погашения (если документ это утверждает)."""
         for page in document.pages:
             flat = flatten(page.text)
+            if SINGLE_PERIOD_SPAN_RE.search(flat) is not None:
+                return (maturity,)
             if SINGLE_PERIOD_RE.search(flat) is None:
                 continue
             if any(re.search(pattern, flat, re.IGNORECASE) for pattern in BULLET_PATTERNS):

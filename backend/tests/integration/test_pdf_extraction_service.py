@@ -289,16 +289,17 @@ async def test_needs_review_skipped_by_sha256_and_reparsed_on_change_or_version(
     )
     assert second.processed == 0
 
-    # Инкремент версии экстрактора (Фаза 2) автоматически переразбирает needs_review.
-    assert await documents_to_extract_count(db_session, extractor_version="2") == 1
+    # Инкремент версии экстрактора автоматически переразбирает needs_review.
+    next_version = f"{EXTRACTOR_VERSION}.next"
+    assert await documents_to_extract_count(db_session, extractor_version=next_version) == 1
     bumped = await extract_pending_documents(
         db_session,
         storage,
         assumed_key_rate_percent=ASSUMED_KEY_RATE,
-        extractor_version="2",
+        extractor_version=next_version,
     )
     assert bumped.processed == 1
-    assert issue.extractor_version == "2"
+    assert issue.extractor_version == next_version
 
     # Принудительный точечный переразбор по статусу (--force --status needs_review).
     forced = await extract_pending_documents(
@@ -307,7 +308,7 @@ async def test_needs_review_skipped_by_sha256_and_reparsed_on_change_or_version(
         assumed_key_rate_percent=ASSUMED_KEY_RATE,
         force=True,
         statuses=(ExtractionStatus.NEEDS_REVIEW,),
-        extractor_version="2",
+        extractor_version=next_version,
     )
     assert forced.processed == 1
 
