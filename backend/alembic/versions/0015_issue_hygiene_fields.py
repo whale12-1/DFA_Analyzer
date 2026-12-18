@@ -97,7 +97,7 @@ def upgrade() -> None:
         ["instrument_kind"],
     )
     op.drop_constraint(
-        "ck_issue_metrics_metrics_skip_reason",
+        "metrics_skip_reason",
         "issue_metrics",
         type_="check",
     )
@@ -110,7 +110,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_constraint(
-        "ck_issue_metrics_metrics_skip_reason",
+        "metrics_skip_reason",
         "issue_metrics",
         type_="check",
     )
