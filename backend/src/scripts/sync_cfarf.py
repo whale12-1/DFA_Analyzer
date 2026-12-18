@@ -40,7 +40,7 @@ from core.time import now_utc
 from db.models.issue import DfaIssue
 from db.models.raw import RawDocument
 from db.session import create_engine, create_session_factory, session_scope
-from domain.types import MarketSource
+from domain.types import DocumentUnavailableReason, MarketSource
 from ingestion.aggregators.cfarf import (
     DEFAULT_PAUSE_SECONDS,
     DEFAULT_PER_PAGE,
@@ -219,15 +219,25 @@ async def load_existing_state(
     return issues, links
 
 
-async def load_existing_cfarf_without_doc(session: AsyncSession) -> dict[tuple[str, str], int]:
-    """Существующие живые выпуски ``CFARF-*`` без привязанного документа в БД."""
-    rows = await session.execute(
-        select(DfaIssue.id, DfaIssue.ois_name, DfaIssue.external_id).where(
-            DfaIssue.is_demo.is_(False),
-            DfaIssue.external_id.like("CFARF-%"),
-            DfaIssue.document_raw_id.is_(None),
-        )
+async def load_existing_cfarf_without_doc(
+    session: AsyncSession,
+    *,
+    retry_unavailable: bool = False,
+) -> dict[tuple[str, str], int]:
+    """Существующие живые выпуски ``CFARF-*`` без привязанного документа в БД.
+
+    По умолчанию выпуски с уже зафиксированной терминальной причиной
+    недоступности документа (``document_unavailable_reason IS NOT NULL``)
+    пропускаются, чтобы повторные прогоны не тратили HTTP-бюджет ``--limit-pdfs``.
+    """
+    statement = select(DfaIssue.id, DfaIssue.ois_name, DfaIssue.external_id).where(
+        DfaIssue.is_demo.is_(False),
+        DfaIssue.external_id.like("CFARF-%"),
+        DfaIssue.document_raw_id.is_(None),
     )
+    if not retry_unavailable:
+        statement = statement.where(DfaIssue.document_unavailable_reason.is_(None))
+    rows = await session.execute(statement)
     return {(str(row.ois_name), str(row.external_id)): int(row.id) for row in rows}
 
 
@@ -295,6 +305,25 @@ async def _attach_document_if_empty(
     )
     if issue is not None and issue.document_raw_id is None:
         issue.document_raw_id = document_id
+        issue.document_unavailable_reason = None
+
+
+async def _mark_document_unavailable(
+    session: AsyncSession,
+    *,
+    ois_name: str,
+    external_id: str,
+    reason: SkipReason,
+) -> None:
+    """Зафиксировать терминальную причину недоступности документа (если его нет)."""
+    issue = await session.scalar(
+        select(DfaIssue).where(
+            DfaIssue.ois_name == ois_name,
+            DfaIssue.external_id == external_id,
+        )
+    )
+    if issue is not None and issue.document_raw_id is None:
+        issue.document_unavailable_reason = DocumentUnavailableReason(reason.value)
 
 
 async def backfill_missing(
@@ -368,7 +397,14 @@ async def backfill_missing(
 
         early_skip = skip_reason_for(classify_decision_url(record.decision_url))
         if early_skip is not None:
+            await _mark_document_unavailable(
+                session,
+                ois_name=record.ois_name,
+                external_id=external_id,
+                reason=early_skip,
+            )
             counters.record_skip(early_skip)
+            await session.commit()
             continue
 
         if bounded_limit is not None and counters.http_attempts >= bounded_limit:
@@ -379,7 +415,14 @@ async def backfill_missing(
             counters.http_attempts += 1
 
         if outcome.skip_reason is not None:
+            await _mark_document_unavailable(
+                session,
+                ois_name=record.ois_name,
+                external_id=external_id,
+                reason=outcome.skip_reason,
+            )
             counters.record_skip(outcome.skip_reason)
+            await session.commit()
             continue
 
         if outcome.document is None:
@@ -433,6 +476,7 @@ async def run_sync_cfarf(
     backfill: bool = False,
     limit_pdfs: int | None = DEFAULT_PDF_LIMIT,
     download_pdfs: bool = True,
+    retry_unavailable: bool = False,
     per_page: int = DEFAULT_PER_PAGE,
     pause_seconds: float = DEFAULT_PAUSE_SECONDS,
 ) -> CfarfSyncReport:
@@ -460,7 +504,10 @@ async def run_sync_cfarf(
         reconcile = reconcile_records(snapshot.records, issues, links)
         state["reconcile"] = reconcile
         if backfill and not dry_run:
-            existing_without_doc = await load_existing_cfarf_without_doc(session)
+            existing_without_doc = await load_existing_cfarf_without_doc(
+                session,
+                retry_unavailable=retry_unavailable,
+            )
             counters = await backfill_missing(
                 session,
                 storage,
@@ -548,6 +595,11 @@ def main() -> None:
         action="store_true",
         help="При --backfill не скачивать документы решений (добавить только выпуски)",
     )
+    parser.add_argument(
+        "--retry-unavailable",
+        action="store_true",
+        help="Повторно проверить выпуски с уже зафиксированной причиной недоступности документа",
+    )
     args = parser.parse_args()
     limit_value: int | None = None if args.limit_pdfs <= 0 else int(args.limit_pdfs)
     report = asyncio.run(
@@ -556,6 +608,7 @@ def main() -> None:
             backfill=bool(args.backfill),
             limit_pdfs=limit_value,
             download_pdfs=not bool(args.no_pdfs),
+            retry_unavailable=bool(args.retry_unavailable),
         )
     )
     print("Сверка с агрегатором цфа.рф:")

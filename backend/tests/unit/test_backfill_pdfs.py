@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
-from domain.types import ExtractionStatus
+from domain.types import DocumentUnavailableReason, ExtractionStatus
 from ingestion.ois.base import RawOisIssue
 from scripts.backfill_pdfs import (
     IssueState,
@@ -114,3 +114,30 @@ async def test_run_backfill_continues_after_one_broken_archive() -> None:
     assert lines[1].startswith("[2/3] BROKEN -> failed")
     assert any(line.startswith("[3/3] PARTIAL -> partial") for line in lines)
     assert any("пачка 1–2" in line for line in lines)
+
+
+def test_select_targets_skips_unavailable_unless_retry_flag_set() -> None:
+    catalog = [
+        _issue("AVAIL", date(2026, 12, 10)),
+        _issue("EMPTY-7Z", date(2026, 12, 9)),
+    ]
+    states = {
+        "EMPTY-7Z": IssueState(
+            has_document=False,
+            status=ExtractionStatus.NEEDS_EXTRACTION,
+            extracted_at=None,
+            unavailable_reason=DocumentUnavailableReason.EMPTY_ARCHIVE,
+        ),
+    }
+
+    default = select_targets(catalog, states, all_pdfs=False, limit=0)
+    assert [item.external_id for item in default] == ["AVAIL"]
+
+    retried = select_targets(
+        catalog,
+        states,
+        all_pdfs=False,
+        limit=0,
+        retry_unavailable=True,
+    )
+    assert [item.external_id for item in retried] == ["AVAIL", "EMPTY-7Z"]

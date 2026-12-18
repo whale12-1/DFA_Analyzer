@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
 from core.time import now_utc
-from domain.types import CouponType
+from domain.types import CouponType, DocumentUnavailableReason
 from ingestion.http import MarketHttpClient
 from ingestion.raw import (
     PDF_CONTENT_TYPE,
@@ -175,6 +175,8 @@ class BaseOisConnector(abc.ABC):
         )
         #: Нижняя граница отсечки ``--since`` (``None`` — без ограничения).
         self._since = since
+        #: Терминальная причина недоступности документа в последнем ``fetch_document``.
+        self.last_unavailable_reason: DocumentUnavailableReason | None = None
 
     @abc.abstractmethod
     async def fetch_catalog(self, *, limit: int) -> OisCatalog:
@@ -216,7 +218,9 @@ class BaseOisConnector(abc.ABC):
         сохранённый PDF в хранилище, возвращается ссылка на существующую строку
         ``raw_documents``.
         """
+        self.last_unavailable_reason = None
         if not issue.pdf_url:
+            self.last_unavailable_reason = DocumentUnavailableReason.EMPTY_URL
             return None
 
         existing = await self._reuse_document(session, storage, issue=issue)

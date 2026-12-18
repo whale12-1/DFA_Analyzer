@@ -40,8 +40,9 @@ from core.logging import configure_logging
 from core.storage import FileStorage, get_file_storage
 from db.models.issue import DfaIssue
 from db.session import create_engine, create_session_factory, session_scope
-from domain.types import ExtractionStatus, MarketSource
+from domain.types import DocumentUnavailableReason, ExtractionStatus, MarketSource
 from extraction.service import extract_issue_document
+from ingestion.archive import ArchiveError
 from ingestion.http import MarketHttpClient
 from ingestion.ois import BaseOisConnector, connector_types_for
 from ingestion.ois.base import DocumentRef, RawOisIssue
@@ -69,6 +70,7 @@ class IssueState:
     has_document: bool
     status: ExtractionStatus | None = None
     extracted_at: datetime | None = None
+    unavailable_reason: DocumentUnavailableReason | None = None
 
     @property
     def parsed(self) -> bool:
@@ -128,13 +130,20 @@ class BackfillReport:
         return lines
 
 
-def should_process(state: IssueState | None, *, all_pdfs: bool) -> bool:
-    """Нужно ли обрабатывать выпуск: пропуск уже скачанных и разобранных."""
+def should_process(
+    state: IssueState | None,
+    *,
+    all_pdfs: bool,
+    retry_unavailable: bool = False,
+) -> bool:
+    """Нужно ли обрабатывать выпуск: пропуск разобранных и недоступных."""
     if all_pdfs:
         return True
     if state is None:
         return True
-    return not state.parsed
+    if state.parsed:
+        return False
+    return retry_unavailable or state.unavailable_reason is None
 
 
 def select_targets(
@@ -145,6 +154,7 @@ def select_targets(
     limit: int,
     since: date | None = None,
     until: date | None = None,
+    retry_unavailable: bool = False,
 ) -> list[RawOisIssue]:
     """Отобрать выпуски для докачки (порядок каталога сохраняется)."""
     selected: list[RawOisIssue] = []
@@ -154,7 +164,11 @@ def select_targets(
             continue
         if until is not None and (day is None or day > until):
             continue
-        if not should_process(states.get(issue.external_id), all_pdfs=all_pdfs):
+        if not should_process(
+            states.get(issue.external_id),
+            all_pdfs=all_pdfs,
+            retry_unavailable=retry_unavailable,
+        ):
             continue
         selected.append(issue)
         if limit > 0 and len(selected) >= limit:
@@ -241,6 +255,7 @@ async def _load_states(session: AsyncSession, ois_name: str) -> dict[str, IssueS
             DfaIssue.document_raw_id,
             DfaIssue.extraction_status,
             DfaIssue.extracted_at,
+            DfaIssue.document_unavailable_reason,
         ).where(DfaIssue.ois_name == ois_name)
     )
     return {
@@ -248,9 +263,20 @@ async def _load_states(session: AsyncSession, ois_name: str) -> dict[str, IssueS
             has_document=row.document_raw_id is not None,
             status=row.extraction_status,
             extracted_at=row.extracted_at,
+            unavailable_reason=row.document_unavailable_reason,
         )
         for row in rows
     }
+
+
+def _archive_unavailable_reason(exc: ArchiveError) -> DocumentUnavailableReason:
+    """Сопоставить ошибку распаковки архива с терминальной причиной недоступности."""
+    detail = str(exc).lower()
+    if "не pdf и не архив" in detail:
+        return DocumentUnavailableReason.NOT_A_DOCUMENT
+    if "нет адреса документа" in detail:
+        return DocumentUnavailableReason.EMPTY_URL
+    return DocumentUnavailableReason.EMPTY_ARCHIVE
 
 
 async def _ensure_document(
@@ -258,7 +284,7 @@ async def _ensure_document(
     storage: FileStorage,
     connector: BaseOisConnector,
     target: RawOisIssue,
-) -> DocumentRef | None:
+) -> tuple[DocumentRef | None, DocumentUnavailableReason | None]:
     """Переиспользовать сохранённый PDF или скачать его через коннектор.
 
     Уже сохранённый в ``FileStorage`` PDF повторно не скачивается (в т.ч.
@@ -271,10 +297,22 @@ async def _ensure_document(
         content_type=PDF_CONTENT_TYPE,
     )
     if existing is not None and await storage.exists(existing.storage_path):
-        return DocumentRef(existing.id, existing.sha256, reused=True)
+        return DocumentRef(existing.id, existing.sha256, reused=True), None
     if not target.pdf_url:
-        return None
-    return await connector.fetch_document(session, storage, issue=target)
+        return None, DocumentUnavailableReason.EMPTY_URL
+    try:
+        doc = await connector.fetch_document(session, storage, issue=target)
+    except ArchiveError as exc:
+        logger.warning(
+            "backfill_document_archive_unavailable",
+            ois=connector.slug,
+            external_id=target.external_id,
+            detail=str(exc)[:200],
+        )
+        return None, _archive_unavailable_reason(exc)
+    if doc is not None:
+        return doc, None
+    return None, connector.last_unavailable_reason
 
 
 async def _process_target(
@@ -292,7 +330,7 @@ async def _process_target(
             DfaIssue.external_id == target.external_id,
         )
     )
-    document = await _ensure_document(session, storage, connector, target)
+    document, unavailable_reason = await _ensure_document(session, storage, connector, target)
     if issue is None:
         normalized = normalize_raw_issue(
             target,
@@ -317,7 +355,12 @@ async def _process_target(
             return ExtractionStatus.FAILED
     elif document is not None and issue.document_raw_id is None:
         issue.document_raw_id = document.raw_document_id
+        issue.document_unavailable_reason = None
     if issue.document_raw_id is None:
+        if unavailable_reason is not None:
+            issue.document_unavailable_reason = unavailable_reason
+            await session.flush()
+            return ExtractionStatus.NEEDS_EXTRACTION
         return ExtractionStatus.FAILED
     await session.flush()
     outcome = await extract_issue_document(
@@ -336,6 +379,7 @@ async def run_backfill_pdfs(
     limit: int = DEFAULT_LIMIT,
     batch_size: int = DEFAULT_BATCH_SIZE,
     all_pdfs: bool = False,
+    retry_unavailable: bool = False,
     since: date | None = None,
     until: date | None = None,
     progress: ProgressPrinter = print,
@@ -374,6 +418,7 @@ async def run_backfill_pdfs(
                         limit=limit,
                         since=since,
                         until=until,
+                        retry_unavailable=retry_unavailable,
                     )
 
                     async def process_one(target: RawOisIssue) -> ExtractionStatus:
@@ -465,6 +510,11 @@ def main() -> None:
         action="store_true",
         help="Обработать все выпуски каталога, включая уже разобранные",
     )
+    parser.add_argument(
+        "--retry-unavailable",
+        action="store_true",
+        help="Повторно проверить выпуски с уже зафиксированной причиной недоступности документа",
+    )
     parser.add_argument("--since", type=_parse_date_arg, default=None, help="Дата с (YYYY-MM-DD)")
     parser.add_argument("--until", type=_parse_date_arg, default=None, help="Дата по (YYYY-MM-DD)")
     args = parser.parse_args()
@@ -475,6 +525,7 @@ def main() -> None:
                 limit=max(0, args.limit),
                 batch_size=max(1, args.batch_size),
                 all_pdfs=bool(args.all_pdfs),
+                retry_unavailable=bool(args.retry_unavailable),
                 since=args.since,
                 until=args.until,
             )

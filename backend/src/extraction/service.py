@@ -46,6 +46,7 @@ from domain.extraction import (
     LegalClauseCode,
     validate_extracted_terms,
 )
+from domain.instrument_kind import classify_instrument_kind
 from domain.money import HUNDRED, ZERO
 from domain.schedule import (
     ScheduleError,
@@ -54,7 +55,13 @@ from domain.schedule import (
     build_discount_schedule,
     floater_rate_percent,
 )
-from domain.types import CouponType, ExtractionStatus, ValidationStatus
+from domain.types import (
+    CouponType,
+    DocumentUnavailableReason,
+    ExtractionStatus,
+    InstrumentKind,
+    ValidationStatus,
+)
 from extraction.base import BasePdfExtractor
 from extraction.deterministic import DeterministicPdfExtractor
 from extraction.office import (
@@ -73,7 +80,7 @@ SCHEDULE_ERRORS = (ScheduleError, CashFlowError)
 #: Версия детерминированного экстрактора: при обновлении правил парсера
 #: инкремент версии автоматически включает переразбор ``needs_extraction`` и
 #: ``needs_review`` даже при неизменном ``sha256`` документа.
-EXTRACTOR_VERSION: Final[str] = "2"
+EXTRACTOR_VERSION: Final[str] = "3"
 #: Статусы, которые автоматически переразбираются при новом документе или
 #: новой версии экстрактора (``complete`` без ``force`` не трогаем).
 REPARSEABLE_STATUSES: Final[tuple[ExtractionStatus, ...]] = (
@@ -461,6 +468,7 @@ async def extract_issue_document(
             ),
             document_sha256=document.sha256,
             extractor_version=extractor_version,
+            unavailable_reason=DocumentUnavailableReason.LEGACY_DOC_FORMAT,
         )
 
     terms = pdf_extractor.extract(pdf, ois_name=issue.ois_name)
@@ -483,6 +491,7 @@ async def extract_issue_document(
         assumed_key_rate_percent=assumed_key_rate_percent,
         document_sha256=document.sha256,
         extractor_version=extractor_version,
+        document_text="\n".join(page.text for page in pdf.pages),
     )
 
 
@@ -494,6 +503,7 @@ async def _fail_issue(
     message: str,
     document_sha256: str | None = None,
     extractor_version: str | None = None,
+    unavailable_reason: DocumentUnavailableReason | None = None,
 ) -> IssueExtractionOutcome:
     """Пометить выпуск как требующий ручной проверки (документ недоступен/неподдерживаем).
 
@@ -506,6 +516,8 @@ async def _fail_issue(
     issue.validation_status = ValidationStatus.REQUIRES_REVIEW
     issue.extraction_notes = [note.as_dict()]
     issue.extracted_at = now_utc()
+    if unavailable_reason is not None:
+        issue.document_unavailable_reason = unavailable_reason
     if document_sha256 is not None and extractor_version is not None:
         issue.extracted_document_sha256 = document_sha256
         issue.extractor_version = extractor_version
@@ -527,6 +539,7 @@ async def _apply_verdict(
     assumed_key_rate_percent: Decimal,
     document_sha256: str,
     extractor_version: str,
+    document_text: str = "",
 ) -> IssueExtractionOutcome:
     """Записать результат разбора в выпуск (аккуратное слияние с данными ОИС)."""
     terms = verdict.terms
@@ -605,6 +618,22 @@ async def _apply_verdict(
             )
             issue.extraction_status = ExtractionStatus.NEEDS_EXTRACTION
             issue.validation_status = ValidationStatus.REQUIRES_REVIEW
+
+    note_codes = {note.code for note in notes}
+    if issue.extraction_status is ExtractionStatus.COMPLETE:
+        issue.instrument_kind = InstrumentKind.DEBT
+        issue.document_unavailable_reason = None
+    elif terms.is_scanned or "scanned_document" in note_codes:
+        issue.document_unavailable_reason = DocumentUnavailableReason.SCANNED_DOCUMENT
+    else:
+        issue.document_unavailable_reason = None
+        issue.instrument_kind = classify_instrument_kind(
+            title=issue.title,
+            external_id=issue.external_id,
+            issuer_name=issue.issuer_name,
+            text=document_text,
+            note_codes=note_codes,
+        )
 
     issue.extraction_notes = [note.as_dict() for note in notes]
     await session.flush()

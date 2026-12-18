@@ -382,6 +382,7 @@ async def normalize_and_upsert(
             issue.is_demo = False
             if document_id is not None:
                 issue.document_raw_id = document_id
+                issue.document_unavailable_reason = None
             await session.flush()
             report.issues_updated += 1
 

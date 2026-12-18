@@ -46,7 +46,7 @@ from extraction.templates.uralsib import UralsibProfile
 
 
 def test_extractor_version_is_bumped_to_v2() -> None:
-    assert EXTRACTOR_VERSION == "2"
+    assert int(EXTRACTOR_VERSION) >= 2
 
 
 def test_issuer_inn_prefers_12_digits_only_for_individual_entrepreneur() -> None:

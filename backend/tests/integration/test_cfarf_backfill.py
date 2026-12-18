@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import Settings
 from core.storage import LocalFileStorage
 from db.models import DfaIssue, RawDocument
-from domain.types import ExtractionStatus
+from domain.types import DocumentUnavailableReason, ExtractionStatus
 from ingestion.aggregators.cfarf import CfarfRecord
 from ingestion.aggregators.cfarf_links import SkipReason
 from ingestion.http import HttpSettings, MarketHttpClient
@@ -136,8 +136,44 @@ async def test_backfill_existing_cfarf_docs_without_duplicates_and_unlimited_mod
 
     issues = {row.external_id: row for row in (await db_session.scalars(select(DfaIssue))).all()}
     assert issues["CFARF-9001"].document_raw_id is None
+    assert issues["CFARF-9001"].document_unavailable_reason is DocumentUnavailableReason.EMPTY_URL
     assert issues["CFARF-9002"].document_raw_id is not None
+    assert issues["CFARF-9002"].document_unavailable_reason is None
     assert issues["CFARF-9003"].document_raw_id is not None
+    assert issues["CFARF-9003"].document_unavailable_reason is None
+
+    # Повторный отбор без --retry-unavailable пропускает CFARF-9001.
+    assert await load_existing_cfarf_without_doc(db_session) == {}
+    retried = await load_existing_cfarf_without_doc(db_session, retry_unavailable=True)
+    assert set(retried) == {("ЦФА Хаб", "CFARF-9001")}
+
+    # При восстановлении документа причина недоступности сбрасывается.
+    recovered_record = _record(
+        "9001", "https://img.cfahub.ru/files/9001/dec.pdf", day=date(2026, 12, 18)
+    )
+    async with MarketHttpClient(
+        HttpSettings(max_retries=1, backoff_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+    ) as retry_client:
+        retry_counters = await backfill_missing(
+            db_session,
+            storage,
+            retry_client,
+            records=[],
+            settings=Settings(environment="ci"),
+            limit_pdfs=0,
+            pause_seconds=0.0,
+            all_records=[recovered_record],
+            existing_without_doc=retried,
+        )
+    assert retry_counters.pdfs_downloaded == 1
+    db_session.expire_all()
+    recovered = await db_session.scalar(
+        select(DfaIssue).where(DfaIssue.external_id == "CFARF-9001")
+    )
+    assert recovered is not None
+    assert recovered.document_raw_id is not None
+    assert recovered.document_unavailable_reason is None
 
     docs = {row.external_id: row for row in (await db_session.scalars(select(RawDocument))).all()}
     assert docs["CFARF-9002"].content_type == PDF_CONTENT_TYPE

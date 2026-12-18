@@ -68,3 +68,28 @@ def test_report_lines_show_gaps_by_kind_and_metric_reasons() -> None:
 def test_skip_reason_label_maps_null_to_computed() -> None:
     assert skip_reason_label(None) == "computed"
     assert skip_reason_label("needs_review") == "needs_review"
+
+
+def test_report_lines_separate_actionable_gaps_from_honest_remainder() -> None:
+    report = DataGapsReport(
+        as_of=date(2026, 12, 18),
+        live_issuers=1,
+        issuers_with_financials=1,
+        issuers_with_ratings=1,
+        issuers_without_financials=(),
+        issues_total=50,
+        issues_without_inn=0,
+        issues_without_inn_cfarf=0,
+        unlinked_names=(),
+        skip_reasons=(("computed", 20), ("document_unavailable", 18), ("non_debt_instrument", 7)),
+        ois_gaps=(),
+        unavailable_by_reason=(("empty_url", 10), ("scanned_document", 8)),
+        non_debt_by_kind=(("commodity_hybrid", 5), ("structured", 2)),
+        actionable_needs_extraction=4,
+        actionable_needs_review=1,
+    )
+    lines = "\n".join(report.as_lines())
+
+    assert "реальные пробелы парсера: needs_extraction 4, needs_review 1" in lines
+    assert "недоступные документы (18): empty_url 10, scanned_document 8" in lines
+    assert "недолговые/нестандартные (7): commodity_hybrid 5, structured 2" in lines

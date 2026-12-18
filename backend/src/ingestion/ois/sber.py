@@ -67,7 +67,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
 from core.time import ensure_utc, to_moscow
-from domain.types import CouponType
+from domain.types import CouponType, DocumentUnavailableReason
 from ingestion.http import MarketHttpClient, MarketHttpError
 from ingestion.ois.base import (
     BaseOisConnector,
@@ -788,6 +788,7 @@ class SberConnector(BaseOisConnector):
         сохранён в ``FileStorage`` в прошлый прогон, он по-прежнему
         переиспользуется без повторной загрузки.
         """
+        self.last_unavailable_reason = None
         if self._matured_before_since(issue):
             existing = await self._reuse_document(session, storage, issue=issue)
             logger.info(
@@ -799,7 +800,18 @@ class SberConnector(BaseOisConnector):
             return existing
         try:
             return await super().fetch_document(session, storage, issue=issue)
-        except (SberDecisionUnavailableError, SberMultipartError, RawDocumentError) as exc:
+        except SberDecisionUnavailableError as exc:
+            self.last_unavailable_reason = DocumentUnavailableReason.SBER_UNAVAILABLE
+            logger.warning(
+                "ois_sber_document_skipped",
+                external_id=issue.external_id,
+                url=issue.pdf_url,
+                error=type(exc).__name__,
+                detail=str(exc)[:300],
+            )
+            return None
+        except (SberMultipartError, RawDocumentError) as exc:
+            self.last_unavailable_reason = DocumentUnavailableReason.NOT_A_DOCUMENT
             logger.warning(
                 "ois_sber_document_skipped",
                 external_id=issue.external_id,

@@ -38,6 +38,7 @@ from db.models.metrics import IssueMetrics
 from db.models.rating import IssuerRating
 from db.session import create_engine, create_session_factory, session_scope
 from domain.issuer_kind import IssuerKind, classify_issuer
+from domain.types import ExtractionStatus, InstrumentKind
 from ingestion.issuer_linking import load_unlinked_issuer_names
 
 logger = structlog.get_logger(__name__)
@@ -113,6 +114,10 @@ class DataGapsReport:
     unlinked_names: tuple[UnlinkedNameGap, ...]
     skip_reasons: tuple[tuple[str, int], ...]
     ois_gaps: tuple[OisGap, ...]
+    unavailable_by_reason: tuple[tuple[str, int], ...] = ()
+    non_debt_by_kind: tuple[tuple[str, int], ...] = ()
+    actionable_needs_extraction: int = 0
+    actionable_needs_review: int = 0
 
     @property
     def financials_by_kind(self) -> dict[str, int]:
@@ -147,6 +152,26 @@ class DataGapsReport:
             ),
             f"метрики: рассчитаны {computed}, пропуски: {skipped or 'нет'}",
         ]
+        if (
+            self.actionable_needs_extraction
+            or self.actionable_needs_review
+            or self.unavailable_by_reason
+            or self.non_debt_by_kind
+        ):
+            lines.append(
+                f"реальные пробелы парсера: needs_extraction {self.actionable_needs_extraction}, "
+                f"needs_review {self.actionable_needs_review}"
+            )
+        if self.unavailable_by_reason:
+            unavail_total = sum(count for _, count in self.unavailable_by_reason)
+            unavail_parts = ", ".join(
+                f"{reason} {count}" for reason, count in self.unavailable_by_reason
+            )
+            lines.append(f"недоступные документы ({unavail_total}): {unavail_parts}")
+        if self.non_debt_by_kind:
+            non_debt_total = sum(count for _, count in self.non_debt_by_kind)
+            non_debt_parts = ", ".join(f"{kind} {count}" for kind, count in self.non_debt_by_kind)
+            lines.append(f"недолговые/нестандартные ({non_debt_total}): {non_debt_parts}")
         if self.issuers_without_financials:
             lines.append("")
             lines.append("Эмитенты без годовой БФО ГИР БО:")
@@ -255,6 +280,56 @@ async def collect_data_gaps(session: AsyncSession, *, as_of: date | None = None)
         for name, count in await load_unlinked_issuer_names(session)
     )
 
+    unavailable_rows = (
+        await session.execute(
+            select(DfaIssue.document_unavailable_reason, func.count())
+            .where(DfaIssue.document_unavailable_reason.is_not(None))
+            .group_by(DfaIssue.document_unavailable_reason)
+        )
+    ).all()
+    unavailable_by_reason = tuple(
+        sorted(
+            ((_status_label(reason), int(count)) for reason, count in unavailable_rows),
+            key=lambda item: (-item[1], item[0]),
+        )
+    )
+    non_debt_rows = (
+        await session.execute(
+            select(DfaIssue.instrument_kind, func.count())
+            .where(DfaIssue.instrument_kind.is_not(None))
+            .where(DfaIssue.instrument_kind != InstrumentKind.DEBT)
+            .group_by(DfaIssue.instrument_kind)
+        )
+    ).all()
+    non_debt_by_kind = tuple(
+        sorted(
+            ((_status_label(kind), int(count)) for kind, count in non_debt_rows),
+            key=lambda item: (-item[1], item[0]),
+        )
+    )
+    actionable_needs_extraction = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION)
+            .where(DfaIssue.document_unavailable_reason.is_(None))
+            .where(
+                DfaIssue.instrument_kind.is_(None)
+                | (DfaIssue.instrument_kind == InstrumentKind.DEBT)
+            )
+        )
+        or 0
+    )
+    actionable_needs_review = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(DfaIssue.extraction_status == ExtractionStatus.NEEDS_REVIEW)
+            .where(DfaIssue.document_unavailable_reason.is_(None))
+        )
+        or 0
+    )
+
     return DataGapsReport(
         as_of=as_of or moscow_today(),
         live_issuers=live_issuers,
@@ -267,6 +342,10 @@ async def collect_data_gaps(session: AsyncSession, *, as_of: date | None = None)
         unlinked_names=unlinked_names,
         skip_reasons=await _load_skip_reasons(session),
         ois_gaps=await _load_ois_gaps(session),
+        unavailable_by_reason=unavailable_by_reason,
+        non_debt_by_kind=non_debt_by_kind,
+        actionable_needs_extraction=actionable_needs_extraction,
+        actionable_needs_review=actionable_needs_review,
     )
 
 
