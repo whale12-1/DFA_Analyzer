@@ -160,7 +160,8 @@ def read_document(
 
     PDF разбирается PyMuPDF (:class:`extraction.reader.PdfReader`), DOCX —
     stdlib-экстрактором (:func:`extraction.office.read_docx`), legacy DOC —
-    best-effort (:func:`extraction.office.read_legacy_doc`). Возвращает
+    best-effort (:func:`extraction.office.read_legacy_doc`), ``text/plain`` —
+    текст решения из HTML5-флипбука ``цфа.рф/reshenie/``. Возвращает
     ``None`` только для legacy ``.doc``, из которого осмысленный текст не
     восстановился: вызывающий код помечает выпуск ``needs_review``.
 
@@ -172,6 +173,12 @@ def read_document(
         return read_docx(data)
     if kind == DOC_CONTENT_TYPE:
         return read_legacy_doc(data)
+    if kind.startswith("text/plain"):
+        text = data.decode("utf-8", errors="replace").strip()
+        return PdfDocument.from_text_pages(
+            [text],
+            metadata={"source_format": "flipbook_text"},
+        )
     return (reader or PdfReader()).read(data)
 
 

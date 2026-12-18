@@ -22,7 +22,8 @@ from domain.issuer_kind import (
 
 def test_bank_is_recognised_by_name_and_inn() -> None:
     assert issuer_kind(name="Публичное акционерное общество «МТС-Банк»") is IssuerKind.BANK
-    assert issuer_kind(name="БАНК ВТБ (ПАО)") is IssuerKind.BANK
+    assert issuer_kind(inn="7702070139", name="БАНК ВТБ (ПАО)") is IssuerKind.BANK
+    assert issuer_kind(inn="7702070139", name="Неизвестное название") is IssuerKind.BANK
     assert issuer_kind(name="ПАО «Совкомбанк»") is IssuerKind.BANK
     assert issuer_kind(name='АО "СБЕРБАНК КИБ"') is IssuerKind.BANK
     assert issuer_kind(name='АО КБ "ХЛЫНОВ"') is IssuerKind.BANK
@@ -62,9 +63,10 @@ def test_corporate_is_default_and_excludes_false_positives() -> None:
         issuer_kind(name='Публичное акционерное общество "Акционерная финансовая корпорация"')
         is IssuerKind.CORPORATE
     )
-    # Дочерние структуры банка (страхование, товарный бизнес, факторинг) — не банк.
+    # Дочерние структуры банка (страхование, товарный бизнес, факторинг, ИТ-дочка) — не банк.
     assert issuer_kind(name="ООО «Совкомбанк Товарный»") is IssuerKind.CORPORATE
     assert issuer_kind(name="ООО «ВТБ Факторинг»") is IssuerKind.CORPORATE
+    assert issuer_kind(inn="7703807111", name="ООО ВТБ ЦИФРОВЫЕ ПРОДУКТЫ") is IssuerKind.CORPORATE
     assert issuer_kind(name="«СОВКОМБАНК СТРАХОВАНИЕ» (АО)") is IssuerKind.CORPORATE
     assert issuer_kind(name="ООО «ВТБ Капитал Трейдинг»") is IssuerKind.SPV
     # Некоммерческий фонд с ОПФ «НКО» — не кредитная организация.

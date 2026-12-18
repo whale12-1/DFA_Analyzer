@@ -26,18 +26,25 @@ from enum import StrEnum
 from typing import Final
 from urllib.parse import unquote, urlsplit
 
+from bs4 import BeautifulSoup
+
 __all__ = [
     "CFARF_HOSTS",
+    "MIN_FLIPBOOK_TEXT_CHARS",
     "UNSUPPORTED_EXTENSIONS",
     "DecisionUrlKind",
     "SkipReason",
     "classify_decision_url",
+    "extract_flipbook_text",
     "extract_tokeon_html_pdf_url",
     "sber_contract_id",
     "skip_reason_for",
     "tokeon_ticker",
     "tokeon_ticker_index",
 ]
+
+#: Минимальная длина извлечённого текста HTML5-флипбука `цфа.рф/reshenie/`.
+MIN_FLIPBOOK_TEXT_CHARS: Final[int] = 200
 
 
 class DecisionUrlKind(StrEnum):
@@ -81,6 +88,8 @@ class SkipReason(StrEnum):
     HTML_RESPONSE = "html_response"
     #: Источник отдал файл, но это не PDF/DOCX/ZIP с документом решения.
     NOT_A_DOCUMENT = "not_a_document"
+    #: Площадка/CDN заблокировала прямое скачивание (HTTP 403 / WAF).
+    HTTP_FORBIDDEN = "http_forbidden"
 
 
 #: Хосты агрегатора `цфа.рф` (кириллица и punycode).
@@ -92,8 +101,9 @@ TOKEON_HOSTS: Final[frozenset[str]] = frozenset({"tokeon.ru", "www.tokeon.ru"})
 #: Хосты витрины Сбера.
 SBER_HOSTS: Final[frozenset[str]] = frozenset({"dfa.sber.ru"})
 #: Расширения, которые проект не распаковывает/не разбирает (сеть не тратим).
+#: ``.rar`` исключён: на Windows RAR4/RAR5 распаковывается в памяти через archiveint.dll.
 UNSUPPORTED_EXTENSIONS: Final[frozenset[str]] = frozenset(
-    {"rar", "doc", "7z", "sig", "p7s", "p7m", "sgn", "sign", "xls", "xlsx"}
+    {"doc", "7z", "sig", "p7s", "p7m", "sgn", "sign", "xls", "xlsx"}
 )
 
 _SBER_VIEW_RE: Final = re.compile(r"^/dfa/view/([A-Za-z0-9_-]{8,})/?$")
@@ -104,10 +114,11 @@ _TOKEON_SHARED_PDF_RE: Final = re.compile(
 )
 
 #: Ранние (до сети) коды → причина пропуска.
+#: ``CFARF_FLIPBOOK`` здесь не пропускается: HTML5-страница содержит полный текст
+#: решения внутри ``<div id="text-container">``.
 _EARLY_SKIPS: Final[dict[DecisionUrlKind, SkipReason]] = {
     DecisionUrlKind.EMPTY_URL: SkipReason.EMPTY_URL,
     DecisionUrlKind.EXPIRED_ATOMYZE_STREAM: SkipReason.EXPIRED_ATOMYZE_STREAM,
-    DecisionUrlKind.CFARF_FLIPBOOK: SkipReason.CFARF_FLIPBOOK,
     DecisionUrlKind.UNSUPPORTED_EXTENSION: SkipReason.UNSUPPORTED_EXTENSION,
 }
 
@@ -205,3 +216,28 @@ def extract_tokeon_html_pdf_url(html: str) -> str | None:
     normalized = html.replace("\\/", "/")
     matches = list(dict.fromkeys(_TOKEON_SHARED_PDF_RE.findall(normalized)))
     return matches[-1] if matches else None
+
+
+def extract_flipbook_text(html: str, *, min_chars: int = MIN_FLIPBOOK_TEXT_CHARS) -> str | None:
+    """Извлечь полный текст решения из HTML5-флипбука ``цфа.рф/reshenie/``.
+
+    На страницах FlippingBook агрегатора полный текст всех страниц документа
+    вшит в ``<div id="text-container">`` (для SEO/поисковиков). Без браузера и
+    OCR возвращается чистый текст с переносами строк между блоками, либо
+    ``None``, если контейнера нет или текста слишком мало.
+    """
+    if not html or "text-container" not in html:
+        return None
+    soup = BeautifulSoup(html, "lxml")
+    container = soup.find(id="text-container")
+    if container is None:
+        return None
+    blocks: list[str] = []
+    for line in container.get_text("\n").splitlines():
+        cleaned = " ".join(line.split())
+        if cleaned:
+            blocks.append(cleaned)
+    text = "\n".join(blocks).strip()
+    if len(text) < min_chars:
+        return None
+    return text

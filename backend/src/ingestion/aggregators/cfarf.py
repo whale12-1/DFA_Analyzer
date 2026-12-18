@@ -51,8 +51,12 @@ DEFAULT_PAUSE_SECONDS: Final = 0.7
 #: Допуск по дате при сверке: `цфа.рф` публикует дату решения/публикации,
 #: а наш `placement_date` у части площадок — дата решения (расхождение 1–5 дней).
 DATE_MATCH_WINDOW_DAYS: Final = 5
-#: Более узкое окно, когда имя эмитента в нашей БД не заполнено.
-DATE_MATCH_TIGHT_DAYS: Final = 3
+#: Хвостовой серийный номер выпуска ``цфа.рф`` после имени эмитента:
+#: ``ООО "Дельта-Агро" №2``, ``ПАО "Совкомбанк"№42``, ``ООО "СЗ "Эволюция" №82D2FE4E``.
+_SERIAL_TAIL_RE: Final = re.compile(r"\s*№.*$")
+#: Расширенное окно даты при строгом совпадении «эмитент + ставка/спред»
+#: (чтобы удалённые строгие дубли не пересоздавались при следующем прогоне).
+DATE_MATCH_RATE_WINDOW_DAYS: Final = 7
 
 #: Названия площадок в `цфа.рф` → `dfa_issues.ois_name` нашего проекта.
 PLATFORM_TO_OIS: Final[dict[str, str]] = {
@@ -318,6 +322,28 @@ def normalize_url(value: str | None) -> str | None:
     return f"{parts.scheme.lower()}://{parts.netloc.lower()}{path}"
 
 
+#: Более узкое окно, когда имя эмитента в нашей БД не заполнено.
+DATE_MATCH_TIGHT_DAYS: Final = 3
+
+
+def _strip_serial(name: str | None) -> str:
+    if not name:
+        return ""
+    return _SERIAL_TAIL_RE.sub("", name).strip()
+
+
+def _rates_equal(
+    record: CfarfRecord,
+    issue: ExistingIssue,
+) -> bool:
+    """Совпадают ли непустые ставка или спред флоатера."""
+    if record.rate is not None and issue.coupon_rate is not None:
+        return record.rate == issue.coupon_rate
+    if record.floater_spread is not None and issue.floater_spread is not None:
+        return record.floater_spread == issue.floater_spread
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class ExistingIssue:
     """Минимальный срез выпуска нашей БД для сверки с `цфа.рф`."""
@@ -328,6 +354,8 @@ class ExistingIssue:
     issuer_name: str | None
     placement_date: date | None
     maturity_date: date | None
+    coupon_rate: Decimal | None = None
+    floater_spread: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,7 +443,7 @@ def reconcile_records(
     def names_match(left: str | None, right: str | None) -> bool:
         if not left or not right:
             return False
-        return company_names_match(left, right)
+        return company_names_match(_strip_serial(left), _strip_serial(right))
 
     def find_match(record: CfarfRecord) -> str | None:
         ois_name = record.ois_name
@@ -454,6 +482,17 @@ def reconcile_records(
         for _delta, issue in window:
             if names_match(record.issuer, issue.issuer_name):
                 return issue.external_id
+        # Расширенное окно до 7 дней при точном совпадении ставки/спреда
+        # (не пересоздаёт удалённые строгие дубли СПБ Биржи / Атомайза / ЦФА Хаб).
+        if record.rate is not None or record.floater_spread is not None:
+            for issue in by_ois.get(ois_name, []):
+                if issue.placement_date is None or not names_match(
+                    record.issuer, issue.issuer_name
+                ):
+                    continue
+                delta = min(abs((issue.placement_date - day).days) for day in dates)
+                if delta <= DATE_MATCH_RATE_WINDOW_DAYS and _rates_equal(record, issue):
+                    return issue.external_id
         tight = [issue for delta, issue in window if delta <= DATE_MATCH_TIGHT_DAYS]
         if len(tight) == 1:
             candidate = tight[0]

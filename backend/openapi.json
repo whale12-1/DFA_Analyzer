@@ -1464,6 +1464,7 @@
           "empty_archive",
           "html_response",
           "not_a_document",
+          "http_forbidden",
           "scanned_document",
           "legacy_doc_format"
         ],
@@ -5296,6 +5297,30 @@
             "type": "integer",
             "title": "Needs Review Count",
             "description": "Выпусков, требующих ручной проверки после разбора PDF",
+            "default": 0
+          },
+          "awaiting_document_count": {
+            "type": "integer",
+            "title": "Awaiting Document Count",
+            "description": "Реально ждут скачивания документа (нет документа и нет терминальной причины)",
+            "default": 0
+          },
+          "parser_gap_count": {
+            "type": "integer",
+            "title": "Parser Gap Count",
+            "description": "Документ уже скачан, но парсер не извлёк все обязательные поля",
+            "default": 0
+          },
+          "non_debt_count": {
+            "type": "integer",
+            "title": "Non Debt Count",
+            "description": "Документ скачан: недолговые/гибридные инструменты без классического XIRR",
+            "default": 0
+          },
+          "document_unavailable_count": {
+            "type": "integer",
+            "title": "Document Unavailable Count",
+            "description": "Документ недоступен (empty_url, WAF 403, протухшая ссылка, пустой архив)",
             "default": 0
           },
           "last_pdf_extraction": {

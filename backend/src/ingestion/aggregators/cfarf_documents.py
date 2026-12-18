@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,13 +29,20 @@ from ingestion.aggregators.cfarf_links import (
     DecisionUrlKind,
     SkipReason,
     classify_decision_url,
+    extract_flipbook_text,
     extract_tokeon_html_pdf_url,
     sber_contract_id,
     skip_reason_for,
     tokeon_ticker,
     tokeon_ticker_index,
 )
-from ingestion.archive import ArchiveError, EmptyArchiveError, extract_document_from_zip
+from ingestion.archive import (
+    ArchiveError,
+    EmptyArchiveError,
+    extract_document_from_zip,
+    extract_pdf_from_rar,
+    is_rar_payload,
+)
 from ingestion.http import MarketHttpClient, MarketHttpError
 from ingestion.ois.sber import (
     DECISION_PDF_PART,
@@ -65,6 +73,7 @@ from ingestion.raw import (
 logger = structlog.get_logger(__name__)
 
 __all__ = [
+    "TEXT_CONTENT_TYPE",
     "CfarfDocumentFetcher",
     "DocumentFetchOutcome",
     "ResolvedDocument",
@@ -72,6 +81,7 @@ __all__ = [
     "parse_binary_document",
 ]
 
+TEXT_CONTENT_TYPE = "text/plain"
 _HTML_PREFIXES = (b"<!doctype", b"<html", b"<head", b"<body", b"<script", b"<!--")
 
 
@@ -96,6 +106,15 @@ class ResolvedDocument:
                 sha256=self.sha256,
                 size_bytes=len(self.data),
             )
+        elif self.suffix == "txt":
+            payload = {
+                "source_url": source_url,
+                "content_kind": "flipbook_text",
+                "file_format": "txt",
+                "file_name": self.file_name,
+                "sha256": self.sha256,
+                "size_bytes": len(self.data),
+            }
         else:
             payload = pdf_payload(
                 source_url=source_url,
@@ -178,6 +197,36 @@ def parse_binary_document(
                 file_name=file_name or _file_name_from_url(resolved_url, suffix="pdf"),
                 sha256=digest,
                 resolved_url=resolved_url,
+            ),
+            http_attempted=True,
+        )
+    if is_rar_payload(data):
+        try:
+            extracted_name, extracted_bytes = extract_pdf_from_rar(data)
+            digest = validate_pdf_document(extracted_bytes)
+        except EmptyArchiveError:
+            return DocumentFetchOutcome(
+                skip_reason=SkipReason.EMPTY_ARCHIVE,
+                http_attempted=True,
+            )
+        except (ArchiveError, RawDocumentError) as exc:
+            return DocumentFetchOutcome(
+                error=f"{type(exc).__name__}: {exc}",
+                http_attempted=True,
+            )
+        return DocumentFetchOutcome(
+            document=ResolvedDocument(
+                data=extracted_bytes,
+                content_type=PDF_CONTENT_TYPE,
+                suffix="pdf",
+                file_name=extracted_name,
+                sha256=digest,
+                resolved_url=resolved_url,
+                extra_payload={
+                    "unpacked_from_rar": True,
+                    "archive_url": resolved_url,
+                    "archive_size_bytes": len(data),
+                },
             ),
             http_attempted=True,
         )
@@ -273,18 +322,80 @@ class CfarfDocumentFetcher:
             return await self._fetch_sber(cleaned)
         if kind is DecisionUrlKind.TOKEON_PAGE:
             return await self._fetch_tokeon(cleaned)
+        if kind is DecisionUrlKind.CFARF_FLIPBOOK:
+            return await self._fetch_flipbook(cleaned)
         return await self._fetch_direct(cleaned)
 
-    async def _fetch_direct(self, url: str) -> DocumentFetchOutcome:
-        """Прямая загрузка PDF/DOCX/ZIP с проверкой сигнатуры."""
+    async def _fetch_flipbook(self, url: str) -> DocumentFetchOutcome:
+        """Извлечь текст решения из ``<div id="text-container">`` HTML5-флипбука."""
         try:
-            data = await self._client.get_bytes(url)
+            response = await self._client.get_response(url, raise_for_status=False)
         except MarketHttpError as exc:
             return DocumentFetchOutcome(
                 error=f"{type(exc).__name__}: {exc}",
                 http_attempted=True,
             )
-        return parse_binary_document(data, resolved_url=url)
+        if response.status_code == 403:
+            return DocumentFetchOutcome(
+                skip_reason=SkipReason.HTTP_FORBIDDEN,
+                http_attempted=True,
+            )
+        if response.status_code in {404, 410}:
+            return DocumentFetchOutcome(
+                skip_reason=SkipReason.CFARF_FLIPBOOK,
+                http_attempted=True,
+            )
+        if response.is_error:
+            return DocumentFetchOutcome(
+                error=f"MarketHttpError: GET {url} -> HTTP {response.status_code}",
+                http_attempted=True,
+            )
+        text = extract_flipbook_text(response.text)
+        if not text:
+            return DocumentFetchOutcome(
+                skip_reason=SkipReason.CFARF_FLIPBOOK,
+                http_attempted=True,
+            )
+        data = text.encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        return DocumentFetchOutcome(
+            document=ResolvedDocument(
+                data=data,
+                content_type=TEXT_CONTENT_TYPE,
+                suffix="txt",
+                file_name=_file_name_from_url(url, suffix="txt"),
+                sha256=digest,
+                resolved_url=url,
+                extra_payload={"flipbook_url": url, "extracted_chars": len(text)},
+            ),
+            http_attempted=True,
+        )
+
+    async def _fetch_direct(self, url: str) -> DocumentFetchOutcome:
+        """Прямая загрузка PDF/DOCX/ZIP/RAR с проверкой HTTP-кода и сигнатуры."""
+        try:
+            response = await self._client.get_response(url, raise_for_status=False)
+        except MarketHttpError as exc:
+            return DocumentFetchOutcome(
+                error=f"{type(exc).__name__}: {exc}",
+                http_attempted=True,
+            )
+        if response.status_code == 403:
+            return DocumentFetchOutcome(
+                skip_reason=SkipReason.HTTP_FORBIDDEN,
+                http_attempted=True,
+            )
+        if response.is_error:
+            return DocumentFetchOutcome(
+                error=f"MarketHttpError: GET {url} -> HTTP {response.status_code}",
+                http_attempted=True,
+            )
+        if not response.content:
+            return DocumentFetchOutcome(
+                skip_reason=SkipReason.EMPTY_ARCHIVE,
+                http_attempted=True,
+            )
+        return parse_binary_document(response.content, resolved_url=url)
 
     async def _fetch_sber(self, url: str) -> DocumentFetchOutcome:
         """Резолвер ``dfa.sber.ru/dfa/view/<id>`` → decision-API (``multipart/form-data``)."""

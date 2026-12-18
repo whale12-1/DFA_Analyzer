@@ -106,6 +106,7 @@ class DocumentUnavailableReason(StrEnum):
     EMPTY_ARCHIVE = "empty_archive"
     HTML_RESPONSE = "html_response"
     NOT_A_DOCUMENT = "not_a_document"
+    HTTP_FORBIDDEN = "http_forbidden"
     SCANNED_DOCUMENT = "scanned_document"
     LEGACY_DOC_FORMAT = "legacy_doc_format"
 

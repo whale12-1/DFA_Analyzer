@@ -70,6 +70,10 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
         demo_issues_count=overview.demo_issues_total,
         needs_extraction_count=overview.needs_extraction_total,
         needs_review_count=overview.needs_review_total,
+        awaiting_document_count=overview.awaiting_document_total,
+        parser_gap_count=overview.parser_gap_total,
+        non_debt_count=overview.non_debt_total,
+        document_unavailable_count=overview.document_unavailable_total,
         last_pdf_extraction=(
             SyncRunSchema.model_validate(overview.pdf_extraction_run)
             if overview.pdf_extraction_run is not None

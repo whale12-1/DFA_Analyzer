@@ -53,6 +53,22 @@ class MarketMetaResponse(ApiModel):
     needs_review_count: int = Field(
         default=0, description="Выпусков, требующих ручной проверки после разбора PDF"
     )
+    awaiting_document_count: int = Field(
+        default=0,
+        description="Реально ждут скачивания документа (нет документа и нет терминальной причины)",
+    )
+    parser_gap_count: int = Field(
+        default=0,
+        description="Документ уже скачан, но парсер не извлёк все обязательные поля",
+    )
+    non_debt_count: int = Field(
+        default=0,
+        description="Документ скачан: недолговые/гибридные инструменты без классического XIRR",
+    )
+    document_unavailable_count: int = Field(
+        default=0,
+        description="Документ недоступен (empty_url, WAF 403, протухшая ссылка, пустой архив)",
+    )
     last_pdf_extraction: SyncRunSchema | None = Field(
         default=None, description="Последний запуск разбора PDF «Решений о выпуске»"
     )

@@ -15,7 +15,7 @@ from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.rating import IssuerRating
 from db.models.sync import SyncRun
-from domain.types import ExtractionStatus, MarketSource
+from domain.types import ExtractionStatus, InstrumentKind, MarketSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +33,10 @@ class MarketOverview:
     demo_issues_total: int = 0
     needs_extraction_total: int = 0
     needs_review_total: int = 0
+    awaiting_document_total: int = 0
+    parser_gap_total: int = 0
+    non_debt_total: int = 0
+    document_unavailable_total: int = 0
     pdf_extraction_run: SyncRun | None = None
     girbo_run: SyncRun | None = None
     ratings_acra_run: SyncRun | None = None
@@ -104,6 +108,56 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         )
         or 0
     )
+    # Честная разбивка needs_extraction (без смешивания с уже скачанным PDF и недолговыми).
+    awaiting_document_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(
+                DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION,
+                DfaIssue.document_raw_id.is_(None),
+                DfaIssue.document_unavailable_reason.is_(None),
+            )
+        )
+        or 0
+    )
+    parser_gap_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(
+                DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION,
+                DfaIssue.document_raw_id.is_not(None),
+                DfaIssue.instrument_kind.is_(None),
+            )
+        )
+        or 0
+    )
+    non_debt_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(
+                DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION,
+                DfaIssue.document_raw_id.is_not(None),
+                DfaIssue.instrument_kind.is_not(None),
+                DfaIssue.instrument_kind != InstrumentKind.DEBT,
+            )
+        )
+        or 0
+    )
+    document_unavailable_total = (
+        await session.scalar(
+            select(func.count())
+            .select_from(DfaIssue)
+            .where(
+                DfaIssue.extraction_status == ExtractionStatus.NEEDS_EXTRACTION,
+                DfaIssue.document_raw_id.is_(None),
+                DfaIssue.document_unavailable_reason.is_not(None),
+            )
+        )
+        or 0
+    )
     pdf_extraction_run = next(
         (run for run in latest_runs if run.source == MarketSource.PDF_EXTRACTION.value), None
     )
@@ -138,6 +192,10 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         demo_issues_total=demo_issues_total,
         needs_extraction_total=needs_extraction_total,
         needs_review_total=needs_review_total,
+        awaiting_document_total=awaiting_document_total,
+        parser_gap_total=parser_gap_total,
+        non_debt_total=non_debt_total,
+        document_unavailable_total=document_unavailable_total,
         pdf_extraction_run=pdf_extraction_run,
         girbo_run=girbo_run,
         ratings_acra_run=ratings_acra_run,

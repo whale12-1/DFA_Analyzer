@@ -90,11 +90,15 @@ def test_catalog_url_repeats_statuses_and_sorts_fresh_first() -> None:
 
     assert url.startswith("https://gw.atomyze.ru/bff-platform/v1/emissions/public?")
     assert url.count("status=") == len(EMISSION_STATUSES)
-    assert "dfaType=DFA1" in url
+    # По умолчанию dfaType не передаётся, чтобы получать все типы ЦФА (включая гибриды).
+    assert "dfaType=" not in url
     assert "pageIndex=1" in url
     assert "pageSize=15" in url
     assert "sortBy=issuedAt" in url
     assert "sortOrder=DESC" in url
+
+    filtered = catalog_url(page_index=0, page_size=15, dfa_type="DFA1")
+    assert "dfaType=DFA1" in filtered
 
 
 def test_parse_catalog_reads_ticker_issuer_and_document(connector: AtomyzeConnector) -> None:

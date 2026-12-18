@@ -120,17 +120,17 @@ def _record(
         (
             "https://цфа.рф/reshenie/12022026/Reshenie-o-vypuske-TsFA-1/",
             DecisionUrlKind.CFARF_FLIPBOOK,
-            SkipReason.CFARF_FLIPBOOK,
+            None,
         ),
         (
             "https://xn--80a3bf.xn--p1ai/reshenie/26032026/Reshenie-244/",
             DecisionUrlKind.CFARF_FLIPBOOK,
-            SkipReason.CFARF_FLIPBOOK,
+            None,
         ),
         (
             "https://www.vtbcapital.ru/upload/reshenie.rar",
-            DecisionUrlKind.UNSUPPORTED_EXTENSION,
-            SkipReason.UNSUPPORTED_EXTENSION,
+            DecisionUrlKind.DIRECT,
+            None,
         ),
         (
             "https://example.org/files/decision.doc",
@@ -286,8 +286,8 @@ async def test_fetcher_early_skips_make_zero_http_requests() -> None:
                 "https://gw.atomyze.ru/bff-platform/v1/files/abc/stream?h=1",
                 SkipReason.EXPIRED_ATOMYZE_STREAM,
             ),
-            ("https://цфа.рф/reshenie/12022026/Test/", SkipReason.CFARF_FLIPBOOK),
-            ("https://www.vtbcapital.ru/upload/a.rar", SkipReason.UNSUPPORTED_EXTENSION),
+            ("https://example.org/upload/legacy.doc", SkipReason.UNSUPPORTED_EXTENSION),
+            ("https://example.org/upload/sign.sig", SkipReason.UNSUPPORTED_EXTENSION),
         ):
             outcome = await fetcher.fetch(bad_url)
             assert outcome.http_attempted is False

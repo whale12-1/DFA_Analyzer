@@ -55,7 +55,8 @@ from ingestion.aggregators.cfarf import (
     raw_issue_from_record,
     reconcile_records,
 )
-from ingestion.aggregators.cfarf_documents import CfarfDocumentFetcher
+from ingestion.aggregators.cfarf_dedup import DedupReport, deduplicate_cfarf_issues
+from ingestion.aggregators.cfarf_documents import TEXT_CONTENT_TYPE, CfarfDocumentFetcher
 from ingestion.aggregators.cfarf_links import (
     SkipReason,
     classify_decision_url,
@@ -76,8 +77,8 @@ logger = structlog.get_logger(__name__)
 
 #: Сколько сетевых попыток загрузки документов максимум за прогон (``0`` — без лимита).
 DEFAULT_PDF_LIMIT = 30
-#: Поддерживаемые MIME-типы бинарных решений в ``raw_documents``.
-_DOCUMENT_CONTENT_TYPES = (PDF_CONTENT_TYPE, DOCX_CONTENT_TYPE)
+#: Поддерживаемые MIME-типы документов решений в ``raw_documents``.
+_DOCUMENT_CONTENT_TYPES = (PDF_CONTENT_TYPE, DOCX_CONTENT_TYPE, TEXT_CONTENT_TYPE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,8 @@ class CfarfSyncReport:
     docs_reused: int = 0
     pdfs_downloaded: int = 0
     docx_downloaded: int = 0
+    txt_downloaded: int = 0
+    dedup_deleted: int = 0
     pdfs_errors: int = 0
     skipped_by_reason: tuple[tuple[str, int], ...] = ()
     steps: tuple[SyncStepResult, ...] = ()
@@ -122,12 +125,13 @@ class CfarfSyncReport:
         if self.reconcile is not None:
             lines.extend(self.reconcile.as_lines())
         if self.backfill:
-            pdf_only = max(0, self.pdfs_downloaded - self.docx_downloaded)
+            pdf_only = max(0, self.pdfs_downloaded - self.docx_downloaded - self.txt_downloaded)
             lines.append(
                 f"добор: новых выпусков {self.backfilled}, кандидатов на документ "
                 f"{self.docs_candidates}, скачано {self.pdfs_downloaded} "
-                f"(PDF {pdf_only}, DOCX {self.docx_downloaded}), переиспользовано "
-                f"{self.docs_reused}, пропущено {self.skipped_total}, ошибок {self.pdfs_errors}"
+                f"(PDF {pdf_only}, DOCX {self.docx_downloaded}, TXT {self.txt_downloaded}), "
+                f"переиспользовано {self.docs_reused}, дедуп удалил {self.dedup_deleted}, "
+                f"пропущено {self.skipped_total}, ошибок {self.pdfs_errors}"
             )
             if self.skipped_by_reason:
                 reasons = ", ".join(f"{name}={count}" for name, count in self.skipped_by_reason)
@@ -150,6 +154,8 @@ class _BackfillCounters:
     docs_reused: int = 0
     pdfs_downloaded: int = 0
     docx_downloaded: int = 0
+    txt_downloaded: int = 0
+    dedup_deleted: int = 0
     pdfs_errors: int = 0
     http_attempts: int = 0
     skipped: Counter[str] = field(default_factory=Counter)
@@ -179,6 +185,8 @@ async def load_existing_state(
             DfaIssue.issuer_name,
             DfaIssue.placement_date,
             DfaIssue.maturity_date,
+            DfaIssue.coupon_rate,
+            DfaIssue.floater_spread,
         ).where(DfaIssue.is_demo.is_(False))
     )
     issues = [
@@ -189,6 +197,8 @@ async def load_existing_state(
             issuer_name=row.issuer_name,
             placement_date=row.placement_date,
             maturity_date=row.maturity_date,
+            coupon_rate=row.coupon_rate,
+            floater_spread=row.floater_spread,
         )
         for row in issue_rows
     ]
@@ -463,6 +473,8 @@ async def backfill_missing(
         counters.pdfs_downloaded += 1
         if doc.suffix == "docx":
             counters.docx_downloaded += 1
+        elif doc.suffix == "txt":
+            counters.txt_downloaded += 1
         # Добор возобновляемый: прогресс фиксируется после каждого документа.
         await session.commit()
 
@@ -504,6 +516,12 @@ async def run_sync_cfarf(
         reconcile = reconcile_records(snapshot.records, issues, links)
         state["reconcile"] = reconcile
         if backfill and not dry_run:
+            dedup: DedupReport = await deduplicate_cfarf_issues(session)
+            await session.commit()
+            if dedup.deleted:
+                issues, links = await load_existing_state(session)
+                reconcile = reconcile_records(snapshot.records, issues, links)
+                state["reconcile"] = reconcile
             existing_without_doc = await load_existing_cfarf_without_doc(
                 session,
                 retry_unavailable=retry_unavailable,
@@ -520,6 +538,7 @@ async def run_sync_cfarf(
                 existing_without_doc=existing_without_doc,
                 download_pdfs=download_pdfs,
             )
+            counters.dedup_deleted = dedup.deleted
             state["counters"] = counters
         return len(snapshot.records)
 
@@ -543,6 +562,8 @@ async def run_sync_cfarf(
         docs_reused=counters.docs_reused,
         pdfs_downloaded=counters.pdfs_downloaded,
         docx_downloaded=counters.docx_downloaded,
+        txt_downloaded=counters.txt_downloaded,
+        dedup_deleted=counters.dedup_deleted,
         pdfs_errors=counters.pdfs_errors,
         skipped_by_reason=counters.skipped_items(),
         steps=tuple(steps),

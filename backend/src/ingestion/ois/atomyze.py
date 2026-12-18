@@ -96,12 +96,17 @@ MAX_PAGES: Final = 40
 _MIN_TIMESTAMP: Final = datetime.min.replace(tzinfo=UTC)
 
 
-def catalog_url(*, page_index: int, page_size: int) -> str:
-    """Адрес страницы каталога: обязательные статусы + сортировка «сначала свежие»."""
+def catalog_url(*, page_index: int, page_size: int, dfa_type: str | None = None) -> str:
+    """Адрес страницы каталога: обязательные статусы + сортировка «сначала свежие».
+
+    По умолчанию ``dfaType`` **не** передаётся: API Атомайза возвращает все типы
+    ЦФА (466+ вместо 402 только по ``DFA1``), включая гибридные и товарные выпуски.
+    """
     params: list[tuple[str, str]] = [("status", status) for status in EMISSION_STATUSES]
+    if dfa_type:
+        params.append(("dfaType", dfa_type))
     params.extend(
         (
-            ("dfaType", DFA_TYPE),
             ("pageIndex", str(max(0, page_index))),
             ("pageSize", str(max(1, page_size))),
             ("sortBy", SORT_BY),

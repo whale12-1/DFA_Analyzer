@@ -20,10 +20,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import io
 import re
+import sys
 import zipfile
 from io import BytesIO
+from pathlib import Path
 from typing import Any, Final
 
 import py7zr
@@ -33,14 +36,18 @@ __all__ = [
     "DOCX_SUFFIX",
     "MAX_ENTRIES",
     "MAX_PDF_BYTES",
+    "RAR4_SIGNATURE",
+    "RAR5_SIGNATURE",
     "SEVENZ_SIGNATURE",
     "ArchiveError",
     "EmptyArchiveError",
     "decode_entry_name",
     "extract_document_from_zip",
     "extract_pdf_from_7z",
+    "extract_pdf_from_rar",
     "extract_pdf_from_zip",
     "is_7z_payload",
+    "is_rar_payload",
     "is_safe_archive_name",
     "signature_entries",
 ]
@@ -59,6 +66,17 @@ DOCX_SUFFIX: Final[str] = ".docx"
 #: Сигнатура 7z-архива и его расширение (Газпромбанк публикует решения в `.7z`).
 SEVENZ_SIGNATURE: Final[bytes] = b"7z\xbc\xaf'\x1c"
 SEVENZ_SUFFIX: Final[str] = ".7z"
+#: Сигнатуры RAR4 / RAR5 (ВТБ Капитал Трейдинг публикует решения в `.rar`).
+RAR4_SIGNATURE: Final[bytes] = b"Rar!\x1a\x07\x00"
+RAR5_SIGNATURE: Final[bytes] = b"Rar!\x1a\x07\x01\x00"
+#: Путь к встроенной библиотеке libarchive в Windows 10/11 (поддержка RAR/RAR5).
+_WINDOWS_ARCHIVE_DLL: Final[Path] = Path(r"C:\Windows\System32\archiveint.dll")
+#: Константы libarchive (``archive.h`` / ``archive_entry.h``).
+_ARCHIVE_OK: Final[int] = 0
+_ARCHIVE_EOF: Final[int] = 1
+_AE_IFMT: Final[int] = 0o170000
+_AE_IFREG: Final[int] = 0o100000
+_RAR_READ_CHUNK_BYTES: Final[int] = 64 * 1024
 #: Отсоединённые подписи: это не документ, в архив их не читаем.
 #: ``.sgn`` встречается в архивах А-Токена (подпись поручителя).
 SIGNATURE_SUFFIXES: Final[tuple[str, ...]] = (".sig", ".p7s", ".p7m", ".sign", ".sgn")
@@ -236,6 +254,227 @@ def signature_entries(zip_bytes: bytes) -> tuple[tuple[str, int], ...]:
 def is_7z_payload(data: bytes) -> bool:
     """Ответ источника — 7z-архив (проверка по сигнатуре ``7z¼¯'·``)."""
     return data.startswith(SEVENZ_SIGNATURE)
+
+
+def is_rar_payload(data: bytes) -> bool:
+    """Ответ источника — RAR4 или RAR5-архив (проверка по магической сигнатуре)."""
+    return data.startswith(RAR5_SIGNATURE) or data.startswith(RAR4_SIGNATURE)
+
+
+def _load_windows_libarchive() -> Any:
+    """Загрузить встроенный ``archiveint.dll`` (libarchive) на Windows и настроить сигнатуры."""
+    if sys.platform != "win32" or not _WINDOWS_ARCHIVE_DLL.is_file():
+        msg = "Распаковка RAR недоступна: Windows archiveint.dll не найден"
+        raise ArchiveError(msg)
+    try:
+        dll = ctypes.CDLL(str(_WINDOWS_ARCHIVE_DLL))
+    except OSError as exc:
+        msg = f"Не удалось загрузить archiveint.dll: {exc}"
+        raise ArchiveError(msg) from exc
+
+    dll.archive_read_new.argtypes = []
+    dll.archive_read_new.restype = ctypes.c_void_p
+    dll.archive_read_support_format_rar.argtypes = [ctypes.c_void_p]
+    dll.archive_read_support_format_rar.restype = ctypes.c_int
+    dll.archive_read_support_format_rar5.argtypes = [ctypes.c_void_p]
+    dll.archive_read_support_format_rar5.restype = ctypes.c_int
+    dll.archive_read_support_filter_all.argtypes = [ctypes.c_void_p]
+    dll.archive_read_support_filter_all.restype = ctypes.c_int
+    dll.archive_read_open_memory.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    dll.archive_read_open_memory.restype = ctypes.c_int
+    dll.archive_read_next_header.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    dll.archive_read_next_header.restype = ctypes.c_int
+    dll.archive_entry_pathname_w.argtypes = [ctypes.c_void_p]
+    dll.archive_entry_pathname_w.restype = ctypes.c_wchar_p
+    dll.archive_entry_pathname.argtypes = [ctypes.c_void_p]
+    dll.archive_entry_pathname.restype = ctypes.c_char_p
+    dll.archive_entry_filetype.argtypes = [ctypes.c_void_p]
+    dll.archive_entry_filetype.restype = ctypes.c_uint
+    dll.archive_entry_size.argtypes = [ctypes.c_void_p]
+    dll.archive_entry_size.restype = ctypes.c_int64
+    dll.archive_read_data.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    dll.archive_read_data.restype = ctypes.c_ssize_t
+    dll.archive_read_data_skip.argtypes = [ctypes.c_void_p]
+    dll.archive_read_data_skip.restype = ctypes.c_int
+    dll.archive_read_close.argtypes = [ctypes.c_void_p]
+    dll.archive_read_close.restype = ctypes.c_int
+    dll.archive_read_free.argtypes = [ctypes.c_void_p]
+    dll.archive_read_free.restype = ctypes.c_int
+    dll.archive_error_string.argtypes = [ctypes.c_void_p]
+    dll.archive_error_string.restype = ctypes.c_char_p
+    return dll
+
+
+def _rar_error_text(dll: Any, archive: ctypes.c_void_p) -> str:
+    raw = dll.archive_error_string(archive)
+    if not raw:
+        return "неизвестная ошибка libarchive"
+    try:
+        return bytes(raw).decode("utf-8", errors="replace")
+    except Exception:
+        return "ошибка libarchive"
+
+
+def _rar_entry_name(dll: Any, entry: ctypes.c_void_p) -> str:
+    name_w = dll.archive_entry_pathname_w(entry)
+    if isinstance(name_w, str) and name_w:
+        return name_w
+    name_b = dll.archive_entry_pathname(entry)
+    if isinstance(name_b, bytes) and name_b:
+        return name_b.decode("utf-8", errors="replace")
+    return ""
+
+
+def _read_rar_entry_bytes(
+    dll: Any,
+    archive: ctypes.c_void_p,
+    *,
+    max_pdf_bytes: int,
+) -> bytes | None:
+    """Потоково прочитать запись RAR в память, не превышая ``max_pdf_bytes``."""
+    chunks: list[bytes] = []
+    total = 0
+    buf = ctypes.create_string_buffer(_RAR_READ_CHUNK_BYTES)
+    while True:
+        read_len = int(dll.archive_read_data(archive, buf, _RAR_READ_CHUNK_BYTES))
+        if read_len < 0:
+            msg = f"Не удалось распаковать запись RAR: {_rar_error_text(dll, archive)}"
+            raise ArchiveError(msg)
+        if read_len == 0:
+            break
+        total += read_len
+        if total > max_pdf_bytes:
+            return None
+        chunks.append(buf.raw[:read_len])
+    return b"".join(chunks)
+
+
+def extract_pdf_from_rar(
+    archive_bytes: bytes,
+    *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
+    max_entries: int = MAX_ENTRIES,
+) -> tuple[str, bytes]:
+    """Достать PDF «Решения о выпуске» из RAR4/RAR5-архива (в память, без диска).
+
+    На Windows использует встроенную ``C:\\Windows\\System32\\archiveint.dll``
+    (libarchive) через ``ctypes`` — без сторонних утилит и временных файлов.
+    На других ОС (или при отсутствии DLL) бросает понятный :class:`ArchiveError`.
+
+    Защиты:
+    * лимит числа записей (``max_entries``);
+    * проверка :func:`is_safe_archive_name` (нет ``..``, абсолютных путей, ``\\x00``);
+    * пропуск директорий, ``__MACOSX/``, подписей и служебных файлов;
+    * контроль размера до и во время потокового чтения (``max_pdf_bytes``);
+    * приоритет основного PDF (без «изменения»/«приложение»/«дополнительн»),
+      далее самый крупный валидный ``%PDF-``.
+    """
+    if not archive_bytes:
+        msg = "Пустой архив: получено 0 байт"
+        raise EmptyArchiveError(msg)
+    if not is_rar_payload(archive_bytes):
+        msg = "Данные не являются RAR-архивом"
+        raise ArchiveError(msg)
+
+    dll = _load_windows_libarchive()
+    archive = dll.archive_read_new()
+    if not archive:
+        msg = "Не удалось инициализировать дескриптор libarchive"
+        raise ArchiveError(msg)
+
+    # Буфер обязан жить до archive_read_free — libarchive хранит сырой указатель.
+    mem_buf = ctypes.create_string_buffer(archive_bytes, len(archive_bytes))
+    candidates: list[tuple[bool, int, str, bytes]] = []
+    entries_seen = 0
+    meaningful_seen = 0
+    oversized_pdf: str | None = None
+    unsafe_entry: str | None = None
+    try:
+        dll.archive_read_support_format_rar(archive)
+        dll.archive_read_support_format_rar5(archive)
+        dll.archive_read_support_filter_all(archive)
+        rc = int(dll.archive_read_open_memory(archive, mem_buf, len(archive_bytes)))
+        if rc != _ARCHIVE_OK:
+            msg = f"Не удалось открыть RAR-архив: {_rar_error_text(dll, archive)}"
+            raise ArchiveError(msg)
+
+        entry = ctypes.c_void_p()
+        while True:
+            rc = int(dll.archive_read_next_header(archive, ctypes.byref(entry)))
+            if rc == _ARCHIVE_EOF:
+                break
+            if rc != _ARCHIVE_OK:
+                msg = f"Ошибка чтения заголовка RAR: {_rar_error_text(dll, archive)}"
+                raise ArchiveError(msg)
+
+            entries_seen += 1
+            if entries_seen > max_entries:
+                msg = f"В архиве больше лимита {max_entries} записей"
+                raise ArchiveError(msg)
+
+            file_type = int(dll.archive_entry_filetype(entry))
+            if (file_type & _AE_IFMT) != _AE_IFREG:
+                dll.archive_read_data_skip(archive)
+                continue
+
+            name = _rar_entry_name(dll, entry)
+            if not is_safe_archive_name(name):
+                unsafe_entry = unsafe_entry or name
+                dll.archive_read_data_skip(archive)
+                continue
+
+            lowered = name.replace("\\", "/").lower()
+            if (
+                lowered.startswith(MACOSX_PREFIX)
+                or f"/{MACOSX_PREFIX}" in lowered
+                or lowered.endswith(SIGNATURE_SUFFIXES)
+                or lowered.rsplit("/", 1)[-1] in SERVICE_FILE_NAMES
+            ):
+                dll.archive_read_data_skip(archive)
+                continue
+
+            size_hint = int(dll.archive_entry_size(entry))
+            if size_hint == 0:
+                dll.archive_read_data_skip(archive)
+                continue
+
+            meaningful_seen += 1
+            if size_hint > max_pdf_bytes:
+                if lowered.endswith(PDF_SUFFIX) and oversized_pdf is None:
+                    oversized_pdf = name
+                dll.archive_read_data_skip(archive)
+                continue
+
+            if not lowered.endswith(PDF_SUFFIX):
+                dll.archive_read_data_skip(archive)
+                continue
+
+            data = _read_rar_entry_bytes(dll, archive, max_pdf_bytes=max_pdf_bytes)
+            if data is None:
+                if oversized_pdf is None:
+                    oversized_pdf = name
+                continue
+            if data.startswith(PDF_SIGNATURE):
+                is_secondary = any(marker in lowered for marker in SECONDARY_NAME_MARKERS)
+                candidates.append((is_secondary, -len(data), _normalized_name(name), data))
+    finally:
+        dll.archive_read_close(archive)
+        dll.archive_read_free(archive)
+
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        return candidates[0][2], candidates[0][3]
+    if oversized_pdf is not None:
+        msg = f"PDF «{oversized_pdf}» больше лимита {max_pdf_bytes} байт"
+        raise ArchiveError(msg)
+    if unsafe_entry is not None:
+        msg = f"Небезопасные пути в RAR-архиве: {unsafe_entry!r}"
+        raise ArchiveError(msg)
+    if meaningful_seen == 0:
+        msg = "Пустой архив: нет содержательных файлов (только пустоты или подписи)"
+        raise EmptyArchiveError(msg)
+    msg = "В RAR-архиве не найден PDF «Решения о выпуске»"
+    raise ArchiveError(msg)
 
 
 def is_safe_archive_name(name: str) -> bool:
