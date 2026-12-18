@@ -16,7 +16,9 @@ XML-ответы (ЦБ РФ) упаковываются в JSON-конверт: 
 from __future__ import annotations
 
 import hashlib
+import zipfile
 from datetime import datetime
+from io import BytesIO
 from typing import Any
 
 import structlog
@@ -67,6 +69,9 @@ SOURCE_GIRBO_BFO = "girbo_bfo"
 
 PDF_CONTENT_TYPE = "application/pdf"
 PDF_SIGNATURE = b"%PDF-"
+#: MIME-тип и сигнатура DOCX («Решения о выпуске» в WordprocessingML).
+DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+DOCX_SIGNATURE = b"PK\x03\x04"
 #: Разумный предел для «Решения о выпуске»: защита от бесконечных/мусорных файлов.
 MAX_PDF_BYTES = 25 * 1024 * 1024
 
@@ -100,6 +105,59 @@ def xml_payload(*, source_url: str, body: str) -> dict[str, Any]:
 def json_payload(*, source_url: str, document: Any) -> dict[str, Any]:
     """JSON-конверт для JSON-ответа источника."""
     return {"source_url": source_url, "content_kind": "json", "document": document}
+
+
+def is_docx_bytes(data: bytes) -> bool:
+    """Проверить, является ли zip-контейнер документом WordprocessingML (DOCX)."""
+    if not data.startswith(DOCX_SIGNATURE):
+        return False
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            return "word/document.xml" in archive.namelist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
+        return False
+
+
+def validate_docx_document(data: bytes, *, max_bytes: int = MAX_PDF_BYTES) -> str:
+    """Проверить DOCX по сигнатуре, наличию ``word/document.xml`` и размеру.
+
+    :returns: SHA-256 hex digest байтов документа.
+    :raises RawDocumentError: пустой файл, превышен лимит или невалидный DOCX.
+    """
+    if not data:
+        msg = "Пустой ответ источника: DOCX не получен"
+        raise RawDocumentError(msg)
+    if len(data) > max_bytes:
+        msg = f"DOCX больше лимита {max_bytes} байт: получено {len(data)}"
+        raise RawDocumentError(msg)
+    if not data.startswith(DOCX_SIGNATURE):
+        msg = f"Ответ не является DOCX (первые байты: {data[:16]!r})"
+        raise RawDocumentError(msg)
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            if "word/document.xml" not in archive.namelist():
+                msg = "DOCX не содержит word/document.xml"
+                raise RawDocumentError(msg)
+    except RawDocumentError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError) as exc:
+        msg = f"DOCX не открывается как zip-архив: {exc}"
+        raise RawDocumentError(msg) from exc
+    return hashlib.sha256(data).hexdigest()
+
+
+def docx_payload(
+    *, source_url: str, file_name: str, sha256: str, size_bytes: int
+) -> dict[str, Any]:
+    """JSON-конверт для бинарного DOCX-документа: метаданные + адрес в источнике."""
+    return {
+        "source_url": source_url,
+        "content_kind": "docx",
+        "file_format": "docx",
+        "file_name": file_name,
+        "sha256": sha256,
+        "size_bytes": size_bytes,
+    }
 
 
 def pdf_payload(*, source_url: str, file_name: str, sha256: str, size_bytes: int) -> dict[str, Any]:

@@ -30,11 +30,14 @@ import py7zr
 from py7zr.io import BytesIOFactory
 
 __all__ = [
+    "DOCX_SUFFIX",
     "MAX_ENTRIES",
     "MAX_PDF_BYTES",
     "SEVENZ_SIGNATURE",
     "ArchiveError",
+    "EmptyArchiveError",
     "decode_entry_name",
+    "extract_document_from_zip",
     "extract_pdf_from_7z",
     "extract_pdf_from_zip",
     "is_7z_payload",
@@ -51,6 +54,8 @@ MAX_ATTEMPTS: Final[int] = 5
 
 PDF_SIGNATURE: Final[bytes] = b"%PDF-"
 PDF_SUFFIX: Final[str] = ".pdf"
+DOCX_SIGNATURE: Final[bytes] = b"PK\x03\x04"
+DOCX_SUFFIX: Final[str] = ".docx"
 #: Сигнатура 7z-архива и его расширение (Газпромбанк публикует решения в `.7z`).
 SEVENZ_SIGNATURE: Final[bytes] = b"7z\xbc\xaf'\x1c"
 SEVENZ_SUFFIX: Final[str] = ".7z"
@@ -74,6 +79,97 @@ class ArchiveError(ValueError):
     """Архив повреждён, превышает лимиты или не содержит PDF решения."""
 
 
+class EmptyArchiveError(ArchiveError):
+    """Архив пуст либо содержит только директории, 0-байтные файлы или подписи."""
+
+
+def _is_empty_archive(infos: list[zipfile.ZipInfo]) -> bool:
+    """Архив без единого содержательного файла (типичный мёртвый архив NSD/МРЦ)."""
+    for info in infos:
+        if info.is_dir() or info.file_size <= 0:
+            continue
+        name = decode_entry_name(info).lower()
+        if name.startswith(MACOSX_PREFIX) or f"/{MACOSX_PREFIX}" in name:
+            continue
+        if name.endswith(SIGNATURE_SUFFIXES):
+            continue
+        if name.rsplit("/", 1)[-1] in SERVICE_FILE_NAMES:
+            continue
+        return False
+    return True
+
+
+def _is_valid_docx(data: bytes) -> bool:
+    """Вложенный файл внутри zip действительно является DOCX (``word/document.xml``)."""
+    if not data.startswith(DOCX_SIGNATURE):
+        return False
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as inner:
+            return "word/document.xml" in inner.namelist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
+        return False
+
+
+def _find_named_docx(
+    archive: zipfile.ZipFile,
+    candidates: list[zipfile.ZipInfo],
+    *,
+    max_pdf_bytes: int,
+) -> tuple[str, bytes] | None:
+    """Найти валидный DOCX среди записей с расширением ``.docx``."""
+    docx_candidates = [
+        info for info in candidates if decode_entry_name(info).lower().endswith(DOCX_SUFFIX)
+    ]
+    docx_candidates.sort(key=_pdf_priority)
+    for info in docx_candidates[:MAX_ATTEMPTS]:
+        data = _read_entry(archive, info, max_pdf_bytes=max_pdf_bytes)
+        if _is_valid_docx(data):
+            return _normalized_name(decode_entry_name(info), suffix=DOCX_SUFFIX), data
+    return None
+
+
+def extract_document_from_zip(
+    zip_bytes: bytes,
+    *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
+    max_entries: int = MAX_ENTRIES,
+) -> tuple[str, bytes, str]:
+    """Достать основной документ решения (PDF, при отсутствии — DOCX) из zip-архива.
+
+    :returns: ``(нормализованное имя файла, байты документа, "pdf" | "docx")``.
+    :raises EmptyArchiveError: архив пуст или содержит только подписи/пустышки.
+    :raises ArchiveError: архив битый/зашифрован/превышает лимиты или нет документа.
+    """
+    if not zip_bytes:
+        msg = "Пустой архив: получено 0 байт"
+        raise EmptyArchiveError(msg)
+
+    try:
+        with zipfile.ZipFile(BytesIO(zip_bytes)) as archive:
+            infos = archive.infolist()
+            if len(infos) > max_entries:
+                msg = f"В архиве {len(infos)} записей — больше лимита {max_entries}"
+                raise ArchiveError(msg)
+            if _is_empty_archive(infos):
+                msg = "Пустой архив: нет содержательных файлов (только пустоты или подписи)"
+                raise EmptyArchiveError(msg)
+            named, fallback = _split_candidates(infos, max_pdf_bytes=max_pdf_bytes)
+            found = _find_named_pdf(archive, named, max_pdf_bytes=max_pdf_bytes)
+            if found is None:
+                found = _find_pdf_by_signature(archive, fallback, max_pdf_bytes=max_pdf_bytes)
+            if found is not None:
+                return found[0], found[1], "pdf"
+            found_docx = _find_named_docx(archive, fallback, max_pdf_bytes=max_pdf_bytes)
+            if found_docx is not None:
+                return found_docx[0], found_docx[1], "docx"
+            raise ArchiveError(_no_pdf_message(infos, max_pdf_bytes=max_pdf_bytes))
+    except ArchiveError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, OSError, ValueError) as exc:
+        msg = f"Не удалось прочитать zip-архив: {exc}"
+        raise ArchiveError(msg) from exc
+
+
 def extract_pdf_from_zip(
     zip_bytes: bytes,
     *,
@@ -86,11 +182,12 @@ def extract_pdf_from_zip(
     :param max_pdf_bytes: предел размера PDF внутри архива.
     :param max_entries: предел числа записей архива.
     :returns: ``(нормализованное имя файла, байты PDF)``.
+    :raises EmptyArchiveError: архив пуст или содержит только подписи/пустышки.
     :raises ArchiveError: архив битый/зашифрован/превышает лимиты или PDF нет.
     """
     if not zip_bytes:
         msg = "Пустой архив: получено 0 байт"
-        raise ArchiveError(msg)
+        raise EmptyArchiveError(msg)
 
     try:
         with zipfile.ZipFile(BytesIO(zip_bytes)) as archive:
@@ -98,6 +195,9 @@ def extract_pdf_from_zip(
             if len(infos) > max_entries:
                 msg = f"В архиве {len(infos)} записей — больше лимита {max_entries}"
                 raise ArchiveError(msg)
+            if _is_empty_archive(infos):
+                msg = "Пустой архив: нет содержательных файлов (только пустоты или подписи)"
+                raise EmptyArchiveError(msg)
             named, fallback = _split_candidates(infos, max_pdf_bytes=max_pdf_bytes)
             found = _find_named_pdf(archive, named, max_pdf_bytes=max_pdf_bytes)
             if found is None:
@@ -383,12 +483,12 @@ def _read_entry(
     raise ArchiveError(msg)
 
 
-def _normalized_name(name: str) -> str:
-    """Имя файла без путей и управляющих символов; всегда с расширением `.pdf`."""
+def _normalized_name(name: str, *, suffix: str = PDF_SUFFIX) -> str:
+    """Имя файла без путей и управляющих символов; всегда с ожидаемым расширением."""
     base = name.replace("\\", "/").rsplit("/", 1)[-1]
     base = _WHITESPACE.sub(" ", "".join(ch for ch in base if ch.isprintable())).strip()
     if not base:
-        return "decision.pdf"
-    if not base.lower().endswith(PDF_SUFFIX):
-        base = f"{base}{PDF_SUFFIX}"
+        return f"decision{suffix}"
+    if not base.lower().endswith(suffix):
+        base = f"{base}{suffix}"
     return base[:200]

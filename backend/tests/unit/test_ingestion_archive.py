@@ -15,7 +15,9 @@ import pytest
 
 from ingestion.archive import (
     ArchiveError,
+    EmptyArchiveError,
     decode_entry_name,
+    extract_document_from_zip,
     extract_pdf_from_zip,
 )
 
@@ -131,3 +133,24 @@ def test_decode_entry_name_keeps_ascii_names() -> None:
     info = zipfile.ZipInfo("reshenie_o_vypuske_vtb18.pdf")
 
     assert decode_entry_name(info) == "reshenie_o_vypuske_vtb18.pdf"
+
+
+def test_empty_and_signature_only_zip_raises_empty_archive_error() -> None:
+    empty = _zip({})
+    sig_only = _zip({"decision.sig": b"SIG", "zero.pdf": b"", "__MACOSX/._a": b"x"})
+
+    with pytest.raises(EmptyArchiveError):
+        extract_pdf_from_zip(empty)
+    with pytest.raises(EmptyArchiveError):
+        extract_document_from_zip(sig_only)
+
+
+def test_extract_document_from_zip_supports_docx_fallback() -> None:
+    docx_bytes = _zip({"word/document.xml": b"<w:document/>"})
+    archive = _zip({"подпись.p7s": b"SIG", "Решение о выпуске.docx": docx_bytes})
+
+    name, data, kind = extract_document_from_zip(archive)
+
+    assert name == "Решение о выпуске.docx"
+    assert data == docx_bytes
+    assert kind == "docx"

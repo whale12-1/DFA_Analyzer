@@ -495,6 +495,14 @@ def reconcile_records(
     )
 
 
+def cfarf_external_id(record: CfarfRecord) -> str:
+    """Стабильный ``external_id`` выпуска из записи `цфа.рф` (``CFARF-<номер>``)."""
+    if record.ordinal:
+        return f"CFARF-{record.ordinal}"[:128]
+    digest = hashlib.sha256(record.key.encode("utf-8")).hexdigest()[:10].upper()
+    return f"CFARF-{digest}"
+
+
 def raw_issue_from_record(record: CfarfRecord) -> RawOisIssue:
     """Запись `цфа.рф` → сырой выпуск для добора в нашу БД.
 
@@ -503,11 +511,7 @@ def raw_issue_from_record(record: CfarfRecord) -> RawOisIssue:
     ``Hardcap``/``Softcap`` остаются в ``payload`` (в каком они измерении,
     агрегатор не уточняет), номинал/объём не подставляются.
     """
-    if record.ordinal:
-        code = f"CFARF-{record.ordinal}"
-    else:
-        digest = hashlib.sha256(record.key.encode("utf-8")).hexdigest()[:10].upper()
-        code = f"CFARF-{digest}"
+    code = cfarf_external_id(record)
     coupon_type: CouponType | None = None
     if record.floater_spread is not None:
         coupon_type = CouponType.FLOATER
@@ -654,6 +658,7 @@ __all__ = [
     "ExistingIssue",
     "PlatformStat",
     "ReconcileReport",
+    "cfarf_external_id",
     "normalize_url",
     "parse_baza_payload",
     "parse_rate",

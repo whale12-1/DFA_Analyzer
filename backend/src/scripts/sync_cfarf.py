@@ -1,29 +1,33 @@
-"""CLI сверки и добора выпусков по агрегатору `цфа.рф` (`/api/baza.php`, 7.3).
+"""CLI сверки и добора выпусков и документов по агрегатору `цфа.рф` (`/api/baza.php`).
 
 Запуск::
 
     cd backend; uv run python -m scripts.sync_cfarf --dry-run
     cd backend; uv run python -m scripts.sync_cfarf --backfill --limit-pdfs 30
+    cd backend; uv run python -m scripts.sync_cfarf --backfill --limit-pdfs 0
 
 Что делает прогон:
 
-1. скачивает все страницы «Базы выпусков ЦФА» (2411 записей по 15 площадкам)
-   через проектный `MarketHttpClient` (дефолтный User-Agent получает 403);
-2. сверяет записи с нашей `dfa_issues` по ссылке на решение, дате и эмитенту
+1. скачивает все страницы «Базы выпусков ЦФА» через проектный
+   :class:`ingestion.http.MarketHttpClient` (дефолтный UA получает 403);
+2. сверяет записи с нашей ``dfa_issues`` по ссылке на решение, дате и эмитенту
    (``--dry-run`` — только таблица полноты по каждой площадке);
-3. ``--backfill`` аккуратно добавляет отсутствующие в БД выпуски как
-   ``CFARF-<порядковый номер>`` и (до ``--limit-pdfs``) скачивает их PDF
-   решений. Уже существующие записи официальных коннекторов не перезаписываются.
+3. ``--backfill`` добавляет отсутствующие в БД выпуски как ``CFARF-<номер>``
+   (существующие записи официальных коннекторов не перезаписываются) **и**
+   добирает отсутствующие документы (PDF/DOCX/ZIP) для новых и уже существующих
+   ``CFARF-*`` без ``document_raw_id`` через резолверы Сбера и Токеона с ранней
+   отсечкой заведомо недоступных ссылок; ``--limit-pdfs 0`` снимает лимит.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 import structlog
 from sqlalchemy import select
@@ -46,27 +50,34 @@ from ingestion.aggregators.cfarf import (
     ExistingDocumentLink,
     ExistingIssue,
     ReconcileReport,
+    cfarf_external_id,
     platform_ois_name,
     raw_issue_from_record,
     reconcile_records,
 )
-from ingestion.archive import ArchiveError, extract_pdf_from_zip
-from ingestion.http import MarketHttpClient, MarketHttpError
+from ingestion.aggregators.cfarf_documents import CfarfDocumentFetcher
+from ingestion.aggregators.cfarf_links import (
+    SkipReason,
+    classify_decision_url,
+    skip_reason_for,
+)
+from ingestion.http import MarketHttpClient
 from ingestion.ois.normalizer import normalize_and_upsert, normalize_raw_issue
 from ingestion.ois.registry import OIS_OPERATORS
 from ingestion.raw import (
+    DOCX_CONTENT_TYPE,
+    PDF_CONTENT_TYPE,
     SOURCE_CFARF,
-    RawDocumentError,
-    pdf_payload,
     store_raw_binary_document,
-    validate_pdf_document,
 )
 from ingestion.runs import SyncStepResult, run_sync_step
 
 logger = structlog.get_logger(__name__)
 
-#: Сколько PDF решений максимум скачать за прогон (``0`` — не скачивать).
+#: Сколько сетевых попыток загрузки документов максимум за прогон (``0`` — без лимита).
 DEFAULT_PDF_LIMIT = 30
+#: Поддерживаемые MIME-типы бинарных решений в ``raw_documents``.
+_DOCUMENT_CONTENT_TYPES = (PDF_CONTENT_TYPE, DOCX_CONTENT_TYPE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +87,12 @@ class CfarfSyncReport:
     snapshot: CfarfSnapshot | None
     reconcile: ReconcileReport | None
     backfilled: int = 0
+    docs_candidates: int = 0
+    docs_reused: int = 0
     pdfs_downloaded: int = 0
+    docx_downloaded: int = 0
     pdfs_errors: int = 0
+    skipped_by_reason: tuple[tuple[str, int], ...] = ()
     steps: tuple[SyncStepResult, ...] = ()
     dry_run: bool = False
     backfill: bool = False
@@ -89,6 +104,16 @@ class CfarfSyncReport:
             return False
         return all(step.ok for step in self.steps)
 
+    @property
+    def skipped_total(self) -> int:
+        """Суммарное число пропущенных ссылок по всем причинам."""
+        return sum(count for _, count in self.skipped_by_reason)
+
+    @property
+    def skipped_dict(self) -> dict[str, int]:
+        """Причины пропусков в виде словаря ``reason -> count``."""
+        return dict(self.skipped_by_reason)
+
     def as_lines(self) -> list[str]:
         """Человекочитаемый отчёт для консоли."""
         lines: list[str] = []
@@ -97,10 +122,16 @@ class CfarfSyncReport:
         if self.reconcile is not None:
             lines.extend(self.reconcile.as_lines())
         if self.backfill:
+            pdf_only = max(0, self.pdfs_downloaded - self.docx_downloaded)
             lines.append(
-                f"добор: добавлено выпусков {self.backfilled}, PDF скачано {self.pdfs_downloaded}, "
-                f"ошибок PDF {self.pdfs_errors}"
+                f"добор: новых выпусков {self.backfilled}, кандидатов на документ "
+                f"{self.docs_candidates}, скачано {self.pdfs_downloaded} "
+                f"(PDF {pdf_only}, DOCX {self.docx_downloaded}), переиспользовано "
+                f"{self.docs_reused}, пропущено {self.skipped_total}, ошибок {self.pdfs_errors}"
             )
+            if self.skipped_by_reason:
+                reasons = ", ".join(f"{name}={count}" for name, count in self.skipped_by_reason)
+                lines.append(f"пропуски по причинам: {reasons}")
         elif not self.dry_run:
             lines.append("режим отчёта: в БД ничего не записано (для записи добавьте --backfill)")
         for step in self.steps:
@@ -115,10 +146,22 @@ class _BackfillCounters:
     """Счётчики добора (мутабельные, для замыкания шага)."""
 
     backfilled: int = 0
+    docs_candidates: int = 0
+    docs_reused: int = 0
     pdfs_downloaded: int = 0
+    docx_downloaded: int = 0
     pdfs_errors: int = 0
-    pdf_budget: int = 0
+    http_attempts: int = 0
+    skipped: Counter[str] = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
+
+    def record_skip(self, reason: SkipReason) -> None:
+        """Увеличить счётчик детерминированного пропуска."""
+        self.skipped[reason.value] += 1
+
+    def skipped_items(self) -> tuple[tuple[str, int], ...]:
+        """Упорядоченный список причин пропусков (сначала самые частые)."""
+        return tuple(sorted(self.skipped.items(), key=lambda pair: (-pair[1], pair[0])))
 
 
 _SOURCE_TO_OIS: dict[str, str] = {operator.source: operator.ois_name for operator in OIS_OPERATORS}
@@ -127,7 +170,7 @@ _SOURCE_TO_OIS: dict[str, str] = {operator.source: operator.ois_name for operato
 async def load_existing_state(
     session: AsyncSession,
 ) -> tuple[list[ExistingIssue], list[ExistingDocumentLink]]:
-    """Загрузить живые выпуски и ссылки на их PDF для сверки с `цфа.рф`."""
+    """Загрузить живые выпуски и ссылки на их PDF/DOCX для сверки с `цфа.рф`."""
     issue_rows = await session.execute(
         select(
             DfaIssue.id,
@@ -151,7 +194,7 @@ async def load_existing_state(
     ]
     document_rows = await session.execute(
         select(RawDocument.source, RawDocument.external_id, RawDocument.raw_payload).where(
-            RawDocument.content_type == "application/pdf"
+            RawDocument.content_type.in_(_DOCUMENT_CONTENT_TYPES)
         )
     )
     links: list[ExistingDocumentLink] = []
@@ -163,7 +206,7 @@ async def load_existing_state(
                 ois_name = platform_ois_name(platform)
         if ois_name is None or not isinstance(payload, dict):
             continue
-        for key in ("source_url", "archive_url", "document_url"):
+        for key in ("source_url", "resolved_url", "archive_url", "document_url"):
             url = payload.get(key)
             if isinstance(url, str) and url.strip():
                 links.append(
@@ -176,96 +219,108 @@ async def load_existing_state(
     return issues, links
 
 
-def _decision_file_name(url: str) -> str:
-    """Имя PDF из адреса решения (для ``raw_documents``)."""
-    path = unquote(urlsplit(url).path)
-    name = path.rsplit("/", 1)[-1].strip()
-    return name or "decision.pdf"
+async def load_existing_cfarf_without_doc(session: AsyncSession) -> dict[tuple[str, str], int]:
+    """Существующие живые выпуски ``CFARF-*`` без привязанного документа в БД."""
+    rows = await session.execute(
+        select(DfaIssue.id, DfaIssue.ois_name, DfaIssue.external_id).where(
+            DfaIssue.is_demo.is_(False),
+            DfaIssue.external_id.like("CFARF-%"),
+            DfaIssue.document_raw_id.is_(None),
+        )
+    )
+    return {(str(row.ois_name), str(row.external_id)): int(row.id) for row in rows}
 
 
-async def _download_decision_pdf(
+def select_document_targets(
+    snapshot_records: Sequence[CfarfRecord],
+    *,
+    created_keys: set[tuple[str, str]],
+    existing_without_doc: Mapping[tuple[str, str], int],
+) -> list[tuple[CfarfRecord, str]]:
+    """Отобрать записи ``цфа.рф`` для добора документов (новые + существующие ``CFARF-*``).
+
+    Сопоставление идёт строго по естественному ключу ``(ois_name, CFARF-<номер>)``,
+    поэтому дубли не создаются и чужие выпуски официальных ОИС не затрагиваются.
+    """
+    wanted = created_keys | set(existing_without_doc)
+    targets: list[tuple[CfarfRecord, str]] = []
+    seen: set[tuple[str, str]] = set()
+    ordered = sorted(snapshot_records, key=lambda item: item.record_date or date.min, reverse=True)
+    for record in ordered:
+        external_id = cfarf_external_id(record)
+        key = (record.ois_name, external_id)
+        if key not in wanted or key in seen:
+            continue
+        seen.add(key)
+        targets.append((record, external_id))
+    return targets
+
+
+async def _find_reusable_cfarf_document(
     session: AsyncSession,
     storage: FileStorage,
-    client: MarketHttpClient,
     *,
-    record: CfarfRecord,
-    raw_issue_external_id: str,
-    ois_name: str,
-    counters: _BackfillCounters,
-    pause_seconds: float,
-) -> None:
-    """Скачать PDF решения для добавленной записи (ошибка не роняет прогон)."""
-    url = record.decision_url
-    if counters.pdf_budget <= 0 or not url:
-        return
-    path = unquote(urlsplit(url).path).lower()
-    if "/dfa/view/" in path:
-        # Страница-просмотрщик Sber — HTML, а не PDF.
-        return
-    suffix = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
-    if f".{suffix}" in {".7z", ".rar", ".doc", ".docx", ".sig", ".p7s"}:
-        return
-    counters.pdf_budget -= 1
-    await asyncio.sleep(max(0.0, pause_seconds))
-    try:
-        data = await client.get_bytes(url)
-        if data.startswith(b"PK\x03\x04"):
-            _, data = extract_pdf_from_zip(data)
-        digest = validate_pdf_document(data)
-    except (ArchiveError, MarketHttpError, RawDocumentError) as exc:
-        counters.pdfs_errors += 1
-        counters.errors.append(f"{raw_issue_external_id}: {type(exc).__name__}: {exc}"[:300])
-        logger.warning(
-            "cfarf_pdf_download_failed",
-            external_id=raw_issue_external_id,
-            url=url,
-            error=type(exc).__name__,
-            detail=str(exc)[:200],
+    external_id: str,
+) -> RawDocument | None:
+    """Найти уже сохранённый PDF/DOCX ``cfarf`` в Raw + ``FileStorage``."""
+    statement = (
+        select(RawDocument)
+        .where(
+            RawDocument.source == SOURCE_CFARF,
+            RawDocument.external_id == external_id,
+            RawDocument.content_type.in_(_DOCUMENT_CONTENT_TYPES),
         )
-        return
-    payload = pdf_payload(
-        source_url=url,
-        file_name=_decision_file_name(url),
-        sha256=digest,
-        size_bytes=len(data),
+        .order_by(RawDocument.id.desc())
+        .limit(1)
     )
-    payload["cfarf_platform"] = record.platform
-    payload["cfarf_ordinal"] = record.ordinal
-    document = await store_raw_binary_document(
-        session,
-        storage,
-        source=SOURCE_CFARF,
-        external_id=raw_issue_external_id,
-        content_type="application/pdf",
-        data=data,
-        payload=payload,
-        fetched_at=now_utc(),
-    )
+    existing = await session.scalar(statement)
+    if existing is not None and await storage.exists(existing.storage_path):
+        return existing
+    return None
+
+
+async def _attach_document_if_empty(
+    session: AsyncSession,
+    *,
+    ois_name: str,
+    external_id: str,
+    document_id: int,
+) -> None:
+    """Привязать ``raw_documents.id`` к выпуску, не перезаписывая существующий."""
     issue = await session.scalar(
         select(DfaIssue).where(
             DfaIssue.ois_name == ois_name,
-            DfaIssue.external_id == raw_issue_external_id,
+            DfaIssue.external_id == external_id,
         )
     )
     if issue is not None and issue.document_raw_id is None:
-        issue.document_raw_id = document.id
-    counters.pdfs_downloaded += 1
+        issue.document_raw_id = document_id
 
 
 async def backfill_missing(
     session: AsyncSession,
     storage: FileStorage,
     client: MarketHttpClient,
-    records: list[CfarfRecord] | tuple[CfarfRecord, ...],
+    records: Sequence[CfarfRecord],
     *,
     settings: Settings,
-    limit_pdfs: int,
+    limit_pdfs: int | None,
     pause_seconds: float,
+    all_records: Sequence[CfarfRecord] | None = None,
+    existing_without_doc: Mapping[tuple[str, str], int] | None = None,
+    download_pdfs: bool = True,
+    fetcher: CfarfDocumentFetcher | None = None,
 ) -> _BackfillCounters:
-    """Добавить отсутствующие выпуски и скачать до ``limit_pdfs`` их PDF."""
-    counters = _BackfillCounters(pdf_budget=max(0, limit_pdfs))
-    ordered = sorted(records, key=lambda item: item.record_date or date.min, reverse=True)
-    for record in ordered:
+    """Добавить отсутствующие выпуски и добрать документы для новых и существующих ``CFARF-*``.
+
+    :param limit_pdfs: максимум сетевых попыток загрузки документов;
+        ``0`` или ``None`` снимают ограничение (полный добор).
+    :param download_pdfs: ``False`` отключает загрузку документов (``--no-pdfs``).
+    """
+    counters = _BackfillCounters()
+    created_keys: set[tuple[str, str]] = set()
+    ordered_missing = sorted(records, key=lambda item: item.record_date or date.min, reverse=True)
+    for record in ordered_missing:
         raw_issue = raw_issue_from_record(record)
         normalized = normalize_raw_issue(
             raw_issue,
@@ -278,19 +333,96 @@ async def backfill_missing(
             document_ids={},
         )
         counters.backfilled += report.issues_created
-        await session.flush()
-        await _download_decision_pdf(
+        created_keys.add((raw_issue.ois_name, raw_issue.external_id))
+        await session.commit()
+
+    snapshot_pool = all_records if all_records is not None else records
+    targets = select_document_targets(
+        snapshot_pool,
+        created_keys=created_keys,
+        existing_without_doc=existing_without_doc or {},
+    )
+    counters.docs_candidates = len(targets)
+    if not download_pdfs or not targets:
+        return counters
+
+    bounded_limit = limit_pdfs if (limit_pdfs is not None and limit_pdfs > 0) else None
+    doc_fetcher = fetcher or CfarfDocumentFetcher(client, pause_seconds=pause_seconds)
+
+    for record, external_id in targets:
+        reusable = await _find_reusable_cfarf_document(
             session,
             storage,
-            client,
-            record=record,
-            raw_issue_external_id=raw_issue.external_id,
-            ois_name=raw_issue.ois_name,
-            counters=counters,
-            pause_seconds=pause_seconds,
+            external_id=external_id,
         )
-        # Добор возобновляемый: прогресс фиксируется после каждого выпуска.
+        if reusable is not None:
+            await _attach_document_if_empty(
+                session,
+                ois_name=record.ois_name,
+                external_id=external_id,
+                document_id=reusable.id,
+            )
+            counters.docs_reused += 1
+            await session.commit()
+            continue
+
+        early_skip = skip_reason_for(classify_decision_url(record.decision_url))
+        if early_skip is not None:
+            counters.record_skip(early_skip)
+            continue
+
+        if bounded_limit is not None and counters.http_attempts >= bounded_limit:
+            break
+
+        outcome = await doc_fetcher.fetch(record.decision_url)
+        if outcome.http_attempted:
+            counters.http_attempts += 1
+
+        if outcome.skip_reason is not None:
+            counters.record_skip(outcome.skip_reason)
+            continue
+
+        if outcome.document is None:
+            counters.pdfs_errors += 1
+            detail = outcome.error or "Не удалось получить документ"
+            counters.errors.append(f"{external_id}: {detail}"[:300])
+            logger.warning(
+                "cfarf_pdf_download_failed",
+                external_id=external_id,
+                url=record.decision_url,
+                detail=detail[:200],
+            )
+            continue
+
+        doc = outcome.document
+        payload = doc.build_raw_payload(
+            source_url=record.decision_url or doc.resolved_url,
+            platform=record.platform,
+            ordinal=record.ordinal,
+        )
+        stored = await store_raw_binary_document(
+            session,
+            storage,
+            source=SOURCE_CFARF,
+            external_id=external_id,
+            content_type=doc.content_type,
+            data=doc.data,
+            payload=payload,
+            fetched_at=now_utc(),
+            suffix=doc.suffix,
+        )
+        await _attach_document_if_empty(
+            session,
+            ois_name=record.ois_name,
+            external_id=external_id,
+            document_id=stored.id,
+        )
+        counters.pdfs_downloaded += 1
+        if doc.suffix == "docx":
+            counters.docx_downloaded += 1
+        # Добор возобновляемый: прогресс фиксируется после каждого документа.
         await session.commit()
+
     return counters
 
 
@@ -299,7 +431,8 @@ async def run_sync_cfarf(
     *,
     dry_run: bool = False,
     backfill: bool = False,
-    limit_pdfs: int = DEFAULT_PDF_LIMIT,
+    limit_pdfs: int | None = DEFAULT_PDF_LIMIT,
+    download_pdfs: bool = True,
     per_page: int = DEFAULT_PER_PAGE,
     pause_seconds: float = DEFAULT_PAUSE_SECONDS,
 ) -> CfarfSyncReport:
@@ -313,7 +446,7 @@ async def run_sync_cfarf(
     state: dict[str, Any] = {
         "snapshot": None,
         "reconcile": None,
-        "counters": _BackfillCounters(pdf_budget=max(0, limit_pdfs)),
+        "counters": _BackfillCounters(),
     }
 
     async def action(session: AsyncSession) -> int:
@@ -327,6 +460,7 @@ async def run_sync_cfarf(
         reconcile = reconcile_records(snapshot.records, issues, links)
         state["reconcile"] = reconcile
         if backfill and not dry_run:
+            existing_without_doc = await load_existing_cfarf_without_doc(session)
             counters = await backfill_missing(
                 session,
                 storage,
@@ -335,6 +469,9 @@ async def run_sync_cfarf(
                 settings=app_settings,
                 limit_pdfs=limit_pdfs,
                 pause_seconds=pause_seconds,
+                all_records=snapshot.records,
+                existing_without_doc=existing_without_doc,
+                download_pdfs=download_pdfs,
             )
             state["counters"] = counters
         return len(snapshot.records)
@@ -355,8 +492,12 @@ async def run_sync_cfarf(
         snapshot=state["snapshot"],
         reconcile=state["reconcile"],
         backfilled=counters.backfilled,
+        docs_candidates=counters.docs_candidates,
+        docs_reused=counters.docs_reused,
         pdfs_downloaded=counters.pdfs_downloaded,
+        docx_downloaded=counters.docx_downloaded,
         pdfs_errors=counters.pdfs_errors,
+        skipped_by_reason=counters.skipped_items(),
         steps=tuple(steps),
         dry_run=dry_run,
         backfill=backfill and not dry_run,
@@ -368,6 +509,12 @@ async def run_sync_cfarf(
         records=len(report.snapshot.records) if report.snapshot else 0,
         missing=report.reconcile.missing_total if report.reconcile else 0,
         backfilled=report.backfilled,
+        docs_candidates=report.docs_candidates,
+        docs_reused=report.docs_reused,
+        pdfs_downloaded=report.pdfs_downloaded,
+        docx_downloaded=report.docx_downloaded,
+        pdfs_errors=report.pdfs_errors,
+        skipped_by_reason=report.skipped_dict,
     )
     return report
 
@@ -385,23 +532,30 @@ def main() -> None:
     parser.add_argument(
         "--backfill",
         action="store_true",
-        help="Добавить отсутствующие в БД выпуски (существующие не перезаписываются)",
+        help="Добавить отсутствующие выпуски и добрать документы для новых/существующих CFARF-*",
     )
     parser.add_argument(
         "--limit-pdfs",
         type=int,
         default=DEFAULT_PDF_LIMIT,
         help=(
-            "Сколько PDF решений максимум скачать при --backfill "
-            f"(0 — не скачивать, по умолчанию {DEFAULT_PDF_LIMIT})"
+            "Сколько сетевых попыток загрузки документов максимум при --backfill "
+            f"(0 — без ограничения, по умолчанию {DEFAULT_PDF_LIMIT})"
         ),
     )
+    parser.add_argument(
+        "--no-pdfs",
+        action="store_true",
+        help="При --backfill не скачивать документы решений (добавить только выпуски)",
+    )
     args = parser.parse_args()
+    limit_value: int | None = None if args.limit_pdfs <= 0 else int(args.limit_pdfs)
     report = asyncio.run(
         run_sync_cfarf(
             dry_run=bool(args.dry_run),
             backfill=bool(args.backfill),
-            limit_pdfs=max(0, args.limit_pdfs),
+            limit_pdfs=limit_value,
+            download_pdfs=not bool(args.no_pdfs),
         )
     )
     print("Сверка с агрегатором цфа.рф:")
