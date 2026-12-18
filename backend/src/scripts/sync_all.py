@@ -12,12 +12,15 @@
    связывание ИНН по индексу MOEX. Для Газпромбанка действует отдельный
    лимит ``--gpb-limit`` (``--full-gpb`` снимает защитный предел и тянет все
    `.7z` — это ~4.5 ГБ, запускать осознанно);
-2. **радар `/upcoming`** — Telegram + RSS + Cbonds (`sync_upcoming`);
-3. **разбор неразобранных PDF** — `scripts.extract_pdfs` (детерминированно);
-4. **ГИР БО ФНС** — `scripts.sync_issuers` (ИНН по ОГРН + годовая БФО);
-5. **кредитные рейтинги** — `scripts.sync_ratings` (АКРА, Эксперт РА);
-6. **рынок** — `scripts.sync_market` (ЦБ РФ, MOEX, ОФЗ, G-spread);
-7. **пересчёт** — `scripts.recompute` (метрики выпусков XIRR/спреды + скоринг
+2. **агрегатор `цфа.рф`** — `scripts.sync_cfarf.run_sync_cfarf`: сверка
+   полноты, добор недостающих ``CFARF-*`` и документов решений (лимит
+   ``--cfarf-pdf-limit``, ``0`` — без ограничения);
+3. **радар `/upcoming`** — Telegram + RSS + Cbonds (`sync_upcoming`);
+4. **разбор неразобранных PDF/DOCX** — `scripts.extract_pdfs` (детерминированно);
+5. **ГИР БО ФНС** — `scripts.sync_issuers` (ИНН по ОГРН + годовая БФО);
+6. **кредитные рейтинги** — `scripts.sync_ratings` (АКРА, Эксперт РА);
+7. **рынок** — `scripts.sync_market` (ЦБ РФ, MOEX, ОФЗ, G-spread);
+8. **пересчёт** — `scripts.recompute` (метрики выпусков XIRR/спреды + скоринг
    рисков).
 
 Ошибка на одном источнике (например 503 у СТО «СТАТУС») не роняет остальные
@@ -46,8 +49,11 @@ from db.session import create_engine, create_session_factory, session_scope
 from domain.types import ExtractionStatus
 from ingestion.announcements import SyncUpcomingReport, sync_upcoming
 from ingestion.ois.gazprombank import FULL_CATALOG_LIMIT
+from ingestion.raw import DOCX_CONTENT_TYPE, PDF_CONTENT_TYPE
 from scripts.extract_pdfs import run_extract_pdfs
 from scripts.recompute import run_recompute
+from scripts.sync_cfarf import DEFAULT_PDF_LIMIT as DEFAULT_CFARF_PDF_LIMIT
+from scripts.sync_cfarf import run_sync_cfarf
 from scripts.sync_issuers import run_sync_issuers
 from scripts.sync_market import run_sync_market
 from scripts.sync_ois import DEFAULT_LIMIT as DEFAULT_OIS_LIMIT
@@ -141,7 +147,7 @@ async def collect_db_stats(settings: Settings) -> DbStats:
                 await session.scalar(
                     select(func.count())
                     .select_from(RawDocument)
-                    .where(RawDocument.content_type == "application/pdf")
+                    .where(RawDocument.content_type.in_((PDF_CONTENT_TYPE, DOCX_CONTENT_TYPE)))
                 )
                 or 0
             )
@@ -218,6 +224,23 @@ def _extract_ois(result: object) -> tuple[bool, int, str]:
     return result.ok, written, detail
 
 
+def _extract_cfarf(result: object) -> tuple[bool, int, str]:
+    from scripts.sync_cfarf import CfarfSyncReport
+
+    assert isinstance(result, CfarfSyncReport)
+    if not result.ok:
+        errors = [step.error_message for step in result.steps if not step.ok and step.error_message]
+        detail = errors[0][:300] if errors else "сверка цфа.рф завершилась с ошибкой"
+        return False, 0, detail
+    total = len(result.snapshot.records) if result.snapshot is not None else 0
+    detail = (
+        f"записей {total}, новых {result.backfilled}, док. +{result.pdfs_downloaded} "
+        f"(переисп. {result.docs_reused}), пропущено {result.skipped_total}, "
+        f"ошибок {result.pdfs_errors}"
+    )
+    return True, result.backfilled + result.pdfs_downloaded, detail
+
+
 def _extract_upcoming(result: object) -> tuple[bool, int, str]:
     assert isinstance(result, SyncUpcomingReport)
     detail = (
@@ -288,19 +311,25 @@ async def run_sync_all(
     ois_limit: int = DEFAULT_OIS_LIMIT,
     gpb_limit: int = DEFAULT_GPB_LIMIT,
     full_gpb: bool = False,
+    cfarf_pdf_limit: int | None = DEFAULT_CFARF_PDF_LIMIT,
     skip: Sequence[str] = (),
 ) -> SyncAllReport:
-    """Полное обновление базы: 17 ОИС, радар, PDF, ГИР БО, рейтинги, рынок, риски.
+    """Полное обновление базы: 17 ОИС, цфа.рф, радар, PDF, ГИР БО, рейтинги, рынок, риски.
 
     :param ois_limit: лимит свежих выпусков для площадок ОИС (``0`` — без лимита).
     :param gpb_limit: лимит `.7z`-документов Газпромбанка за прогон.
     :param full_gpb: снять защитный предел Газпромбанка (все ~1007 архивов).
-    :param skip: имена этапов, которые нужно пропустить (например ``("market",)``).
+    :param cfarf_pdf_limit: лимит сетевых попыток загрузки документов `цфа.рф`
+        (``0`` или ``None`` — без лимита).
+    :param skip: имена этапов, которые нужно пропустить (например ``("cfarf", "market")``).
     """
     app_settings = settings or get_settings()
     configure_logging(app_settings)
     skip_set = frozenset(part.strip() for part in skip if part.strip())
     effective_gpb_limit = FULL_CATALOG_LIMIT if full_gpb else max(0, gpb_limit)
+    effective_cfarf_limit = (
+        None if (cfarf_pdf_limit is None or cfarf_pdf_limit <= 0) else int(cfarf_pdf_limit)
+    )
     before = await collect_db_stats(app_settings)
     ois_limits = {"gazprombank": effective_gpb_limit}
 
@@ -314,6 +343,19 @@ async def run_sync_all(
                 limits=ois_limits,
             ),
             _extract_ois,
+            skip=skip_set,
+        )
+    )
+    stages.append(
+        await _run_stage(
+            "cfarf",
+            lambda: run_sync_cfarf(
+                settings=app_settings,
+                dry_run=False,
+                backfill=True,
+                limit_pdfs=effective_cfarf_limit,
+            ),
+            _extract_cfarf,
             skip=skip_set,
         )
     )
@@ -403,20 +445,31 @@ def main() -> None:
         help="Скачать все `.7z` Газпромбанка (~4.5 ГБ) — только осознанно",
     )
     parser.add_argument(
+        "--cfarf-pdf-limit",
+        type=int,
+        default=DEFAULT_CFARF_PDF_LIMIT,
+        help=(
+            "Лимит сетевых попыток загрузки документов цфа.рф за прогон "
+            f"(0 — без лимита, по умолчанию {DEFAULT_CFARF_PDF_LIMIT})"
+        ),
+    )
+    parser.add_argument(
         "--skip",
         default="",
         help=(
-            "Этапы через запятую для пропуска: ois, upcoming, pdf_extraction, girbo, "
+            "Этапы через запятую для пропуска: ois, cfarf, upcoming, pdf_extraction, girbo, "
             "ratings, market, recompute"
         ),
     )
     args = parser.parse_args()
     skip = tuple(part.strip() for part in str(args.skip).split(",") if part.strip())
+    cfarf_limit = None if args.cfarf_pdf_limit <= 0 else int(args.cfarf_pdf_limit)
     report = asyncio.run(
         run_sync_all(
             ois_limit=max(0, args.ois_limit),
             gpb_limit=max(0, args.gpb_limit),
             full_gpb=bool(args.full_gpb),
+            cfarf_pdf_limit=cfarf_limit,
             skip=skip,
         )
     )
