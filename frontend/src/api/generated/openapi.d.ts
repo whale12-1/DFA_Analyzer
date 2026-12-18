@@ -452,6 +452,18 @@ export interface components {
             detail: string;
         };
         /**
+         * DocumentUnavailableReason
+         * @description Терминальная причина, по которой текст «Решения о выпуске» недоступен.
+         *
+         *     ``NULL`` в ``dfa_issues.document_unavailable_reason`` означает, что документ
+         *     уже скачан либо ещё не проверялся. Непустое значение фиксирует объективную
+         *     причину недоступности (синхронизировано с ``SkipReason`` в ``cfarf_links``),
+         *     чтобы повторные прогоны не тратили HTTP-бюджет, а отчёты и UI не маскировали
+         *     недоступный документ под ошибку парсера.
+         * @enum {string}
+         */
+        DocumentUnavailableReason: "empty_url" | "expired_atomyze_stream" | "cfarf_flipbook" | "unsupported_extension" | "sber_unavailable" | "tokeon_no_pdf" | "empty_archive" | "html_response" | "not_a_document" | "scanned_document" | "legacy_doc_format";
+        /**
          * DossierAuditItem
          * @description Сохранённый ИИ-аудит отчётности эмитента.
          */
@@ -835,6 +847,15 @@ export interface components {
             checked_at: string;
         };
         /**
+         * InstrumentKind
+         * @description Тип инструмента ЦФА по экономической природе.
+         *
+         *     Отделяет стандартные долговые ЦФА (для которых считаются XIRR и спреды) от
+         *     нестандартных/недолговых бумаг, где доходность к погашению не определена.
+         * @enum {string}
+         */
+        InstrumentKind: "debt" | "structured" | "commodity_hybrid" | "equity_like" | "amortizing" | "charity_or_non_debt";
+        /**
          * IssueCardResponse
          * @description Полная карточка выпуска ЦФА: параметры, метрики, график и оговорки.
          */
@@ -890,6 +911,10 @@ export interface components {
             has_collateral: boolean | null;
             validation_status: components["schemas"]["ValidationStatus"];
             extraction_status: components["schemas"]["ExtractionStatus"];
+            /** @description Причина недоступности текста «Решения о выпуске» (empty_url, sber_unavailable, empty_archive, scanned_document и др.) */
+            document_unavailable_reason?: components["schemas"]["DocumentUnavailableReason"] | null;
+            /** @description Экономический тип инструмента ЦФА (debt, structured, commodity_hybrid, equity_like, amortizing, charity_or_non_debt) */
+            instrument_kind?: components["schemas"]["InstrumentKind"] | null;
             /** Extraction Notes */
             extraction_notes?: components["schemas"]["ExtractionNoteItem"][];
             /** Legal Terms */
@@ -1054,6 +1079,10 @@ export interface components {
             validation_status: components["schemas"]["ValidationStatus"];
             /** @description Полнота данных: complete / needs_extraction / needs_review / failed */
             extraction_status: components["schemas"]["ExtractionStatus"];
+            /** @description Причина недоступности текста «Решения о выпуске» (empty_url, sber_unavailable, empty_archive, scanned_document и др.); null — документ доступен или ещё не проверялся */
+            document_unavailable_reason?: components["schemas"]["DocumentUnavailableReason"] | null;
+            /** @description Экономический тип инструмента ЦФА (debt, structured, commodity_hybrid, equity_like, amortizing, charity_or_non_debt); null — не классифицирован */
+            instrument_kind?: components["schemas"]["InstrumentKind"] | null;
             /**
              * Is Demo
              * @description Демонстрационные данные seed
@@ -1120,6 +1149,13 @@ export interface components {
              * @description G-spread ЦФА к кривой ОФЗ, базисные пункты
              */
             spread_to_ofz_bps?: string | null;
+            /**
+             * Ofz Curve Clamped
+             * @description true — срок выпуска вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный (не точный)
+             */
+            ofz_curve_clamped?: boolean | null;
+            /** @description Причина, по которой метрики не рассчитаны/неполны: non_debt_instrument, document_unavailable, needs_extraction, needs_review, failed, incomplete_data, calculation_error, matured, missing_ofz_curve, missing_benchmark; null — метрики полные */
+            metrics_skip_reason?: components["schemas"]["MetricsSkipReason"] | null;
             /** @description Класс премии для подсветки в UI */
             premium_class?: components["schemas"]["PremiumClass"] | null;
         };
@@ -1175,6 +1211,8 @@ export interface components {
              * @description Ключевая ставка ЦБ, применённая к флоатеру, %
              */
             cbr_key_rate_used?: string | null;
+            /** @description Источник ключевой ставки флоатера: cbr — ставка ЦБ, assumed — допущение выпуска, missing — ставки нет */
+            key_rate_source?: components["schemas"]["KeyRateSource"] | null;
             /**
              * Benchmark Secid
              * @description Облигация-бенчмарк MOEX
@@ -1200,6 +1238,23 @@ export interface components {
              * @description G-spread к ОФЗ, б.п.
              */
             spread_to_ofz_bps?: string | null;
+            /**
+             * Ofz Curve Clamped
+             * @description true — срок выпуска вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный
+             */
+            ofz_curve_clamped?: boolean | null;
+            /**
+             * Ofz Curve Date
+             * @description Дата кривой ОФЗ, по которой посчитан G-spread
+             */
+            ofz_curve_date?: string | null;
+            /**
+             * Rates As Of
+             * @description Дата, на которую сопоставлены рыночные ориентиры: as_of расчёта или дата размещения для ещё не размещённого выпуска
+             */
+            rates_as_of?: string | null;
+            /** @description Причина отсутствия/неполноты метрик (needs_extraction, needs_review, incomplete_data, matured, missing_ofz_curve, missing_benchmark и др.) */
+            metrics_skip_reason?: components["schemas"]["MetricsSkipReason"] | null;
             premium_class?: components["schemas"]["PremiumClass"] | null;
             /**
              * Computed At
@@ -1788,6 +1843,11 @@ export interface components {
              */
             moex_bond_count?: number | null;
             /**
+             * Moex Bond Gspread Clamped
+             * @description true — срок бумаги вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный
+             */
+            moex_bond_gspread_clamped?: boolean | null;
+            /**
              * Moex Bond Updated At
              * @description Момент расчёта рыночного G-spread (UTC)
              */
@@ -2141,6 +2201,16 @@ export interface components {
             fetched_at?: string | null;
         };
         /**
+         * KeyRateSource
+         * @description Источник ключевой ставки, применённой к купонам флоатера.
+         *
+         *     ``cbr`` — живая ставка ЦБ РФ (`cbr_key_rates`); ``assumed`` — допущение
+         *     выпуска (`dfa_issues.assumed_key_rate`, график из PDF); ``missing`` — ставки
+         *     нет, купоны не пересчитывались (использован сохранённый график как есть).
+         * @enum {string}
+         */
+        KeyRateSource: "cbr" | "assumed" | "missing";
+        /**
          * LegalClauseItem
          * @description Юридическая оговорка из PDF «Решение о выпуске» (с цитатой).
          */
@@ -2268,6 +2338,19 @@ export interface components {
              */
             generated_at: string;
         };
+        /**
+         * MetricsSkipReason
+         * @description Причина, по которой материализованные метрики выпуска не рассчитаны.
+         *
+         *     ``needs_extraction`` / ``needs_review`` / ``failed`` — статус полноты данных
+         *     выпуска; ``incomplete_data`` — не хватает параметров/графика выплат;
+         *     ``calculation_error`` — доменная ошибка расчёта (битая запись не роняет
+         *     пересчёт рынка); ``matured`` — выпуск погашен, рыночные спреды на текущую
+         *     дату не считаются (XIRR остаётся историческим); ``missing_ofz_curve`` — нет
+         *     кривой ОФЗ; ``missing_benchmark`` — нет валидного торгуемого бенчмарка MOEX.
+         * @enum {string}
+         */
+        MetricsSkipReason: "needs_extraction" | "needs_review" | "failed" | "document_unavailable" | "non_debt_instrument" | "incomplete_data" | "calculation_error" | "matured" | "missing_ofz_curve" | "missing_benchmark";
         /**
          * MoexBondItem
          * @description Облигация эмитента на Мосбирже — эталон доходности.

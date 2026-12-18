@@ -8,6 +8,7 @@
  * `≥ 1000` — стресс. Отсутствие данных (`null`) — аккуратный прочерк, не ноль.
  */
 
+import { OfzClampedBadge } from "@/components/badges";
 import type { DossierFactItem } from "@/lib/api";
 import { formatBpsValue, formatDateTime, toNumber } from "@/lib/format";
 
@@ -45,11 +46,13 @@ export function gspreadTone(value: string | null | undefined): Tone {
 export function MoexGspreadPanel({
   gspreadBps,
   bondCount,
+  clamped,
   updatedAt,
   facts,
 }: {
   gspreadBps: string | null | undefined;
   bondCount: number | null | undefined;
+  clamped?: boolean | null;
   updatedAt: string | null | undefined;
   /** Наблюдаемые факты досье: выбросы спреда и низколиквидные бумаги. */
   facts?: DossierFactItem[];
@@ -77,7 +80,10 @@ export function MoexGspreadPanel({
 
       <div className={`flex flex-wrap items-end justify-between gap-3 rounded-md border p-3 ${TONE_BOX[tone]}`}>
         <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted">G-spread к кривой ОФЗ</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-muted">G-spread к кривой ОФЗ</span>
+            <OfzClampedBadge clamped={clamped} />
+          </div>
           <span className={`tabular text-2xl font-semibold ${TONE_VALUE[tone]}`}>
             {formatBpsValue(gspreadBps)}
           </span>

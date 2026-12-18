@@ -87,6 +87,57 @@ function FactorItem({ factor, muted = false }: { factor: RiskFactor; muted?: boo
   );
 }
 
+/** Коды ожидаемого нераскрытия в ГИР БО (банки/SPV): спокойный нейтральный статус. */
+const EXPECTED_NON_DISCLOSURE_CODES = new Set<string>([
+  "financials_not_disclosed_bank",
+  "financials_not_applicable_bank",
+  "financials_not_disclosed_spv",
+]);
+
+/** Коды пробелов данных, на которые стоит обратить внимание (янтарный статус). */
+const DATA_GAP_WARNING_CODES = new Set<string>([
+  "data_gap",
+  "financials_missing",
+  "financials_not_disclosed_public",
+  "credit_rating_missing",
+]);
+
+interface DataCompletenessIndicator {
+  label: string;
+  title: string;
+  tone: "neutral" | "warning";
+}
+
+/**
+ * Компактный презентационный индикатор полноты данных строго по кодам факторов,
+ * пришедших из API (`risk_factors`). Не пересчитывает риск-скоринг.
+ */
+function dataCompletenessFromFactors(factors: RiskFactor[]): DataCompletenessIndicator | null {
+  const warningGaps = factors.filter(
+    (factor) => factor.code && DATA_GAP_WARNING_CODES.has(factor.code),
+  );
+  const expectedNonDisclosure = factors.filter(
+    (factor) => factor.code && EXPECTED_NON_DISCLOSURE_CODES.has(factor.code),
+  );
+  if (warningGaps.length > 0) {
+    return {
+      label: "Неполные данные",
+      title: warningGaps.map((factor) => factor.title ?? factor.text).join("; "),
+      tone: "warning",
+    };
+  }
+  if (expectedNonDisclosure.length > 0) {
+    return {
+      label: "Без ГИР БО (норма)",
+      title: expectedNonDisclosure
+        .map((factor) => factor.detail ?? factor.title ?? factor.text)
+        .join("; "),
+      tone: "neutral",
+    };
+  }
+  return null;
+}
+
 export function RiskAnalysis({
   level,
   score,
@@ -99,6 +150,7 @@ export function RiskAnalysis({
   reasons: string[];
 }) {
   const ordered = sortedFactors(factors);
+  const completeness = dataCompletenessFromFactors(ordered);
   const riskFactors = ordered.filter((factor) => {
     const severity = factor.severity ?? "info";
     return severity === "high" || severity === "medium";
@@ -123,7 +175,21 @@ export function RiskAnalysis({
             <span className="tabular">{score}/100</span>
           </p>
         </div>
-        <RiskBadge level={level} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {completeness ? (
+            <span
+              className={`inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
+                completeness.tone === "warning"
+                  ? "bg-risk-medium-bg text-risk-medium ring-risk-medium/30"
+                  : "bg-surface-muted text-muted ring-line"
+              }`}
+              title={completeness.title}
+            >
+              {completeness.label}
+            </span>
+          ) : null}
+          <RiskBadge level={level} />
+        </div>
       </div>
 
       {ordered.length === 0 ? (

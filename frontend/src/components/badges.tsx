@@ -5,7 +5,11 @@
 
 import type {
   CouponType,
+  DocumentUnavailableReason,
   ExtractionStatus,
+  InstrumentKind,
+  KeyRateSource,
+  MetricsSkipReason,
   PremiumClass,
   RatingQuality,
   RiskLevel,
@@ -18,6 +22,15 @@ import {
   RATING_QUALITY_LABELS,
   RISK_LEVEL_LABELS,
   RISK_SEVERITY_LABELS,
+  documentUnavailableReasonHint,
+  documentUnavailableReasonLabel,
+  instrumentKindHint,
+  instrumentKindLabel,
+  issuerKindLabel,
+  keyRateSourceHint,
+  keyRateSourceLabel,
+  metricsSkipReasonHint,
+  metricsSkipReasonLabel,
   oisShortLabel,
   toNumber,
 } from "@/lib/format";
@@ -304,6 +317,157 @@ export function PremiumBadge({
     >
       {sign}
       {new Intl.NumberFormat("ru-RU").format(spread)} б.п.
+    </span>
+  );
+}
+
+/** Причины пропуска метрик, требующие внимания (янтарный/warning); остальные — спокойный нейтральный тон. */
+const WARNING_METRICS_SKIP_REASONS = new Set<string>([
+  "needs_extraction",
+  "needs_review",
+  "incomplete_data",
+  "failed",
+  "calculation_error",
+]);
+
+/**
+ * Компактный бейдж причины отсутствия или неполноты метрик (`metrics_skip_reason`).
+ * Объективные причины (`matured`, `document_unavailable`, `non_debt_instrument`,
+ * `missing_ofz_curve`, `missing_benchmark`) — спокойный нейтральный тон, без красной паники.
+ */
+export function MetricsSkipBadge({
+  reason,
+}: {
+  reason: MetricsSkipReason | string | null | undefined;
+}) {
+  if (!reason) {
+    return null;
+  }
+  const isWarning = WARNING_METRICS_SKIP_REASONS.has(reason);
+  const palette = isWarning
+    ? "bg-risk-medium-bg text-risk-medium ring-risk-medium/30"
+    : "bg-surface-muted text-muted ring-line";
+  return (
+    <span
+      className={`inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${palette}`}
+      title={metricsSkipReasonHint(reason)}
+    >
+      {metricsSkipReasonLabel(reason)}
+    </span>
+  );
+}
+
+/**
+ * Спокойный нейтральный бейдж причины недоступности текста «Решения о выпуске»
+ * (`document_unavailable_reason`). Показывается всегда, когда причина заполнена —
+ * в том числе рядом со ссылкой на файл, если сам скан/файл сохранён (`has_document === true`).
+ */
+export function DocumentUnavailableBadge({
+  reason,
+}: {
+  reason: DocumentUnavailableReason | string | null | undefined;
+}) {
+  if (!reason) {
+    return null;
+  }
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-muted ring-1 ring-inset ring-line"
+      title={documentUnavailableReasonHint(reason)}
+    >
+      {documentUnavailableReasonLabel(reason)}
+    </span>
+  );
+}
+
+/** Компактный нейтральный бейдж экономического типа инструмента ЦФА (`instrument_kind`). */
+export function InstrumentKindBadge({
+  kind,
+}: {
+  kind: InstrumentKind | string | null | undefined;
+}) {
+  if (!kind) {
+    return null;
+  }
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-muted ring-1 ring-inset ring-line"
+      title={instrumentKindHint(kind)}
+    >
+      {instrumentKindLabel(kind)}
+    </span>
+  );
+}
+
+/**
+ * Янтарный индикатор приблизительного G-spread: срок бумаги вышел за диапазон
+ * теноров кривой ОФЗ, доходность взята по краю кривой (`ofz_curve_clamped` /
+ * `moex_bond_gspread_clamped`).
+ */
+export function OfzClampedBadge({
+  clamped,
+  compact = false,
+}: {
+  clamped: boolean | null | undefined;
+  compact?: boolean;
+}) {
+  if (!clamped) {
+    return null;
+  }
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] font-medium text-risk-medium ring-1 ring-inset ring-risk-medium/30"
+      title="Срок вне диапазона теноров кривой ОФЗ: доходность взята по краю кривой, G-spread приблизительный"
+    >
+      {compact ? "≈ край ОФЗ" : "Прибл. (край кривой ОФЗ)"}
+    </span>
+  );
+}
+
+/**
+ * Бейдж источника ключевой ставки для флоатера (`key_rate_source`):
+ * `cbr` — нейтральный, `assumed` / `missing` — янтарный.
+ */
+export function KeyRateSourceBadge({
+  source,
+}: {
+  source: KeyRateSource | string | null | undefined;
+}) {
+  if (!source) {
+    return null;
+  }
+  const palette =
+    source === "cbr"
+      ? "bg-surface-muted text-muted ring-line"
+      : "bg-risk-medium-bg text-risk-medium ring-risk-medium/30";
+  return (
+    <span
+      className={`inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${palette}`}
+      title={keyRateSourceHint(source)}
+    >
+      {keyRateSourceLabel(source)}
+    </span>
+  );
+}
+
+/** Спокойный нейтральный бейдж типа эмитента (`Банк` / `SPV` / `Лизинг` / `Корпоративный`). */
+export function IssuerKindBadge({
+  kind,
+  reason,
+}: {
+  kind: string | null | undefined;
+  reason?: string;
+}) {
+  if (!kind) {
+    return null;
+  }
+  const label = issuerKindLabel(kind);
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-inset ring-line"
+      title={reason ? `Тип эмитента: ${label} (${reason})` : `Тип эмитента: ${label}`}
+    >
+      {label}
     </span>
   );
 }

@@ -6,7 +6,18 @@
  * только приводят их к человекочитаемому виду для ru-RU.
  */
 
-import type { CouponType, PremiumClass, RatingQuality, RiskLevel, RiskSeverity } from "@/lib/api";
+import type {
+  CouponType,
+  DocumentUnavailableReason,
+  InstrumentKind,
+  KeyRateSource,
+  MetricsSkipReason,
+  PremiumClass,
+  RatingQuality,
+  RiskFactor,
+  RiskLevel,
+  RiskSeverity,
+} from "@/lib/api";
 
 const moneyFormatter = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 0,
@@ -282,6 +293,202 @@ export const EXTRACTION_STATUS_LABELS: Record<string, string> = {
   needs_review: "на проверке",
   failed: "ошибка разбора",
 };
+
+/**
+ * Причины отсутствия или неполноты расчёта метрик (`MetricsSkipReason` из API).
+ * Разделяются на объективные/информационные (погашен, нет документа, недолговой
+ * инструмент, нет кривой/бенчмарка) и требующие внимания (разбор/проверка/ошибка).
+ */
+export const METRICS_SKIP_REASON_LABELS: Record<MetricsSkipReason, string> = {
+  needs_extraction: "Ждёт разбора PDF",
+  needs_review: "На проверке",
+  failed: "Ошибка разбора",
+  document_unavailable: "Нет документа",
+  non_debt_instrument: "Недолговой ЦФА",
+  incomplete_data: "Неполные данные",
+  calculation_error: "Ошибка расчёта",
+  matured: "Погашен",
+  missing_ofz_curve: "Нет кривой ОФЗ",
+  missing_benchmark: "Нет бенчмарка MOEX",
+};
+
+export const METRICS_SKIP_REASON_HINTS: Record<MetricsSkipReason, string> = {
+  needs_extraction: "Параметры выпуска ещё не извлечены из «Решения о выпуске».",
+  needs_review: "Валидатор нашёл противоречия в параметрах выпуска — нужна проверка.",
+  failed: "Не удалось корректно разобрать параметры выпуска из источника.",
+  document_unavailable: "Текст «Решения о выпуске» недоступен у ОИС — расчёт доходности невозможен.",
+  non_debt_instrument: "Недолговой или структурный инструмент: классический XIRR не применим.",
+  incomplete_data: "Недостаточно параметров (даты, номинал или график выплат) для расчёта XIRR.",
+  calculation_error: "Не удалось свести денежный поток для расчёта XIRR.",
+  matured: "Выпуск уже погашен — текущая доходность к погашению не рассчитывается.",
+  missing_ofz_curve: "Кривая ОФЗ на дату расчёта отсутствует — G-spread к ОФЗ не рассчитан.",
+  missing_benchmark: "У эмитента нет сопоставимых торгуемых облигаций на Мосбирже — премия к MOEX не рассчитана.",
+};
+
+export function metricsSkipReasonLabel(reason: string | null | undefined): string {
+  if (!reason) {
+    return "—";
+  }
+  return METRICS_SKIP_REASON_LABELS[reason as MetricsSkipReason] ?? reason;
+}
+
+export function metricsSkipReasonHint(reason: string | null | undefined): string | undefined {
+  if (!reason) {
+    return undefined;
+  }
+  return METRICS_SKIP_REASON_HINTS[reason as MetricsSkipReason] ?? reason;
+}
+
+/** Причины недоступности текста «Решения о выпуске» (`DocumentUnavailableReason` из API). */
+export const DOCUMENT_UNAVAILABLE_REASON_LABELS: Record<DocumentUnavailableReason, string> = {
+  empty_url: "Нет ссылки на PDF",
+  expired_atomyze_stream: "Ссылка устарела",
+  cfarf_flipbook: "Флипбук ЦФА.РФ",
+  unsupported_extension: "Неподдерживаемый формат",
+  sber_unavailable: "Недоступен в Сбере",
+  tokeon_no_pdf: "Нет PDF в Токеоне",
+  empty_archive: "Пустой архив",
+  html_response: "Веб-страница вместо PDF",
+  not_a_document: "Файл не документ",
+  scanned_document: "Скан без текста",
+  legacy_doc_format: "Устаревший .doc",
+};
+
+export const DOCUMENT_UNAVAILABLE_REASON_HINTS: Record<DocumentUnavailableReason, string> = {
+  empty_url: "ОИС не опубликовал прямую ссылку на «Решение о выпуске».",
+  expired_atomyze_stream: "Временная ссылка на документ в Атомайз истекла.",
+  cfarf_flipbook: "Документ размещён на ЦФА.РФ в виде веб-просмотрщика без скачивания PDF.",
+  unsupported_extension: "Файл документа имеет неподдерживаемое расширение.",
+  sber_unavailable: "Документ недоступен для автоматической загрузки со стороны ОИС Сбер.",
+  tokeon_no_pdf: "Карточка выпуска в Токеоне не содержит ссылки на PDF-решение.",
+  empty_archive: "Архив с документом пуст или не содержит читаемых файлов.",
+  html_response: "По ссылке документа сервер вернул HTML-страницу вместо PDF.",
+  not_a_document: "Загруженный файл не является PDF/DOCX-документом.",
+  scanned_document: "PDF представляет собой скан без текстового слоя (требуется OCR).",
+  legacy_doc_format: "Документ опубликован в устаревшем бинарном формате .doc (Word 97–2003).",
+};
+
+export function documentUnavailableReasonLabel(reason: string | null | undefined): string {
+  if (!reason) {
+    return "—";
+  }
+  return DOCUMENT_UNAVAILABLE_REASON_LABELS[reason as DocumentUnavailableReason] ?? reason;
+}
+
+export function documentUnavailableReasonHint(reason: string | null | undefined): string | undefined {
+  if (!reason) {
+    return undefined;
+  }
+  return DOCUMENT_UNAVAILABLE_REASON_HINTS[reason as DocumentUnavailableReason] ?? reason;
+}
+
+/** Экономический тип инструмента ЦФА (`InstrumentKind` из API). */
+export const INSTRUMENT_KIND_LABELS: Record<InstrumentKind, string> = {
+  debt: "Долговой",
+  structured: "Структурный",
+  commodity_hybrid: "Товарный гибрид",
+  equity_like: "Долевой",
+  amortizing: "Амортизируемый",
+  charity_or_non_debt: "Недолговой",
+};
+
+export const INSTRUMENT_KIND_HINTS: Record<InstrumentKind, string> = {
+  debt: "Классический долговой ЦФА с фиксированным, плавающим купоном или дисконтом.",
+  structured: "Структурный ЦФА: выплаты зависят от базового актива, индекса или условия.",
+  commodity_hybrid: "Гибридный ЦФА с привязкой к товару (золото, металлы, квадратные метры и т. п.).",
+  equity_like: "Долевой или квазидолевой ЦФА с участием в прибыли или правах на акции.",
+  amortizing: "Долговой ЦФА с постепенным погашением номинала (амортизацией).",
+  charity_or_non_debt: "Недолговой или благотворительный выпуск без рыночной доходности.",
+};
+
+export function instrumentKindLabel(kind: string | null | undefined): string {
+  if (!kind) {
+    return "—";
+  }
+  return INSTRUMENT_KIND_LABELS[kind as InstrumentKind] ?? kind;
+}
+
+export function instrumentKindHint(kind: string | null | undefined): string | undefined {
+  if (!kind) {
+    return undefined;
+  }
+  return INSTRUMENT_KIND_HINTS[kind as InstrumentKind] ?? kind;
+}
+
+/** Источник ключевой ставки для расчёта флоатера (`KeyRateSource` из API). */
+export const KEY_RATE_SOURCE_LABELS: Record<KeyRateSource, string> = {
+  cbr: "ЦБ РФ",
+  assumed: "Допущение",
+  missing: "Нет ставки",
+};
+
+export const KEY_RATE_SOURCE_HINTS: Record<KeyRateSource, string> = {
+  cbr: "Использована актуальная ключевая ставка Банка России из справочника.",
+  assumed: "Использовано допущение из параметров выпуска, а не актуальная ставка ЦБ РФ.",
+  missing: "Ключевая ставка ЦБ РФ отсутствует — расчёт флоатера неполный.",
+};
+
+export function keyRateSourceLabel(source: string | null | undefined): string {
+  if (!source) {
+    return "—";
+  }
+  return KEY_RATE_SOURCE_LABELS[source as KeyRateSource] ?? source;
+}
+
+export function keyRateSourceHint(source: string | null | undefined): string | undefined {
+  if (!source) {
+    return undefined;
+  }
+  return KEY_RATE_SOURCE_HINTS[source as KeyRateSource] ?? source;
+}
+
+/** Тип эмитента, передаваемый в справочном факторе `code === "issuer_kind"`. */
+export type IssuerKind = "bank" | "spv" | "leasing" | "corporate";
+
+export const ISSUER_KIND_LABELS: Record<IssuerKind, string> = {
+  bank: "Банк",
+  spv: "SPV",
+  leasing: "Лизинг",
+  corporate: "Корпоративный",
+};
+
+export function issuerKindLabel(kind: string | null | undefined): string {
+  if (!kind) {
+    return "—";
+  }
+  return ISSUER_KIND_LABELS[kind as IssuerKind] ?? kind;
+}
+
+export interface ExtractedIssuerKind {
+  kind: string;
+  label: string;
+  reason?: string;
+}
+
+/**
+ * Извлечь тип эмитента из справочного фактора `code === "issuer_kind"`,
+ * пришедшего с backend в `IssuerCardResponse.risk_factors`.
+ */
+export function extractIssuerKind(factors: RiskFactor[] | null | undefined): ExtractedIssuerKind | null {
+  const factor = (factors ?? []).find((item) => item.code === "issuer_kind");
+  if (!factor) {
+    return null;
+  }
+  const rawKind = factor.params?.["kind"];
+  if (typeof rawKind !== "string" || !rawKind.trim()) {
+    return null;
+  }
+  const rawReason = factor.params?.["reason"];
+  const reason =
+    typeof rawReason === "string" && rawReason.trim()
+      ? rawReason.trim()
+      : (factor.detail ?? undefined);
+  return {
+    kind: rawKind,
+    label: issuerKindLabel(rawKind),
+    reason,
+  };
+}
 
 /**
  * Статусы выпуска в ОИС (`dfa_issues.status`): понятные русские подписи.

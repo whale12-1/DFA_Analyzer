@@ -1,8 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 import { AnalystReportPanel } from "@/components/analyst-report-panel";
-import { CouponBadge, ExtractionBadge, LegalFlags, MaturedBadge, RiskBadge } from "@/components/badges";
+import {
+  CouponBadge,
+  DocumentUnavailableBadge,
+  ExtractionBadge,
+  InstrumentKindBadge,
+  KeyRateSourceBadge,
+  LegalFlags,
+  MaturedBadge,
+  MetricsSkipBadge,
+  OfzClampedBadge,
+  RiskBadge,
+} from "@/components/badges";
 import { CompanyProfilePanel } from "@/components/issuer-company-profile";
 import { LegalClauses } from "@/components/legal-clauses";
 import { MarketHeader } from "@/components/market-header";
@@ -13,11 +25,15 @@ import {
   EXTRACTION_STATUS_LABELS,
   FLOW_TYPE_LABELS,
   couponDescription,
+  documentUnavailableReasonHint,
   formatDate,
   formatDateTime,
   formatMoney,
   formatMoneyCompact,
   formatPercent,
+  instrumentKindHint,
+  instrumentKindLabel,
+  metricsSkipReasonHint,
 } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -100,10 +116,23 @@ function Parameter({ label, value, hint }: { label: string; value: string; hint?
   );
 }
 
-function Metric({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Metric({
+  label,
+  value,
+  hint,
+  badge,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  badge?: ReactNode;
+}) {
   return (
     <div className="rounded-md border border-line p-3">
-      <div className="text-xs text-muted">{label}</div>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="text-xs text-muted">{label}</div>
+        {badge}
+      </div>
       <div className="tabular text-lg font-semibold text-foreground">{value}</div>
       {hint ? <div className="text-xs text-muted">{hint}</div> : null}
     </div>
@@ -169,6 +198,7 @@ export default async function IssuePage({ params }: PageProps) {
             <div className="flex flex-wrap items-center gap-1">
               {issue.risk_level ? <RiskBadge level={issue.risk_level} /> : null}
               {issue.coupon_type ? <CouponBadge type={issue.coupon_type} /> : null}
+              <InstrumentKindBadge kind={issue.instrument_kind} />
               <ExtractionBadge status={issue.extraction_status} />
               {issue.is_matured ? <MaturedBadge /> : null}
               <LegalFlags
@@ -179,19 +209,27 @@ export default async function IssuePage({ params }: PageProps) {
             </div>
           </div>
           <div className="flex flex-col items-end gap-1 text-sm">
-            {documentUrl ? (
-              <a
-                href={documentUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded border border-line px-2 py-1 font-semibold text-accent transition-colors hover:border-accent hover:bg-surface-muted"
-                title="Открыть PDF «Решение о выпуске»"
-              >
-                Решение о выпуске (PDF)
-              </a>
-            ) : (
-              <span className="text-xs text-muted">PDF решения не сохранён</span>
-            )}
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {documentUrl ? (
+                <a
+                  href={documentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded border border-line px-2 py-1 font-semibold text-accent transition-colors hover:border-accent hover:bg-surface-muted"
+                  title="Открыть PDF «Решение о выпуске»"
+                >
+                  Решение о выпуске (PDF)
+                </a>
+              ) : !issue.document_unavailable_reason ? (
+                <span className="text-xs text-muted">PDF решения не сохранён</span>
+              ) : null}
+              <DocumentUnavailableBadge reason={issue.document_unavailable_reason} />
+            </div>
+            {issue.document_unavailable_reason ? (
+              <span className="max-w-xs text-right text-[11px] text-muted">
+                {documentUnavailableReasonHint(issue.document_unavailable_reason)}
+              </span>
+            ) : null}
             {issue.source_url ? (
               <a
                 href={issue.source_url}
@@ -228,61 +266,94 @@ export default async function IssuePage({ params }: PageProps) {
       ) : null}
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-          Доходность и сравнение с бенчмарками
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
+            Доходность и сравнение с бенчмарками
+          </h2>
+          {metrics?.metrics_skip_reason ? (
+            <MetricsSkipBadge reason={metrics.metrics_skip_reason} />
+          ) : null}
+        </div>
         {metrics ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Metric
-              label="XIRR до НДФЛ"
-              value={formatPercent(metrics.gross_xirr)}
-              hint={
-                metrics.days_to_maturity !== null && metrics.days_to_maturity !== undefined
-                  ? `${metrics.days_to_maturity} дн. до погашения`
-                  : undefined
-              }
-            />
-            <Metric label="XIRR после НДФЛ 13%" value={formatPercent(metrics.net_xirr_13)} />
-            <Metric label="XIRR после НДФЛ 15%" value={formatPercent(metrics.net_xirr_15)} />
-            <Metric
-              label="Спред к ОФЗ (G-spread)"
-              value={
-                metrics.spread_to_ofz_bps === null || metrics.spread_to_ofz_bps === undefined
-                  ? "нет кривой"
-                  : `${metrics.spread_to_ofz_bps} б.п.`
-              }
-              hint={
-                metrics.ofz_benchmark_ytm
-                  ? `ОФЗ сопоставимого срока: ${formatPercent(metrics.ofz_benchmark_ytm)}`
-                  : undefined
-              }
-            />
-            <Metric
-              label="Премия к облигации MOEX"
-              value={
-                metrics.spread_to_moex_bps === null || metrics.spread_to_moex_bps === undefined
-                  ? "нет бенчмарка"
-                  : `${metrics.spread_to_moex_bps} б.п.`
-              }
-              hint={
-                metrics.benchmark_secid
-                  ? `${metrics.benchmark_secid} · YTM ${formatPercent(metrics.benchmark_ytm)}`
-                  : "у эмитента нет торгуемых облигаций"
-              }
-            />
-            <Metric
-              label="Ключевая ставка в расчёте"
-              value={
-                metrics.cbr_key_rate_used ? formatPercent(metrics.cbr_key_rate_used) : "не флоатер"
-              }
-              hint={metrics.computed_at ? `расчёт ${formatDateTime(metrics.computed_at)}` : undefined}
-            />
-          </div>
+          <>
+            {metrics.metrics_skip_reason ? (
+              <div className="rounded-md border border-line bg-surface-muted/50 px-3 py-2 text-xs text-muted">
+                {metricsSkipReasonHint(metrics.metrics_skip_reason)}
+              </div>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Metric
+                label="XIRR до НДФЛ"
+                value={formatPercent(metrics.gross_xirr)}
+                hint={
+                  metrics.days_to_maturity !== null && metrics.days_to_maturity !== undefined
+                    ? `${metrics.days_to_maturity} дн. до погашения`
+                    : undefined
+                }
+              />
+              <Metric label="XIRR после НДФЛ 13%" value={formatPercent(metrics.net_xirr_13)} />
+              <Metric label="XIRR после НДФЛ 15%" value={formatPercent(metrics.net_xirr_15)} />
+              <Metric
+                label="Спред к ОФЗ (G-spread)"
+                badge={<OfzClampedBadge clamped={metrics.ofz_curve_clamped} />}
+                value={
+                  metrics.spread_to_ofz_bps === null || metrics.spread_to_ofz_bps === undefined
+                    ? "нет кривой"
+                    : `${metrics.spread_to_ofz_bps} б.п.`
+                }
+                hint={
+                  metrics.ofz_benchmark_ytm
+                    ? `ОФЗ сопоставимого срока: ${formatPercent(metrics.ofz_benchmark_ytm)}${
+                        metrics.ofz_curve_date ? ` · на ${formatDate(metrics.ofz_curve_date)}` : ""
+                      }`
+                    : undefined
+                }
+              />
+              <Metric
+                label="Премия к облигации MOEX"
+                value={
+                  metrics.spread_to_moex_bps === null || metrics.spread_to_moex_bps === undefined
+                    ? "нет бенчмарка"
+                    : `${metrics.spread_to_moex_bps} б.п.`
+                }
+                hint={
+                  metrics.benchmark_secid
+                    ? `${metrics.benchmark_secid} · YTM ${formatPercent(metrics.benchmark_ytm)}`
+                    : "у эмитента нет торгуемых облигаций"
+                }
+              />
+              <Metric
+                label="Ключевая ставка в расчёте"
+                badge={<KeyRateSourceBadge source={metrics.key_rate_source} />}
+                value={
+                  metrics.cbr_key_rate_used ? formatPercent(metrics.cbr_key_rate_used) : "не флоатер"
+                }
+                hint={
+                  [
+                    metrics.rates_as_of ? `ставки на ${formatDate(metrics.rates_as_of)}` : null,
+                    metrics.computed_at ? `расчёт ${formatDateTime(metrics.computed_at)}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
+                }
+              />
+            </div>
+          </>
         ) : (
-          <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
-            Метрики не рассчитаны: параметров выпуска недостаточно (статус «
-            {EXTRACTION_STATUS_LABELS[issue.extraction_status] ?? issue.extraction_status}»).
-          </p>
+          <div className="flex flex-col gap-1.5 rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>
+                Метрики не рассчитаны (статус «
+                {EXTRACTION_STATUS_LABELS[issue.extraction_status] ?? issue.extraction_status}»).
+              </span>
+              <DocumentUnavailableBadge reason={issue.document_unavailable_reason} />
+            </div>
+            {issue.document_unavailable_reason ? (
+              <span className="text-xs">
+                {documentUnavailableReasonHint(issue.document_unavailable_reason)}
+              </span>
+            ) : null}
+          </div>
         )}
       </section>
 
@@ -308,6 +379,11 @@ export default async function IssuePage({ params }: PageProps) {
           <Parameter
             label="Круг инвесторов"
             value={issue.is_qualified_only ? "только квалифицированные" : "доступен неквалам"}
+          />
+          <Parameter
+            label="Тип инструмента"
+            value={instrumentKindLabel(issue.instrument_kind)}
+            hint={instrumentKindHint(issue.instrument_kind)}
           />
           <Parameter
             label="Тип данных"

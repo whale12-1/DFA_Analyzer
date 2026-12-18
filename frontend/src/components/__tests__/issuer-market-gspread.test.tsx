@@ -62,4 +62,16 @@ describe("MoexGspreadPanel: рыночный G-spread", () => {
     expect(screen.getByText(/малоликвидная бумага:/i)).toBeInTheDocument();
     expect(screen.getByText(/SYS02: низкая ликвидность/i)).toBeInTheDocument();
   });
+
+  it("показывает янтарный бейдж при moex_bond_gspread_clamped=true", () => {
+    render(
+      <MoexGspreadPanel
+        gspreadBps="420"
+        bondCount={2}
+        clamped={true}
+        updatedAt="2026-12-13T10:00:00Z"
+      />,
+    );
+    expect(screen.getByText("Прибл. (край кривой ОФЗ)")).toBeInTheDocument();
+  });
 });

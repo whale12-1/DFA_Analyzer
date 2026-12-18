@@ -56,4 +56,32 @@ describe("RiskAnalysis: прозрачные параметры и раздел�
     expect(screen.getByText(/Средних и высоких факторов риска нет/i)).toBeInTheDocument();
     expect(screen.getByText(/Справочные наблюдения \(1\)/)).toBeInTheDocument();
   });
+
+  it("для банка без ГИР БО показывает спокойный нейтральный индикатор без красной паники", () => {
+    const bankNonDisclosure: RiskFactor = {
+      text: "Банк не раскрывает БФО в ГИР БО",
+      code: "financials_not_disclosed_bank",
+      severity: "info",
+      title: "Отчётность банка не публикуется в ГИР БО",
+      detail: "Кредитные организации отчитываются в ЦБ РФ, а не в ГИР БО ФНС",
+    };
+    render(<RiskAnalysis level="low" score={0} factors={[bankNonDisclosure]} reasons={[]} />);
+
+    const badge = screen.getByText("Без ГИР БО (норма)");
+    expect(badge.className).toContain("bg-surface-muted");
+  });
+
+  it("при financials_missing показывает янтарный индикатор неполных данных", () => {
+    const missingFin: RiskFactor = {
+      text: "Отчётность ГИР БО отсутствует",
+      code: "financials_missing",
+      severity: "info",
+      title: "Нет отчётности в ГИР БО",
+      detail: "Финансовые показатели за последние годы не найдены",
+    };
+    render(<RiskAnalysis level="low" score={0} factors={[missingFin]} reasons={[]} />);
+
+    const badge = screen.getByText("Неполные данные");
+    expect(badge.className).toContain("bg-risk-medium-bg");
+  });
 });

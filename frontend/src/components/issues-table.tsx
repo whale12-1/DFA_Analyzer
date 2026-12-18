@@ -15,9 +15,13 @@ import { useState } from "react";
 import {
   CouponBadge,
   DemoBadge,
+  DocumentUnavailableBadge,
   ExtractionBadge,
+  InstrumentKindBadge,
   LegalFlags,
   MaturedBadge,
+  MetricsSkipBadge,
+  OfzClampedBadge,
   OisBadge,
   PremiumBadge,
   RatingBadge,
@@ -107,6 +111,9 @@ const columns = [
           <span className="text-xs text-muted" title={issue.title}>
             <span className="flex flex-wrap items-center gap-1">
               <OisBadge name={issue.ois_name} />
+              {issue.instrument_kind && issue.instrument_kind !== "debt" ? (
+                <InstrumentKindBadge kind={issue.instrument_kind} />
+              ) : null}
               <span className="min-w-0">{issue.title}</span>
             </span>
           </span>
@@ -153,14 +160,28 @@ const columns = [
     sortingFn: numericSort,
     cell: (info) => {
       const issue = info.row.original;
+      const hasYield = issue.yield_net_percent != null || issue.yield_gross_percent != null;
+      const showSkipBadge =
+        Boolean(issue.metrics_skip_reason) &&
+        (!hasYield ||
+          (issue.metrics_skip_reason !== "missing_benchmark" &&
+            issue.metrics_skip_reason !== "missing_ofz_curve"));
       return (
         <div className="flex flex-col items-end gap-0.5">
           <span className="tabular font-semibold text-foreground">
             {formatPercent(issue.yield_net_percent)}
           </span>
-          <span className="tabular text-xs text-muted">
-            до налога {formatPercent(issue.yield_gross_percent)}
-          </span>
+          {hasYield ? (
+            <span className="tabular text-xs text-muted">
+              до налога {formatPercent(issue.yield_gross_percent)}
+            </span>
+          ) : null}
+          {showSkipBadge ? <MetricsSkipBadge reason={issue.metrics_skip_reason} /> : null}
+          {!hasYield && !showSkipBadge ? (
+            <span className="tabular text-xs text-muted">
+              до налога {formatPercent(issue.yield_gross_percent)}
+            </span>
+          ) : null}
         </div>
       );
     },
@@ -193,9 +214,12 @@ const columns = [
           <span className="tabular text-sm font-semibold text-foreground">
             {spread === null ? "нет кривой" : `${spread > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU").format(spread)} б.п.`}
           </span>
-          <span className="text-xs text-muted">
-            ОФЗ {formatPercent(issue.ofz_benchmark_ytm)}
-          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-xs text-muted">
+              ОФЗ {formatPercent(issue.ofz_benchmark_ytm)}
+            </span>
+            <OfzClampedBadge clamped={issue.ofz_curve_clamped} compact />
+          </div>
         </div>
       );
     },
@@ -232,19 +256,22 @@ const columns = [
       const issue = info.row.original;
       return (
         <div className="flex flex-col items-start gap-1 text-xs">
-          {issue.has_document ? (
-            <a
-              href={issueDocumentUrl(issue.id)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded border border-line px-1.5 py-0.5 font-semibold text-accent transition-colors hover:border-accent hover:bg-surface-muted"
-              title="Открыть PDF «Решение о выпуске»"
-            >
-              PDF
-            </a>
-          ) : (
-            <span className="text-muted">нет PDF</span>
-          )}
+          <div className="flex flex-wrap items-center gap-1">
+            {issue.has_document ? (
+              <a
+                href={issueDocumentUrl(issue.id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded border border-line px-1.5 py-0.5 font-semibold text-accent transition-colors hover:border-accent hover:bg-surface-muted"
+                title="Открыть PDF «Решение о выпуске»"
+              >
+                PDF
+              </a>
+            ) : !issue.document_unavailable_reason ? (
+              <span className="text-muted">нет PDF</span>
+            ) : null}
+            <DocumentUnavailableBadge reason={issue.document_unavailable_reason} />
+          </div>
           {issue.source_url ? (
             <a
               href={issue.source_url}

@@ -16,6 +16,7 @@ import {
   formatDate,
   formatMoneyCompact,
   formatPercent,
+  issuerKindLabel,
 } from "@/lib/format";
 
 export interface FactorParamChip {
@@ -55,6 +56,8 @@ const PARAM_LABELS: Record<string, string> = {
   metric: "метрика",
   current_placement_date: "размещение",
   previous_maturity_date: "погашение",
+  kind: "тип эмитента",
+  reason: "основание",
 };
 
 /** Число из значения параметра (строка Decimal или number), иначе `null`. */
@@ -98,6 +101,9 @@ function formatParamValue(key: string, raw: unknown): string | null {
   if (key === "risk_level") {
     const text = String(raw);
     return RISK_LEVEL_LABELS[text as RiskLevel] ?? text;
+  }
+  if (key === "kind") {
+    return issuerKindLabel(String(raw));
   }
   if (key === "window_start" || key.endsWith("_date")) {
     return formatDate(String(raw));

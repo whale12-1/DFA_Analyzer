@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { RatingBadge, RiskBadge } from "@/components/badges";
+import { IssuerKindBadge, RatingBadge, RiskBadge } from "@/components/badges";
 import { IssuesTable } from "@/components/issues-table";
 import { IssuerAuditPanel } from "@/components/issuer-audit-panel";
 import { CompanyProfilePanel } from "@/components/issuer-company-profile";
@@ -15,6 +15,7 @@ import { fetchIssuer, fetchIssuerDossier, type DossierFactItem, type IssuerCardR
 import {
   LIQUIDITY_LABELS,
   RISK_LEVEL_LABELS,
+  extractIssuerKind,
   financialSourceLabel,
   formatDate,
   formatDateTime,
@@ -103,6 +104,7 @@ export default async function IssuerPage({ params }: PageProps) {
 
   const latestFinancials = issuer.financials.at(0);
   const riskFactors = issuer.risk_factors ?? [];
+  const issuerKind = extractIssuerKind(riskFactors);
   const riskReasons = issuer.risk_reasons ?? issuer.risk_assessment.reasons;
   const ratings = issuer.ratings ?? [];
   const outlierSecids = factSecids(dossier?.facts, "moex_bond_spread_outlier");
@@ -137,6 +139,9 @@ export default async function IssuerPage({ params }: PageProps) {
           </div>
           <div className="flex flex-col items-end gap-1">
             <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {issuerKind ? (
+                <IssuerKindBadge kind={issuerKind.kind} reason={issuerKind.reason} />
+              ) : null}
               <RiskBadge level={issuer.risk_level} />
               {issuer.best_rating ? (
                 <RatingBadge
@@ -178,6 +183,7 @@ export default async function IssuerPage({ params }: PageProps) {
       <MoexGspreadPanel
         gspreadBps={issuer.moex_bond_gspread_bps}
         bondCount={issuer.moex_bond_count}
+        clamped={issuer.moex_bond_gspread_clamped}
         updatedAt={issuer.moex_bond_updated_at}
         facts={dossier?.facts}
       />
