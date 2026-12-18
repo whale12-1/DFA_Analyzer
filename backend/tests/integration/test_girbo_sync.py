@@ -15,7 +15,15 @@ from core.time import now_utc
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
 from db.models.raw import RawDocument
-from ingestion.girbo import GIRBO_SOURCE, parse_bfo_reports, sync_girbo, upsert_issuer_financials
+from domain.issuer_kind import IssuerKind
+from ingestion.girbo import (
+    GIRBO_SOURCE,
+    GirboGapReason,
+    load_issuer_financials,
+    parse_bfo_reports,
+    sync_girbo,
+    upsert_issuer_financials,
+)
 from ingestion.http import HttpSettings, MarketHttpClient
 from ingestion.raw import SOURCE_GIRBO_BFO, SOURCE_GIRBO_SEARCH
 from tests.integration.conftest import DbFactory
@@ -186,3 +194,96 @@ async def test_sync_girbo_isolates_failures_per_issuer(
     assert len(report.failures) == 1
     assert "9704168849" in report.failures[0]
     assert await _issuer_financials_count(db_session, STG_INN) == 0
+
+
+async def test_load_issuer_financials_prioritizes_issuers_without_financials(
+    db_session: AsyncSession, factory: DbFactory, tmp_path: Path
+) -> None:
+    """``limit`` добирает пробелы: первым берётся эмитент без БФО, а не первый по ИНН."""
+    storage = LocalFileStorage(tmp_path)
+    # ИНН банка «меньше» по алфавиту, но отчётность у него уже есть.
+    bank = await factory.issuer(db_session, inn="7702045051", name="ПАО «МТС-Банк»")
+    await factory.financial(db_session, bank, year=2025)
+    # У СТГ отчётности нет — при limit=1 обрабатываться должен именно он.
+    await factory.issuer(db_session, inn=STG_INN, name="ПАО «СмартТехГрупп»")
+    await db_session.flush()
+
+    client = StubGirboClient()
+    try:
+        result = await load_issuer_financials(
+            db_session,
+            storage,
+            client=client,
+            limit=1,
+            request_pause_seconds=0.0,
+        )
+    finally:
+        await client.aclose()
+
+    assert result.issuers_checked == 1
+    assert [item.inn for item in result.loaded] == [STG_INN]
+    assert result.failures == ()
+    assert result.gaps == ()
+
+
+async def test_girbo_gaps_separate_bank_from_not_found(
+    db_session: AsyncSession, factory: DbFactory, tmp_path: Path
+) -> None:
+    """Банк (не сдаёт БФО в ГИР БО) и «просто не найдено» — разные причины."""
+    storage = LocalFileStorage(tmp_path)
+    await factory.issuer(db_session, inn="7702045051", name="ПАО «МТС-Банк»")
+    await factory.issuer(
+        db_session,
+        inn="7812016906",
+        name='"СОВКОМБАНК СТРАХОВАНИЕ" (АО)',
+        short_name="Совкомбанк Страхование",
+    )
+    await db_session.flush()
+
+    client = StubGirboClient()
+    try:
+        result = await load_issuer_financials(
+            db_session, storage, client=client, request_pause_seconds=0.0
+        )
+    finally:
+        await client.aclose()
+
+    assert result.issuers_checked == 2
+    assert result.failures == ()
+    assert result.loaded == ()
+    assert {gap.inn: gap.reason for gap in result.gaps} == {
+        "7702045051": GirboGapReason.NOT_DISCLOSED_BY_KIND,
+        "7812016906": GirboGapReason.NOT_IN_GIRBO,
+    }
+    assert {gap.inn: gap.kind for gap in result.gaps} == {
+        "7702045051": IssuerKind.BANK,
+        "7812016906": IssuerKind.CORPORATE,
+    }
+
+
+async def test_sync_girbo_links_issues_by_issuer_name(
+    db_session: AsyncSession, factory: DbFactory, tmp_path: Path
+) -> None:
+    """Выпуск без ОГРН и ИНН связывается с живым эмитентом по наименованию."""
+    storage = LocalFileStorage(tmp_path)
+    issuer = await factory.issuer(
+        db_session, inn=STG_INN, name='ПАО "СмартТехГрупп"', short_name="ПАО «СТГ»"
+    )
+    issue = await factory.issue(
+        db_session, issuer, external_id="CFARF-1", issuer_name="ПАО «СмартТехГрупп»"
+    )
+    issue.issuer_inn = None
+    issue.issuer_ogrn = None
+    await db_session.flush()
+
+    client = StubGirboClient()
+    try:
+        report = await sync_girbo(db_session, storage, client=client, request_pause_seconds=0.0)
+    finally:
+        await client.aclose()
+
+    assert report.issuers_linked == 0  # ОГРН у выпуска нет
+    assert report.issues_linked_by_name == 1
+    assert report.financials_written == 2
+    linked_inn = await db_session.scalar(select(DfaIssue.issuer_inn).where(DfaIssue.id == issue.id))
+    assert linked_inn == STG_INN

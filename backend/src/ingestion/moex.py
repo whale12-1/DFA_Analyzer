@@ -465,6 +465,7 @@ async def resolve_issuer_inns(
     *,
     client: MarketHttpClient,
     request_pause_seconds: float = 0.15,
+    limit: int = 0,
 ) -> int:
     """Связать выпуски ОИС без ИНН с эмитентами по индексу MOEX ISS.
 
@@ -472,6 +473,7 @@ async def resolve_issuer_inns(
     ИНН берётся из официального справочника Мосбиржи (поле ``emitent_inn``) и
     принимается только при совпадении наименований — фейковые ИНН не создаются.
 
+    :param limit: сколько наименований максимум обработать (``0`` — все).
     :returns: количество эмитентов, которым удалось проставить ИНН.
     """
     names = [
@@ -481,10 +483,13 @@ async def resolve_issuer_inns(
                 select(DfaIssue.issuer_name)
                 .where(DfaIssue.issuer_inn.is_(None), DfaIssue.issuer_name.is_not(None))
                 .distinct()
+                .order_by(DfaIssue.issuer_name)
             )
         ).all()
         if name and name.strip()
     ]
+    if limit > 0:
+        names = names[:limit]
 
     cache: dict[str, tuple[str, str] | None] = {}
     linked = 0

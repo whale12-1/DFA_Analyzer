@@ -24,7 +24,7 @@ import asyncio
 from dataclasses import dataclass
 
 import structlog
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.config import Settings, get_settings
 from core.logging import configure_logging
@@ -40,13 +40,53 @@ from ingestion.ratings.sync import (
     sync_acra,
     sync_raexpert,
 )
-from ingestion.runs import SyncStepResult, run_sync_step
+from ingestion.runs import SyncAction, SyncStepResult, run_sync_step
 from services.risks import RiskRecomputeReport, recompute_risks
 
 logger = structlog.get_logger(__name__)
 
 #: Сколько эмитентов обрабатывать за прогон (``0`` — все).
 DEFAULT_LIMIT = 0
+#: Сколько раз пробовать шаг агентства: реестры периодически отвечают 5xx или
+#: рвут TLS-соединение на стартовой странице — повтор через паузу возвращает
+#: данные, не роняя весь прогон и не теряя уже записанные рейтинги.
+DEFAULT_AGENCY_ATTEMPTS = 2
+#: Пауза перед повтором шага агентства, секунды.
+AGENCY_RETRY_PAUSE_SECONDS = 5.0
+
+
+async def run_agency_step(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    source: MarketSource,
+    action: SyncAction,
+    attempts: int = DEFAULT_AGENCY_ATTEMPTS,
+    retry_pause_seconds: float = AGENCY_RETRY_PAUSE_SECONDS,
+) -> SyncStepResult:
+    """Выполнить шаг агентства с повтором при временной ошибке источника.
+
+    Каждая попытка — отдельная строка `sync_runs`: если первая упала на сетевой
+    или TLS-ошибке, а вторая прошла, в журнале останутся обе (честный след), а
+    уже записанные первой попыткой рейтинги сохранятся.
+    """
+    total = max(1, attempts)
+    last: SyncStepResult | None = None
+    for attempt in range(1, total + 1):
+        step = await run_sync_step(session_factory, source=source, action=action)
+        if step.ok:
+            return step
+        last = step
+        if attempt < total:
+            logger.warning(
+                "ratings_agency_step_retry",
+                source=source.value,
+                attempt=attempt,
+                attempts=total,
+                error=step.error_message,
+            )
+            await asyncio.sleep(max(0.0, retry_pause_seconds))
+    assert last is not None  # total >= 1 — цикл выполняется хотя бы один раз
+    return last
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,8 +126,13 @@ async def run_sync_ratings(
     *,
     limit: int = DEFAULT_LIMIT,
     sources: tuple[str, ...] = DEFAULT_SOURCES,
+    attempts: int = DEFAULT_AGENCY_ATTEMPTS,
 ) -> SyncRatingsReport:
-    """Синхронизировать рейтинги живых эмитентов по выбранным агентствам."""
+    """Синхронизировать рейтинги живых эмитентов по выбранным агентствам.
+
+    :param attempts: сколько раз пробовать шаг агентства при ошибке источника
+        (реестр недоступен, TLS-сбой, смена вёрстки страницы-входа).
+    """
     app_settings = settings or get_settings()
     configure_logging(app_settings)
     engine = create_engine(app_settings)
@@ -128,14 +173,20 @@ async def run_sync_ratings(
             for agency in parse_sources(sources):
                 if agency == AGENCY_ACRA:
                     steps.append(
-                        await run_sync_step(
-                            factory, source=MarketSource.RATINGS_ACRA, action=acra_step
+                        await run_agency_step(
+                            factory,
+                            source=MarketSource.RATINGS_ACRA,
+                            action=acra_step,
+                            attempts=attempts,
                         )
                     )
                 elif agency == AGENCY_RAEXPERT:
                     steps.append(
-                        await run_sync_step(
-                            factory, source=MarketSource.RATINGS_RAEXPERT, action=raexpert_step
+                        await run_agency_step(
+                            factory,
+                            source=MarketSource.RATINGS_RAEXPERT,
+                            action=raexpert_step,
+                            attempts=attempts,
                         )
                     )
         # Свежие рейтинги сразу влияют на «светофор»: пересчитываем риски,
@@ -152,6 +203,7 @@ async def run_sync_ratings(
         ok=report.ok,
         limit=limit,
         sources=list(sources),
+        attempts=attempts,
         records=report.records_processed,
         risks_recomputed=risks is not None,
     )
@@ -174,9 +226,24 @@ def main() -> None:
         default="",
         help="Агентства через запятую: acra,raexpert (по умолчанию оба)",
     )
+    parser.add_argument(
+        "--attempts",
+        type=int,
+        default=DEFAULT_AGENCY_ATTEMPTS,
+        help=(
+            "Сколько раз пробовать шаг агентства при ошибке источника "
+            f"(по умолчанию {DEFAULT_AGENCY_ATTEMPTS})"
+        ),
+    )
     args = parser.parse_args()
     sources = parse_sources(args.source or None)
-    report = asyncio.run(run_sync_ratings(limit=max(0, args.limit), sources=sources))
+    report = asyncio.run(
+        run_sync_ratings(
+            limit=max(0, args.limit),
+            sources=sources,
+            attempts=max(1, args.attempts),
+        )
+    )
     print("Синхронизация кредитных рейтингов DFA Analyzer:")
     for line in report.as_lines():
         print(f"  - {line}")

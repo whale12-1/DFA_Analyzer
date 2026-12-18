@@ -20,6 +20,8 @@ cd backend; uv run python -m scripts.sync_upcoming   # радар: анонсы 
 cd backend; uv run python -m scripts.sync_all        # единое обновление всей базы (17 ОИС + обогащение)
 cd backend; uv run python -m scripts.sync_cfarf --dry-run      # сверка полноты с агрегатором цфа.рф
 cd backend; uv run python -m scripts.backfill_pdfs --ois gazprombank --limit 20  # возобновляемая докачка PDF
+cd backend; uv run python -m scripts.data_gaps                 # аудит пробелов данных (только чтение)
+cd backend; uv run python -m scripts.link_issuers --moex       # добор привязок выпусков к эмитентам
 ./scripts/dev.ps1 backend          # API на http://127.0.0.1:8000
 ./scripts/dev.ps1 frontend         # Next.js на http://localhost:3000
 ```
@@ -48,6 +50,40 @@ cd backend; uv run python -m scripts.backfill_pdfs --ois gazprombank --limit 20 
 cd backend; uv run python -m scripts.sync_ratings --limit 0
 cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15
 ```
+
+`--attempts N` (по умолчанию 2) — сколько раз пробовать шаг агентства, если
+реестр ответил временной ошибкой (5xx, обрыв TLS, смена вёрстки страницы-входа):
+каждая попытка пишется в `sync_runs` отдельной строкой (`failed`, затем
+`success`), уже записанные рейтинги сохраняются.
+
+`data-gaps` — аудит пробелов данных **только на чтение**: сколько живых
+эмитентов без годовой БФО ГИР БО (с разбивкой по `issuer_kind`), без рейтингов,
+сколько выпусков без ИНН (всего и `CFARF-*`), распределение
+`issue_metrics.metrics_skip_reason` и таблица полноты по площадкам ОИС
+(`--top N` — сколько наименований без ИНН показать):
+
+```powershell
+cd backend; uv run python -m scripts.data_gaps --top 15
+```
+
+`link-issuers` — добор привязок выпусков без ИНН: шаг 1 (офлайн)
+`ingestion.issuer_linking.link_issues_by_name` связывает выпуск с уже известным
+живым эмитентом, если полное или краткое наименование однозначно совпало
+(новые эмитенты не создаются, при двух кандидатах ИНН не ставится); шаг 2
+(`--moex`) сверяет оставшиеся наименования с официальным индексом MOEX ISS
+(`--limit N` ограничивает число наименований в шаге 2):
+
+```powershell
+cd backend; uv run python -m scripts.link_issuers
+cd backend; uv run python -m scripts.link_issuers --moex --limit 100
+```
+
+Внутри `sync-issuers` привязка по наименованию (шаг 1) выполняется
+автоматически; `load_issuer_financials` обходит эмитентов **без** отчётности
+первыми, поэтому `--limit N` добирает пробелы, а не перечитывает первые по ИНН.
+Отсутствие данных не считается ошибкой сети: причина видна в отчёте как
+`not_in_girbo`, `not_disclosed_by_kind` (банк / SPV не сдают БФО в ГИР БО),
+`empty` или `source_error`.
 
 `sync-ois` принимает `-Limit N` (по умолчанию 15, `0` — без лимита) и передаёт
 его в Python CLI `python -m scripts.sync_ois --limit N`. Прогон идемпотентен:
@@ -180,6 +216,8 @@ cd ..
 | Синхронизация эмитентов и БФО ФНС (ГИР БО) | `cd backend; uv run python -m scripts.sync_issuers --limit 0` |
 | Синхронизация кредитных рейтингов (АКРА + Эксперт РА) | `cd backend; uv run python -m scripts.sync_ratings --limit 0` |
 | Рейтинги только одного агентства | `cd backend; uv run python -m scripts.sync_ratings --source acra --limit 15` |
+| Аудит пробелов данных (только чтение) | `cd backend; uv run python -m scripts.data_gaps --top 15` |
+| Добор привязок выпусков к эмитентам (название + MOEX ISS) | `cd backend; uv run python -m scripts.link_issuers --moex` |
 | Разбор PDF решений (офлайн) | `cd backend; uv run python -m scripts.extract_pdfs --limit 0` |
 | Разбор PDF решений только по площадке | `cd backend; uv run python -m scripts.extract_pdfs --source spbexchange,vtb --limit 0` |
 | Пересчёт метрик и рисков | `cd backend; uv run python -m scripts.recompute` |

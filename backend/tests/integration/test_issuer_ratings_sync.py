@@ -8,13 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.storage import LocalFileStorage
 from core.time import now_utc
 from db.models.rating import IssuerRating
 from db.models.raw import RawDocument
-from ingestion.http import HttpSettings, MarketHttpClient
+from db.models.sync import SyncRun
+from domain.types import MarketSource, SyncStatus
+from ingestion.http import HttpSettings, MarketHttpClient, MarketHttpError
 from ingestion.ratings import acra, raexpert
 from ingestion.ratings.base import (
     SOURCE_RATINGS_ACRA,
@@ -23,6 +25,7 @@ from ingestion.ratings.base import (
     upsert_issuer_rating,
 )
 from ingestion.ratings.sync import sync_acra, sync_raexpert
+from scripts.sync_ratings import run_agency_step
 from tests.integration.conftest import DbFactory
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -258,3 +261,61 @@ async def test_sync_raexpert_accepts_only_matching_inn(
         await client.aclose()
 
     assert row.fetched_at is not None
+
+
+async def test_run_agency_step_retries_transient_source_failure(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Временная ошибка источника не роняет шаг: вторая попытка проходит."""
+    calls = {"count": 0}
+
+    async def flaky(session: AsyncSession) -> int:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise MarketHttpError("GET https://www.acra-ratings.ru/ratings/issuers/: 502")
+        return 3
+
+    step = await run_agency_step(
+        session_factory,
+        source=MarketSource.RATINGS_ACRA,
+        action=flaky,
+        attempts=2,
+        retry_pause_seconds=0.0,
+    )
+
+    assert calls["count"] == 2
+    assert step.ok is True
+    assert step.records_processed == 3
+
+    async with session_factory() as session:
+        rows = (
+            await session.scalars(
+                select(SyncRun)
+                .where(SyncRun.source == MarketSource.RATINGS_ACRA.value)
+                .order_by(SyncRun.started_at)
+            )
+        ).all()
+    # Честный след: неудачная попытка и успешная — две разные строки журнала.
+    assert [row.status for row in rows] == [SyncStatus.FAILED, SyncStatus.SUCCESS]
+
+
+async def test_run_agency_step_stops_after_attempts_exhausted(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    calls = {"count": 0}
+
+    async def broken(session: AsyncSession) -> int:
+        calls["count"] += 1
+        raise MarketHttpError("GET https://raexpert.ru/: таймаут")
+
+    step = await run_agency_step(
+        session_factory,
+        source=MarketSource.RATINGS_RAEXPERT,
+        action=broken,
+        attempts=2,
+        retry_pause_seconds=0.0,
+    )
+
+    assert calls["count"] == 2
+    assert step.ok is False
+    assert "MarketHttpError" in (step.error_message or "")

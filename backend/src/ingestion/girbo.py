@@ -30,8 +30,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from html import unescape
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import structlog
 from sqlalchemy import select, update
@@ -43,9 +44,11 @@ from core.time import now_utc
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
 from domain.inn import InvalidInnError, validate_inn
+from domain.issuer_kind import IssuerKind, classify_issuer
 from domain.money import quantize_money
 from ingestion.egrul import EGRUL_URL, SOURCE_EGRUL, EgrulParseError, lookup_by_ogrn
 from ingestion.http import MarketHttpClient, MarketHttpError
+from ingestion.issuer_linking import link_issues_by_name
 from ingestion.raw import (
     SOURCE_GIRBO_BFO,
     SOURCE_GIRBO_SEARCH,
@@ -148,28 +151,81 @@ class GirboIssuerFinancials:
     total_debt: Decimal | None
 
 
+class GirboGapReason(StrEnum):
+    """Причина, по которой по эмитенту нет годовой БФО ГИР БО."""
+
+    NOT_IN_GIRBO = "not_in_girbo"
+    NOT_DISCLOSED_BY_KIND = "not_disclosed_by_kind"
+    EMPTY_FINANCIALS = "empty"
+    SOURCE_ERROR = "source_error"
+
+
+#: Пояснения причин отсутствия отчётности (консольный отчёт и логи).
+GIRBO_GAP_REASONS: Final[dict[GirboGapReason, str]] = {
+    GirboGapReason.NOT_IN_GIRBO: "организация не найдена в ГИР БО",
+    GirboGapReason.NOT_DISCLOSED_BY_KIND: (
+        "не раскрывает БФО в ГИР БО по типу эмитента (банк / SPV)"
+    ),
+    GirboGapReason.EMPTY_FINANCIALS: "в ГИР БО нет годовой отчётности",
+    GirboGapReason.SOURCE_ERROR: "ошибка источника ГИР БО",
+}
+
+#: Типы эмитентов, которые не сдают годовую БФО в ГИР БО: кредитные организации
+#: отчитываются в Банк России, у SPV-структур часто нет собственной отчётности.
+#: Для них «нет данных» — нормальное состояние, а не сетевой сбой.
+NOT_DISCLOSED_KINDS: Final[frozenset[IssuerKind]] = frozenset({IssuerKind.BANK, IssuerKind.SPV})
+
+
+@dataclass(frozen=True, slots=True)
+class GirboIssuerGap:
+    """Эмитент, по которому годовая БФО в этом прогоне не загружена."""
+
+    inn: str
+    name: str
+    kind: IssuerKind
+    reason: GirboGapReason
+
+    def as_line(self) -> str:
+        """Человекочитаемая строка остатка: ИНН, имя, тип эмитента и причина."""
+        return f"{self.inn} [{self.kind.value}] {self.name}: {GIRBO_GAP_REASONS[self.reason]}"
+
+
+@dataclass(frozen=True, slots=True)
+class GirboFinancialsLoad:
+    """Итог фазы загрузки годовой БФО по всем эмитентам."""
+
+    issuers_checked: int = 0
+    financials_written: int = 0
+    loaded: tuple[GirboIssuerFinancials, ...] = ()
+    failures: tuple[str, ...] = ()
+    gaps: tuple[GirboIssuerGap, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class GirboSyncReport:
     """Итог прогона синхронизации ГИР БО."""
 
     issuers_checked: int = 0
     issuers_linked: int = 0
+    issues_linked_by_name: int = 0
     issuers_with_financials: int = 0
     financials_written: int = 0
     failures: tuple[str, ...] = ()
     loaded: tuple[GirboIssuerFinancials, ...] = ()
+    gaps: tuple[GirboIssuerGap, ...] = ()
 
     @property
     def records_processed(self) -> int:
         """Сколько записей записано в аналитические таблицы (для `sync_runs`)."""
-        return self.issuers_linked + self.financials_written
+        return self.issuers_linked + self.issues_linked_by_name + self.financials_written
 
     def as_lines(self) -> list[str]:
         """Человекочитаемый отчёт для консоли."""
         lines = [
             (
                 f"эмитентов проверено: {self.issuers_checked}, "
-                f"ИНН восстановлено по ОГРН: {self.issuers_linked}"
+                f"ИНН восстановлено по ОГРН: {self.issuers_linked}, "
+                f"выпусков привязано по наименованию: {self.issues_linked_by_name}"
             ),
             (
                 f"отчётность ГИР БО: эмитентов {self.issuers_with_financials}, "
@@ -184,6 +240,9 @@ class GirboSyncReport:
         if self.failures:
             lines.append(f"ошибок по эмитентам: {len(self.failures)}")
             lines.extend(f"  ! {failure}" for failure in self.failures)
+        if self.gaps:
+            lines.append(f"без годовой БФО: {len(self.gaps)} эмитентов")
+            lines.extend(f"  ~ {gap.as_line()}" for gap in self.gaps)
         return lines
 
 
@@ -682,15 +741,25 @@ async def load_issuer_financials(
     limit: int = 0,
     years: int = DEFAULT_YEARS,
     request_pause_seconds: float = 0.5,
-) -> tuple[int, int, list[GirboIssuerFinancials], list[str]]:
-    """Загрузить годовую БФО всех не-демо эмитентов из ГИР БО.
+) -> GirboFinancialsLoad:
+    """Загрузить годовую БФО не-демо эмитентов из ГИР БО.
 
-    Ошибка по одной компании не валит прогон: она попадает в список ошибок,
-    остальные эмитенты обрабатываются дальше.
+    Порядок обхода: сначала эмитенты **без** единой строки отчётности, затем
+    остальные (внутри групп — по ИНН). Так ``limit`` добирает пробелы, а не
+    перечитывает каждый раз первые эмитенты по алфавиту ИНН.
 
-    :returns: ``(проверено эмитентов, записано строк, загруженные отчёты, ошибки)``.
+    Ошибка по одной компании не валит прогон: она попадает в ``failures``,
+    остальные эмитенты обрабатываются дальше. Отсутствие данных — не ошибка:
+    причина попадает в ``gaps`` (``not_in_girbo`` / ``not_disclosed_by_kind`` /
+    ``empty``), поэтому банк или SPV, не сдающий БФО в ГИР БО, не выглядит как
+    сетевой сбой.
     """
-    statement = select(Issuer).where(Issuer.is_demo.is_(False)).order_by(Issuer.inn)
+    has_financials = (
+        select(IssuerFinancial.id).where(IssuerFinancial.issuer_inn == Issuer.inn).exists()
+    )
+    statement = (
+        select(Issuer).where(Issuer.is_demo.is_(False)).order_by(has_financials.asc(), Issuer.inn)
+    )
     if limit > 0:
         statement = statement.limit(limit)
     issuers = list(await session.scalars(statement))
@@ -698,8 +767,11 @@ async def load_issuer_financials(
     written = 0
     loaded: list[GirboIssuerFinancials] = []
     failures: list[str] = []
+    gaps: list[GirboIssuerGap] = []
     for issuer in issuers:
         await asyncio.sleep(max(0.0, request_pause_seconds))
+        kind = classify_issuer(inn=issuer.inn, name=issuer.name, short_name=issuer.short_name).kind
+        gap_name = issuer.short_name or issuer.name
         try:
             organization, search_document, _ = await search_organization(client, query=issuer.inn)
             await _store_search_raw(
@@ -710,7 +782,18 @@ async def load_issuer_financials(
                 fetched_at=now_utc(),
             )
             if organization is None:
-                logger.info("girbo_organization_not_found", inn=issuer.inn)
+                reason = (
+                    GirboGapReason.NOT_DISCLOSED_BY_KIND
+                    if kind in NOT_DISCLOSED_KINDS
+                    else GirboGapReason.NOT_IN_GIRBO
+                )
+                logger.info(
+                    "girbo_organization_not_found",
+                    inn=issuer.inn,
+                    kind=kind.value,
+                    reason=reason.value,
+                )
+                gaps.append(GirboIssuerGap(inn=issuer.inn, name=gap_name, kind=kind, reason=reason))
                 continue
             document, _ = await _fetch_json(
                 client, bfo_url(organization_id=organization.organization_id)
@@ -731,10 +814,26 @@ async def load_issuer_financials(
                 detail=str(exc),
             )
             failures.append(f"ИНН {issuer.inn}: {type(exc).__name__}: {exc}"[:300])
+            gaps.append(
+                GirboIssuerGap(
+                    inn=issuer.inn,
+                    name=gap_name,
+                    kind=kind,
+                    reason=GirboGapReason.SOURCE_ERROR,
+                )
+            )
             continue
 
         if not reports:
             logger.info("girbo_financials_empty", inn=issuer.inn)
+            gaps.append(
+                GirboIssuerGap(
+                    inn=issuer.inn,
+                    name=gap_name,
+                    kind=kind,
+                    reason=GirboGapReason.EMPTY_FINANCIALS,
+                )
+            )
             continue
         fetched_at = now_utc()
         for report in reports:
@@ -760,7 +859,13 @@ async def load_issuer_financials(
         )
 
     await session.flush()
-    return len(issuers), written, loaded, failures
+    return GirboFinancialsLoad(
+        issuers_checked=len(issuers),
+        financials_written=written,
+        loaded=tuple(loaded),
+        failures=tuple(failures),
+        gaps=tuple(gaps),
+    )
 
 
 async def sync_girbo(
@@ -772,13 +877,18 @@ async def sync_girbo(
     years: int = DEFAULT_YEARS,
     request_pause_seconds: float = 0.5,
 ) -> GirboSyncReport:
-    """Полный прогон ГИР БО: восстановление ИНН по ОГРН + загрузка годовой БФО.
+    """Полный прогон ГИР БО: привязка ИНН + загрузка годовой БФО.
 
-    Порядок важен: сначала выпуски без ИНН получают эмитента (по ОГРН из PDF),
-    затем по всем не-демо эмитентам загружается отчётность.
+    Порядок важен:
 
-    :param limit: сколько эмитентов максимум обработать во второй фазе
-        (``0`` — все; восстановление ИНН по ОГРН лимитом не ограничивается).
+    1. выпуски без ИНН получают эмитента по ОГРН из PDF (ГИР БО + ЕГРЮЛ);
+    2. выпуски, чьё наименование эмитента однозначно совпало с уже известным
+       живым эмитентом, привязываются к нему офлайн (`ingestion.issuer_linking`);
+    3. по всем не-демо эмитентам загружается годовая отчётность (сначала те,
+       у кого отчётности ещё нет).
+
+    :param limit: сколько эмитентов максимум обработать в фазе 3
+        (``0`` — все; привязка ИНН лимитом не ограничивается).
     :param years: сколько последних отчётных лет сохранять.
     :param request_pause_seconds: вежливая пауза между запросами к ФНС.
     """
@@ -788,7 +898,8 @@ async def sync_girbo(
         client=client,
         request_pause_seconds=request_pause_seconds,
     )
-    checked, written, loaded, load_failures = await load_issuer_financials(
+    name_links = await link_issues_by_name(session)
+    load = await load_issuer_financials(
         session,
         storage,
         client=client,
@@ -797,20 +908,24 @@ async def sync_girbo(
         request_pause_seconds=request_pause_seconds,
     )
     report = GirboSyncReport(
-        issuers_checked=checked,
+        issuers_checked=load.issuers_checked,
         issuers_linked=linked,
-        issuers_with_financials=len(loaded),
-        financials_written=written,
-        failures=(*link_failures, *load_failures),
-        loaded=tuple(loaded),
+        issues_linked_by_name=name_links.issues_linked,
+        issuers_with_financials=len(load.loaded),
+        financials_written=load.financials_written,
+        failures=(*link_failures, *load.failures),
+        loaded=load.loaded,
+        gaps=load.gaps,
     )
     logger.info(
         "girbo_sync_finished",
-        issuers_checked=checked,
+        issuers_checked=report.issuers_checked,
         issuers_linked=linked,
-        issuers_with_financials=len(loaded),
-        financials_written=written,
+        issues_linked_by_name=report.issues_linked_by_name,
+        issuers_with_financials=report.issuers_with_financials,
+        financials_written=report.financials_written,
         failures=len(report.failures),
+        gaps=len(report.gaps),
     )
     return report
 
@@ -818,10 +933,15 @@ async def sync_girbo(
 __all__ = [
     "DEFAULT_YEARS",
     "GIRBO_BASE_URL",
+    "GIRBO_GAP_REASONS",
     "GIRBO_SOURCE",
+    "NOT_DISCLOSED_KINDS",
     "THOUSAND",
     "GirboFinancials",
+    "GirboFinancialsLoad",
+    "GirboGapReason",
     "GirboIssuerFinancials",
+    "GirboIssuerGap",
     "GirboOrganization",
     "GirboParseError",
     "GirboSyncReport",
