@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from domain.names import clean_issuer_name
 from ingestion.issuer_linking import IssuerRef, find_issuer_ref, issuer_names
 
 VTB = IssuerRef(inn="7702070139", name="БАНК ВТБ (ПАО)", short_name="Банк ВТБ")
@@ -48,3 +49,37 @@ def test_issuer_names_skips_blank_and_deduplicates() -> None:
         "ПАО «Газпром»",
         "Газпром",
     )
+
+
+def test_clean_issuer_name_strips_cfarf_issue_suffix_and_reg_tail() -> None:
+    assert clean_issuer_name('АО "АЛЬФА-БАНК" №353') == 'АО "АЛЬФА-БАНК"'
+    assert clean_issuer_name('АО "Банк ДОМ.РФ"№1') == 'АО "Банк ДОМ.РФ"'
+    assert clean_issuer_name('ПАО "Банк "Санкт-Петербург"№1') == 'ПАО "Банк "Санкт-Петербург"'
+    assert clean_issuer_name('ООО "А СПЭЙС"№1') == 'ООО "А СПЭЙС"'
+    assert clean_issuer_name('АО "Дельта-Агро"№ 4') == 'АО "Дельта-Агро"'
+    assert (
+        clean_issuer_name(
+            "ООО «Карбон Зиро» Дата государственной регистрации 02.03.2022 "
+            "Наименование регистрирующего органа МИФНС № 46 по г. Москве"
+        )
+        == "ООО «Карбон Зиро»"
+    )
+    # Легитимный номер внутри кавычек сохраняется.
+    clinic = 'ООО "ДИСТАНЦИОННАЯ МНОГОПРОФИЛЬНАЯ КЛИНИКА № 1", ООО "ДМК № 1"'
+    assert clean_issuer_name(clinic) == clinic
+
+
+def test_find_issuer_ref_matches_cfarf_issue_numbered_names() -> None:
+    alfa = IssuerRef(
+        inn="7728168971", name='АКЦИОНЕРНОЕ ОБЩЕСТВО "АЛЬФА-БАНК"', short_name='АО "АЛЬФА-БАНК"'
+    )
+    mts_telecom = IssuerRef(
+        inn="7740000076", name='ПАО "Мобильные ТелеСистемы"', short_name='ПАО "МТС"'
+    )
+    found, candidates = find_issuer_ref('АО "АЛЬФА-БАНК" №353', [VTB, MTS, alfa, mts_telecom])
+    assert candidates == 1
+    assert found is not None and found.inn == "7728168971"
+
+    found, candidates = find_issuer_ref('ПАО "МТС" №1', [VTB, MTS, alfa, mts_telecom])
+    assert candidates == 1
+    assert found is not None and found.inn == "7740000076"

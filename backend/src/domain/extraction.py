@@ -169,8 +169,8 @@ class ExtractionVerdict:
         return tuple(note.code for note in self.notes)
 
 
-#: Допустимые значения количества ЦФА (защита от «миллиардов выпусков»).
-MAX_QUANTITY = 10_000_000
+#: Допустимое количество ЦФА (защита от нереалистичного мусора 10+ млрд без номинала).
+MAX_QUANTITY = 1_000_000_000
 
 
 def ogrn_checksum_valid(ogrn: str) -> bool:

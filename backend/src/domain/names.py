@@ -187,11 +187,36 @@ def _transliterated_names_match(left: str, right: str) -> bool:
 
 
 _NON_WORD = re.compile(r"[^\w]+", flags=re.UNICODE)
+#: Номер выпуска агрегатора `цфа.рф`, приклеенный после закрывающей кавычки:
+#: ``АО "АЛЬФА-БАНК" №353``, ``АО "Банк ДОМ.РФ"№1``, ``АО "Дельта-Агро"№ 4``.
+#: Номера внутри кавычек («Клиника № 1») не затрагиваются.
+_TRAILING_ISSUE_NUM_RE = re.compile(r'(?<=[»"”])\s*№\s*\d+\s*$')
+#: Утёкшие при разборе таблицы PDF соседние реквизиты (напр. «Карбон Зиро»).
+_LEAKED_REG_TAIL_RE = re.compile(
+    r"\s+(?:Дата государственной регистрации|Наименование регистрирующего органа)\b.*$",
+    flags=re.IGNORECASE,
+)
+
+
+def clean_issuer_name(value: str) -> str:
+    """Очистить наименование эмитента от суффиксов выпусков ``№1`` и утекших хвостов.
+
+    Срезает:
+    * хвостовой номер выпуска после закрывающей кавычки (``АО "Банк ДОМ.РФ"№1``
+      → ``АО "Банк ДОМ.РФ"``), не затрагивая ``№ 1`` внутри кавычек («ДМК № 1»);
+    * утекший из таблицы PDF хвост ``Дата государственной регистрации …`` /
+      ``Наименование регистрирующего органа …``;
+    * лишние пробелы по краям и внутри строки.
+    """
+    cleaned = " ".join(value.split())
+    cleaned = _LEAKED_REG_TAIL_RE.sub("", cleaned).strip()
+    cleaned = _TRAILING_ISSUE_NUM_RE.sub("", cleaned).strip()
+    return " ".join(cleaned.split())
 
 
 def normalize_company_name(value: str) -> str:
     """Привести наименование к сравнимому виду: нижний регистр, без ОПФ и пунктуации."""
-    text = value.casefold().replace("ё", "е")
+    text = clean_issuer_name(value).casefold().replace("ё", "е")
     text = _NON_WORD.sub(" ", text)
     tokens = [token for token in text.split() if token and token not in LEGAL_FORM_TOKENS]
     return " ".join(tokens)

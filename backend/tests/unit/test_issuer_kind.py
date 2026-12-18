@@ -25,8 +25,15 @@ def test_bank_is_recognised_by_name_and_inn() -> None:
     assert issuer_kind(name="БАНК ВТБ (ПАО)") is IssuerKind.BANK
     assert issuer_kind(name="ПАО «Совкомбанк»") is IssuerKind.BANK
     assert issuer_kind(name='АО "СБЕРБАНК КИБ"') is IssuerKind.BANK
+    assert issuer_kind(name='АО КБ "ХЛЫНОВ"') is IssuerKind.BANK
+    assert issuer_kind(name='ПАО "ТРАНСКАПИТАЛБАНК"') is IssuerKind.BANK
+    assert issuer_kind(name="АО «Фондсервисбанк»") is IssuerKind.BANK
+    assert issuer_kind(inn="4346013603", name="Неизвестное название") is IssuerKind.BANK
+    assert issuer_kind(inn="7709129705", name="Неизвестное название") is IssuerKind.BANK
     assert issuer_kind(inn="7710048970", name="Неизвестное название") is IssuerKind.BANK
     assert "7710048970" in BANK_INNS
+    assert "4346013603" in BANK_INNS
+    assert "7709129705" in BANK_INNS
 
 
 def test_leasing_is_recognised_by_name_and_inn() -> None:
@@ -59,6 +66,13 @@ def test_corporate_is_default_and_excludes_false_positives() -> None:
     assert issuer_kind(name="ООО «Совкомбанк Товарный»") is IssuerKind.CORPORATE
     assert issuer_kind(name="ООО «ВТБ Факторинг»") is IssuerKind.CORPORATE
     assert issuer_kind(name="«СОВКОМБАНК СТРАХОВАНИЕ» (АО)") is IssuerKind.CORPORATE
+    assert issuer_kind(name="ООО «ВТБ Капитал Трейдинг»") is IssuerKind.SPV
+    # Некоммерческий фонд с ОПФ «НКО» — не кредитная организация.
+    assert (
+        issuer_kind(name='НКО "ФОНД СОДЕЙСТВИЯ РАЗВИТИЮ ГОРОДА ГРОЗНОГО"') is IssuerKind.CORPORATE
+    )
+    # Конструкторское бюро внутри кавычек — не коммерческий банк.
+    assert issuer_kind(name='АО "КБ Приборостроения"') is IssuerKind.CORPORATE
     # Написание «бэнк» через «э» — не признак банка.
     assert issuer_kind(name="АО «МЕДБЭНК»") is IssuerKind.CORPORATE
 

@@ -104,6 +104,20 @@ def test_parse_baza_payload_flattens_groups_and_dedupes() -> None:
     assert second.floater_spread == Decimal("3")
 
 
+def test_parse_row_strips_trailing_issue_number_suffix() -> None:
+    rows = [
+        _row("10", "А-Токен", **{"Эмитент": 'АО "АЛЬФА-БАНК" №353'}),
+        _row("11", "ЦФА ХАБ", **{"Эмитент": 'АО "Банк ДОМ.РФ"№1'}),
+        _row("12", "Токеон", **{"Эмитент": 'ООО "ДМК № 1"'}),
+    ]
+    records = parse_baza_payload(_payload(rows)).records
+    assert [r.issuer for r in records] == [
+        'АО "АЛЬФА-БАНК"',
+        'АО "Банк ДОМ.РФ"',
+        'ООО "ДМК № 1"',
+    ]
+
+
 def test_parse_baza_payload_errors() -> None:
     with pytest.raises(CfarfError):
         parse_baza_payload({"items": "no"})

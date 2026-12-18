@@ -31,7 +31,7 @@ from urllib.parse import unquote, urlsplit
 
 import structlog
 
-from domain.names import company_names_match
+from domain.names import clean_issuer_name, company_names_match
 from domain.types import CouponType
 from ingestion.http import MarketHttpClient, MarketHttpError
 from ingestion.ois.base import RawOisIssue
@@ -209,7 +209,8 @@ def parse_row(row: Mapping[str, Any]) -> CfarfRecord | None:
     """Строка JSON `цфа.рф` → :class:`CfarfRecord` (``None`` — пустая строка)."""
     platform = _text(row.get("платформа ЦФА"))
     ordinal = _text(row.get("порядковый номер")) or ""
-    issuer = _text(row.get("Эмитент"))
+    raw_issuer = _text(row.get("Эмитент"))
+    issuer = (clean_issuer_name(raw_issuer) or None) if raw_issuer is not None else None
     decision_url = _text(row.get("ссылка на решение"))
     if platform is None and issuer is None and decision_url is None and not ordinal:
         return None

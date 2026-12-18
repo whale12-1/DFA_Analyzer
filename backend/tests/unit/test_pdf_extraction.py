@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -260,3 +261,28 @@ def test_ogrn_checksum_validation() -> None:
     assert ogrn_checksum_valid("1255000000123") is False
     assert ogrn_checksum_valid("123") is False
     assert ogrn_checksum_valid("abcdefghijklm") is False
+
+
+def test_quantity_limit_accepts_up_to_one_billion_and_flags_above() -> None:
+    base = ExtractedIssueTerms(
+        document_chars=1000,
+        document_pages=5,
+        nominal=Decimal("1000"),
+        coupon_type=CouponType.FIXED,
+        coupon_rate=Decimal("14"),
+        placement_date=date(2026, 12, 11),
+        maturity_date=date(2026, 12, 14),
+        payment_dates=(date(2026, 12, 14),),
+    )
+    assert (
+        validate_extracted_terms(replace(base, quantity=11_000_000)).status
+        is ExtractionStatus.COMPLETE
+    )
+    assert (
+        validate_extracted_terms(replace(base, quantity=1_000_000_000)).status
+        is ExtractionStatus.COMPLETE
+    )
+
+    excessive = validate_extracted_terms(replace(base, quantity=10_000_000_000))
+    assert excessive.status is ExtractionStatus.NEEDS_REVIEW
+    assert "quantity_out_of_range" in excessive.note_codes()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ingestion.issuer_linking import link_issues_by_name
+from ingestion.issuer_linking import clean_polluted_issuer_names, link_issues_by_name
 from tests.integration.conftest import DbFactory
 
 INTERLEASING_INN = "7802131219"
@@ -90,3 +90,41 @@ async def test_link_issues_by_name_skips_ambiguous_names(
 
     await db_session.refresh(issue)
     assert issue.issuer_inn is None
+
+
+async def test_clean_polluted_issuer_names_is_idempotent_and_preserves_valid_numbers(
+    db_session: AsyncSession, factory: DbFactory
+) -> None:
+    alfa = await factory.issuer(
+        db_session,
+        inn="7728168971",
+        name='АКЦИОНЕРНОЕ ОБЩЕСТВО "АЛЬФА-БАНК"',
+        short_name='АО "АЛЬФА-БАНК" №353',
+    )
+    carbon = await factory.issuer(
+        db_session,
+        inn="9703075944",
+        name="Общество с ограниченной ответственностью «Карбон Зиро»",
+        short_name=(
+            "ООО «Карбон Зиро» Дата государственной регистрации 02.03.2022 "
+            "Наименование регистрирующего органа МИФНС № 46"
+        ),
+    )
+    clinic = await factory.issuer(
+        db_session,
+        inn="7713426475",
+        name='ООО "ДИСТАНЦИОННАЯ МНОГОПРОФИЛЬНАЯ КЛИНИКА № 1", ООО "ДМК № 1"',
+        short_name='ООО "ДМК № 1"',
+    )
+    await db_session.flush()
+
+    updated = await clean_polluted_issuer_names(db_session)
+    assert updated == 2
+    await db_session.refresh(alfa)
+    await db_session.refresh(carbon)
+    await db_session.refresh(clinic)
+    assert alfa.short_name == 'АО "АЛЬФА-БАНК"'
+    assert carbon.short_name == "ООО «Карбон Зиро»"
+    assert clinic.short_name == 'ООО "ДМК № 1"'
+
+    assert await clean_polluted_issuer_names(db_session) == 0

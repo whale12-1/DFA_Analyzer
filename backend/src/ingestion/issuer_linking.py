@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer
-from domain.names import company_names_match
+from domain.names import clean_issuer_name, company_names_match
 
 logger = structlog.get_logger(__name__)
 
@@ -117,6 +117,42 @@ async def load_unlinked_issuer_names(session: AsyncSession) -> list[tuple[str, i
     return [(str(name), int(count)) for name, count in rows if name and str(name).strip()]
 
 
+async def clean_polluted_issuer_names(session: AsyncSession) -> int:
+    """Идемпотентно очистить ``issuers.name`` и ``issuers.short_name`` от мусорных суффиксов.
+
+    Убирает прилипшие номера выпусков агрегатора ``цфа.рф`` после кавычек
+    (``АО "АЛЬФА-БАНК" №353`` → ``АО "АЛЬФА-БАНК"``) и утёкшие из таблиц PDF
+    хвосты «Дата государственной регистрации …». Легитимные номера внутри
+    кавычек («ДМК № 1») не затрагиваются; демо-эмитенты не трогаются.
+
+    :returns: сколько карточек эмитентов обновлено.
+    """
+    issuers = list((await session.scalars(select(Issuer).where(Issuer.is_demo.is_(False)))).all())
+    updated = 0
+    for issuer in issuers:
+        changed = False
+        cleaned_name = clean_issuer_name(issuer.name)[:512]
+        if cleaned_name and cleaned_name != issuer.name:
+            issuer.name = cleaned_name
+            changed = True
+        if issuer.short_name is not None:
+            cleaned_short = clean_issuer_name(issuer.short_name)[:256]
+            if cleaned_short and cleaned_short != issuer.short_name:
+                issuer.short_name = cleaned_short
+                changed = True
+        if changed:
+            updated += 1
+            logger.info(
+                "issuer_name_cleaned",
+                inn=issuer.inn,
+                name=issuer.name,
+                short_name=issuer.short_name,
+            )
+    if updated:
+        await session.flush()
+    return updated
+
+
 async def link_issues_by_name(session: AsyncSession) -> NameLinkReport:
     """Проставить ``issuer_inn`` выпускам без ИНН по наименованию эмитента.
 
@@ -177,6 +213,7 @@ async def link_issues_by_name(session: AsyncSession) -> NameLinkReport:
 __all__ = [
     "IssuerRef",
     "NameLinkReport",
+    "clean_polluted_issuer_names",
     "find_issuer_ref",
     "issuer_names",
     "link_issues_by_name",

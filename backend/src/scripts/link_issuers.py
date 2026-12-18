@@ -33,7 +33,11 @@ from core.config import Settings, get_settings
 from core.logging import configure_logging
 from db.session import create_engine, create_session_factory, session_scope
 from ingestion.http import MarketHttpClient
-from ingestion.issuer_linking import NameLinkReport, link_issues_by_name
+from ingestion.issuer_linking import (
+    NameLinkReport,
+    clean_polluted_issuer_names,
+    link_issues_by_name,
+)
 from ingestion.moex import resolve_issuer_inns
 
 logger = structlog.get_logger(__name__)
@@ -47,12 +51,14 @@ class LinkIssuersReport:
     """Итог добора привязок выпусков к эмитентам."""
 
     names: NameLinkReport
+    issuers_cleaned: int = 0
     moex_enabled: bool = False
     moex_linked: int = 0
 
     def as_lines(self) -> list[str]:
         """Человекочитаемый отчёт для консоли."""
-        lines = self.names.as_lines()
+        lines = [f"очистка наименований эмитентов: обновлено {self.issuers_cleaned}"]
+        lines.extend(self.names.as_lines())
         if self.moex_enabled:
             lines.append(f"MOEX ISS: привязано наименований {self.moex_linked}")
         elif self.moex_linked == 0:
@@ -72,9 +78,11 @@ async def run_link_issuers(
     engine = create_engine(app_settings)
     factory = create_session_factory(engine)
     names = NameLinkReport()
+    issuers_cleaned = 0
     moex_linked = 0
     try:
         async with session_scope(factory) as session:
+            issuers_cleaned = await clean_polluted_issuer_names(session)
             names = await link_issues_by_name(session)
             if use_moex:
                 client = MarketHttpClient.from_settings(app_settings)
@@ -87,9 +95,15 @@ async def run_link_issuers(
                     )
     finally:
         await engine.dispose()
-    report = LinkIssuersReport(names=names, moex_enabled=use_moex, moex_linked=moex_linked)
+    report = LinkIssuersReport(
+        names=names,
+        issuers_cleaned=issuers_cleaned,
+        moex_enabled=use_moex,
+        moex_linked=moex_linked,
+    )
     logger.info(
         "link_issuers_finished",
+        issuers_cleaned=issuers_cleaned,
         names_linked=names.names_linked,
         issues_linked=names.issues_linked,
         moex_linked=moex_linked,

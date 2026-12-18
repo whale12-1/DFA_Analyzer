@@ -40,7 +40,7 @@ from db.models.rates import CbrKeyRate, OfzYieldCurve
 from domain.benchmark import is_plausible_bond_ytm, ytm_upper_bound
 from domain.inn import is_valid_inn
 from domain.money import ensure_decimal
-from domain.names import company_names_match, normalize_company_name
+from domain.names import clean_issuer_name, company_names_match, normalize_company_name
 from domain.types import LiquidityTier
 from ingestion.http import MarketHttpClient, MarketHttpError
 from ingestion.raw import (
@@ -512,6 +512,7 @@ async def resolve_issuer_inns(
             continue
         inn, title = found
         issuer = await session.scalar(select(Issuer).where(Issuer.inn == inn))
+        cleaned_short = clean_issuer_name(name)[:256] or None
         if issuer is None:
             # Наименование из ОИС короче официального — храним его как short_name,
             # чтобы по нему можно было искать облигации на Мосбирже.
@@ -519,13 +520,13 @@ async def resolve_issuer_inns(
                 Issuer(
                     inn=inn,
                     name=title[:512],
-                    short_name=name[:256] or None,
+                    short_name=cleaned_short,
                     is_demo=False,
                 )
             )
             await session.flush()
-        elif issuer.short_name is None and name:
-            issuer.short_name = name[:256]
+        elif issuer.short_name is None and cleaned_short:
+            issuer.short_name = cleaned_short
             await session.flush()
         await session.execute(
             update(DfaIssue)
