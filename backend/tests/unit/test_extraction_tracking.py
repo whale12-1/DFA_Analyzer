@@ -28,4 +28,4 @@ def test_reparseable_statuses_include_needs_review_and_exclude_complete() -> Non
     assert ExtractionStatus.NEEDS_EXTRACTION in REPARSEABLE_STATUSES
     assert ExtractionStatus.NEEDS_REVIEW in REPARSEABLE_STATUSES
     assert ExtractionStatus.COMPLETE not in REPARSEABLE_STATUSES
-    assert EXTRACTOR_VERSION == "3"
+    assert EXTRACTOR_VERSION == "4"

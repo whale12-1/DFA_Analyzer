@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -35,7 +36,7 @@ from domain.ratings import (
     normalize_rating_code,
 )
 from ingestion.html import normalize_whitespace
-from ingestion.http import MarketHttpClient
+from ingestion.http import MarketHttpClient, MarketHttpError
 from ingestion.ratings.base import AGENCY_RAEXPERT, RatingParseError, RatingRecord
 
 logger = structlog.get_logger(__name__)
@@ -244,10 +245,39 @@ def to_record(card: RaexCard, *, subject: str | None = None) -> RatingRecord | N
     )
 
 
-async def fetch_csrf_token(client: MarketHttpClient) -> tuple[str | None, str]:
-    """Загрузить страницу поиска компаний и вернуть ``(CSRF-токен, HTML)``."""
-    html = await client.get_text(RAEX_COMPANIES_URL)
-    return extract_csrf_token(html), html
+async def fetch_csrf_token(
+    client: MarketHttpClient,
+    *,
+    attempts: int = 3,
+    retry_delay_seconds: float = 2.0,
+) -> tuple[str | None, str]:
+    """Загрузить страницу поиска компаний и вернуть ``(CSRF-токен, HTML)``.
+
+    Стартовая страница `/database/companies/` периодически даёт короткие
+    транзиентные обрывы соединения (~15–20 с): внешний backoff защищает от
+    пустого прогона всего агентства.
+    """
+    total = max(1, attempts)
+    last_exc: MarketHttpError | None = None
+    for attempt in range(1, total + 1):
+        try:
+            html = await client.get_text(RAEX_COMPANIES_URL)
+            return extract_csrf_token(html), html
+        except MarketHttpError as exc:
+            last_exc = exc
+            if attempt >= total:
+                break
+            wait = retry_delay_seconds * attempt
+            logger.warning(
+                "raexpert_start_page_retry",
+                attempt=attempt,
+                attempts=total,
+                wait_seconds=wait,
+                detail=str(exc)[:200],
+            )
+            await asyncio.sleep(wait)
+    assert last_exc is not None
+    raise last_exc
 
 
 async def search_companies(

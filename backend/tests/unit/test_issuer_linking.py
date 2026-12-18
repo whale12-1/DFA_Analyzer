@@ -83,3 +83,55 @@ def test_find_issuer_ref_matches_cfarf_issue_numbered_names() -> None:
     found, candidates = find_issuer_ref('ПАО "МТС" №1', [VTB, MTS, alfa, mts_telecom])
     assert candidates == 1
     assert found is not None and found.inn == "7740000076"
+
+
+def test_clean_and_match_block2_aliases_suffixes_and_homoglyphs() -> None:
+    assert clean_issuer_name('АО "Медскан" №7DD8348F') == 'АО "Медскан"'
+    assert clean_issuer_name("Акционерное общество «ЮЖМОРРЫБФЛОТ» №YMRF-1-DTPB-072027-00004") == (
+        "Акционерное общество «ЮЖМОРРЫБФЛОТ»"
+    )
+    assert clean_issuer_name('ООО "А7" №2-2') == 'ООО "А7"'
+    assert clean_issuer_name('ПАО "ПСБ"№') == 'ПАО "ПСБ"'
+
+    psb = IssuerRef(
+        inn="7744000912",
+        name='Публичное акционерное общество "Банк ПСБ"',
+        short_name='ПАО "БАНК ПСБ"',
+    )
+    akbars = IssuerRef(inn="1653001805", name='ПАО "АК БАРС" БАНК', short_name="ПАО «АК БАРС» БАНК")
+    rosatom = IssuerRef(inn="7706413348", name='ГОСКОРПОРАЦИЯ "РОСАТОМ"', short_name=None)
+    termoland = IssuerRef(inn="9719007379", name='ООО "УК "ТЕРМОЛЭНД"', short_name=None)
+    zhelezno = IssuerRef(inn="4345298272", name='ООО СПЕЦЗАСТРОЙЩИК "ЖЕЛЕЗНО"', short_name=None)
+    ymrf = IssuerRef(inn="2508098600", name='АО "ЮЖМОРРЫБФЛОТ"', short_name=None)
+    pool = [VTB, psb, akbars, rosatom, termoland, zhelezno, ymrf]
+
+    for raw, expected in [
+        ('ПАО "Промсвязьбанк"', "7744000912"),
+        ('ПАО "ПСБ"№28', "7744000912"),
+        ('ПАО "ВТБ" №17', "7702070139"),
+        ('ПАО "АК БАРС"№1', "1653001805"),
+        (
+            "Государственная корпорация по атомной энергии «Росатом» №RATM-1-DTPB-012027-00001",
+            "7706413348",
+        ),
+        ('ООО "Управляющая компания «Термолэнд"', "9719007379"),
+        ('ООО СЗ "ЖЕЛЕЗНО" №094CAB7C', "4345298272"),
+        # Латинская O в ОПФ АO
+        ('АO "ЮЖМОРРЫБФЛОТ"№2', "2508098600"),
+    ]:
+        found, candidates = find_issuer_ref(raw, pool)
+        assert candidates == 1, f"{raw!r} -> candidates={candidates}"
+        assert found is not None and found.inn == expected
+
+
+def test_two_letter_acronym_does_not_false_positive_subset() -> None:
+    from domain.names import company_names_match
+
+    assert company_names_match('ПК "Даймонд Клаб Москва"', 'ООО "АВТОЗАВОД "ГАЗ"') is False
+    assert (
+        company_names_match(
+            'ООО "ВОЛЬГИНСКИЙ ЗАВОД ЛИТЬЕВЫХ ПЛАСТМАСС"',
+            'ООО " ВИНОКОНЬЯЧНЫЙ ЗАВОД " АЛЬЯНС - 1892"',
+        )
+        is False
+    )

@@ -127,10 +127,97 @@ async def lookup_by_ogrn(
 
     document = json.loads(await client.get_text(EGRUL_RESULT_URL.format(token=token)))
     organizations = parse_search_result(document, ogrn=ogrn)
-    if not organizations:
-        logger.info("egrul_organization_not_found", ogrn=ogrn)
+    if len(organizations) != 1:
+        if not organizations:
+            logger.info("egrul_organization_not_found", ogrn=ogrn)
+        else:
+            logger.warning("egrul_organization_ambiguous", ogrn=ogrn, count=len(organizations))
         return None, document
     return organizations[0], document
+
+
+async def resolve_issuers_by_ogrn(
+    session: Any,
+    *,
+    client: MarketHttpClient,
+    request_pause_seconds: float = 0.5,
+    limit: int = 0,
+) -> tuple[int, int]:
+    """Консервативно восстановить ИНН по ``dfa_issues.issuer_ogrn`` через ЕГРЮЛ.
+
+    Создаёт запись ``issuers`` (если ИНН ещё не было в БД) и обновляет только
+    выпуски с ``issuer_inn IS NULL AND issuer_ogrn = <ogrn>``. Неоднозначные
+    ответы ЕГРЮЛ пропускаются.
+
+    :returns: ``(число ОГРН сопоставлено, число выпусков связано)``.
+    """
+    import asyncio
+
+    from sqlalchemy import func, select, update
+
+    from db.models.issue import DfaIssue
+    from db.models.issuer import Issuer
+    from ingestion.http import MarketHttpError
+
+    statement = (
+        select(DfaIssue.issuer_ogrn, func.count())
+        .where(
+            DfaIssue.is_demo.is_(False),
+            DfaIssue.issuer_inn.is_(None),
+            DfaIssue.issuer_ogrn.is_not(None),
+        )
+        .group_by(DfaIssue.issuer_ogrn)
+        .order_by(func.count().desc(), DfaIssue.issuer_ogrn)
+    )
+    if limit > 0:
+        statement = statement.limit(limit)
+    rows = (await session.execute(statement)).all()
+
+    ogrns_linked = 0
+    issues_linked = 0
+    for raw_ogrn, _cnt in rows:
+        ogrn = str(raw_ogrn or "").strip()
+        if not ogrn:
+            continue
+        if request_pause_seconds > 0:
+            await asyncio.sleep(request_pause_seconds)
+        try:
+            org, _doc = await lookup_by_ogrn(client, ogrn=ogrn)
+        except (MarketHttpError, EgrulParseError, ValueError) as exc:
+            logger.warning(
+                "egrul_ogrn_resolve_failed",
+                ogrn=ogrn,
+                error=type(exc).__name__,
+                detail=str(exc)[:200],
+            )
+            continue
+        if org is None:
+            continue
+        existing = await session.scalar(select(Issuer).where(Issuer.inn == org.inn))
+        if existing is None:
+            session.add(
+                Issuer(
+                    inn=org.inn,
+                    name=(org.name or org.inn)[:512],
+                    short_name=(org.name[:256] if org.name else None),
+                    ogrn=org.ogrn,
+                    is_demo=False,
+                )
+            )
+            await session.flush()
+        elif not existing.ogrn:
+            existing.ogrn = org.ogrn
+        result = await session.execute(
+            update(DfaIssue)
+            .where(DfaIssue.issuer_ogrn == ogrn, DfaIssue.issuer_inn.is_(None))
+            .values(issuer_inn=org.inn)
+        )
+        rowcount = int(getattr(result, "rowcount", 0) or 0)
+        ogrns_linked += 1
+        issues_linked += rowcount
+        logger.info("egrul_ogrn_linked", ogrn=ogrn, inn=org.inn, issues=rowcount)
+    await session.flush()
+    return ogrns_linked, issues_linked
 
 
 __all__ = [
@@ -141,4 +228,5 @@ __all__ = [
     "EgrulParseError",
     "lookup_by_ogrn",
     "parse_search_result",
+    "resolve_issuers_by_ogrn",
 ]

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+from typing import Final
 
 #: Организационно-правовые формы и служебные слова: не различают юрлица.
 #: Внимание: слова «корпорация», «компания», «группа» здесь НЕ перечислены —
@@ -188,9 +189,43 @@ def _transliterated_names_match(left: str, right: str) -> bool:
 
 _NON_WORD = re.compile(r"[^\w]+", flags=re.UNICODE)
 #: Номер выпуска агрегатора `цфа.рф`, приклеенный после закрывающей кавычки:
-#: ``АО "АЛЬФА-БАНК" №353``, ``АО "Банк ДОМ.РФ"№1``, ``АО "Дельта-Агро"№ 4``.
+#: ``АО "АЛЬФА-БАНК" №353``, ``АО "Банк ДОМ.РФ"№1``, ``АО "Дельта-Агро"№ 4``,
+#: ``АО "Медскан" №7DD8348F``, ``АО «ЮЖМОРРЫБФЛОТ» №YMRF-1-DTPB-072027-00004``,
+#: ``ООО "А7" №2-2``, висящий ``ПАО "ПСБ"№``.
 #: Номера внутри кавычек («Клиника № 1») не затрагиваются.
-_TRAILING_ISSUE_NUM_RE = re.compile(r'(?<=[»"”])\s*№\s*\d+\s*$')
+_TRAILING_ISSUE_NUM_RE = re.compile(r'(?<=[»"”])\s*№\s*[0-9A-Za-zА-Яа-я/-]*\s*$')
+#: Латинские двойники в кириллических ОПФ (``АO`` → ``АО``, ``OOО`` → ``ООО``).
+_HOMOGLYPH_MAP = str.maketrans(
+    {
+        "a": "а",
+        "c": "с",
+        "e": "е",
+        "k": "к",
+        "m": "м",
+        "o": "о",
+        "p": "р",
+        "t": "т",
+        "x": "х",
+        "y": "у",
+    }
+)
+#: Консервативные канонические синонимы (применяются только к уже известным
+#: живым эмитентам в `issuer_linking.py` и `domain.names`).
+_EXACT_TOKEN_ALIASES: tuple[tuple[str, str], ...] = (
+    ("управляющая компания", "ук"),
+    ("специализированный застройщик", "сз"),
+    ("спецзастройщик", "сз"),
+    ("государственная корпорация", "госкорпорация"),
+    ("промсвязьбанк", "банк псб"),
+    ("псб", "банк псб"),
+)
+#: Слова-хвосты, которые не различают известный банк/корпорацию при точном
+#: совпадении уникального бренда (``ПАО "ВТБ"`` ↔ ``БАНК ВТБ (ПАО)``,
+#: ``ПАО "АК БАРС"`` ↔ ``ПАО «АК БАРС» БАНК``, ``… по атомной энергии Росатом``).
+_BRAND_NOISE_PHRASES: tuple[str, ...] = (
+    "по атомной энергии",
+    "атомной энергии",
+)
 #: Утёкшие при разборе таблицы PDF соседние реквизиты (напр. «Карбон Зиро»).
 _LEAKED_REG_TAIL_RE = re.compile(
     r"\s+(?:Дата государственной регистрации|Наименование регистрирующего органа)\b.*$",
@@ -214,11 +249,35 @@ def clean_issuer_name(value: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _normalize_legal_homoglyphs(token: str) -> str:
+    """Исправить латинские двойники в кириллических ОПФ (``аo`` → ``ао``)."""
+    if len(token) <= 4 and not token.isascii():
+        return token.translate(_HOMOGLYPH_MAP)
+    if token in {"ooo", "ao", "pao", "zao", "oao"}:
+        return token.translate(_HOMOGLYPH_MAP)
+    return token
+
+
+def _canonicalize_phrase(text: str) -> str:
+    """Заменить однозначные длинные формы и брендовые синонимы на канонический вид."""
+    result = f" {text} "
+    for source, target in _EXACT_TOKEN_ALIASES:
+        result = result.replace(f" {source} ", f" {target} ")
+    for noise in _BRAND_NOISE_PHRASES:
+        result = result.replace(f" {noise} ", " ")
+    # Избавляемся от дублирования «банк банк псб».
+    result = re.sub(r"\bбанк\s+банк\b", "банк", result)
+    return " ".join(result.split())
+
+
 def normalize_company_name(value: str) -> str:
     """Привести наименование к сравнимому виду: нижний регистр, без ОПФ и пунктуации."""
     text = clean_issuer_name(value).casefold().replace("ё", "е")
     text = _NON_WORD.sub(" ", text)
-    tokens = [token for token in text.split() if token and token not in LEGAL_FORM_TOKENS]
+    raw_tokens = [_normalize_legal_homoglyphs(token) for token in text.split() if token]
+    filtered = [token for token in raw_tokens if token not in LEGAL_FORM_TOKENS]
+    canonical = _canonicalize_phrase(" ".join(filtered))
+    tokens = [token for token in canonical.split() if token and token not in LEGAL_FORM_TOKENS]
     return " ".join(tokens)
 
 
@@ -240,6 +299,18 @@ def _expand_acronym(tokens: list[str], vocabulary: list[str]) -> list[str] | Non
     return None
 
 
+#: Консервативный список известных пар без слова «банк» (``ПАО "ВТБ"`` ↔ ``БАНК ВТБ``).
+_BANK_BRAND_ALIASES: Final[frozenset[str]] = frozenset({"втб", "ак барс"})
+
+
+def _strip_known_bank_word(tokens: list[str]) -> set[str]:
+    """Для однозначных брендов банков (ВТБ, АК БАРС) слово ``банк`` не обязательно."""
+    joined = " ".join(t for t in tokens if t != "банк")
+    if joined in _BANK_BRAND_ALIASES:
+        return set(joined.split())
+    return set(tokens)
+
+
 def company_names_match(left: str, right: str) -> bool:
     """Проверить, что два наименования обозначают одно юрлицо.
 
@@ -247,7 +318,9 @@ def company_names_match(left: str, right: str) -> bool:
     ``Публичное акционерное общество «МТС-Банк»`` совпадают; ``МТС`` и
     ``МТС Банк`` — нет (одно короткое слово слишком слабый признак).
     Дополнительно раскрываются сокращения из инициалов: ``АБ «Россия»`` и
-    ``Акционерный Банк «Россия»`` — одно юрлицо.
+    ``Акционерный Банк «Россия»`` — одно юрлицо. Для коротких 2-буквенных
+    сокращений требуется **полное** совпадение множеств (без вложенности),
+    чтобы избежать ложных срабатываний на ``КБ``/``ПК`` и ``завод``.
     """
     left_tokens = normalize_company_name(left).split()
     right_tokens = normalize_company_name(right).split()
@@ -255,21 +328,27 @@ def company_names_match(left: str, right: str) -> bool:
         return False
     if set(left_tokens) == set(right_tokens):
         return True
+    if _strip_known_bank_word(left_tokens) == _strip_known_bank_word(right_tokens):
+        return True
     if _transliterated_names_match(left, right):
         return True
 
     expanded_left = _expand_acronym(left_tokens, right_tokens)
     expanded_right = _expand_acronym(right_tokens, left_tokens)
 
-    for expanded, other in (
-        (expanded_left, right_tokens),
-        (expanded_right, left_tokens),
+    for orig_tokens, expanded, other in (
+        (left_tokens, expanded_left, right_tokens),
+        (right_tokens, expanded_right, left_tokens),
     ):
         if expanded is None:
             continue
         if set(expanded) == set(other):
             return True
-        # Сравнение по «вложенности» после раскрытия сокращения.
+        # Для 2-буквенных аббревиатур («КБ», «ПК») запрещаем частичную вложенность:
+        # иначе «ПК Даймонд» ложно цепляется к чужим заводам/компаниям.
+        had_two_letter = any(len(t) == 2 and t not in other for t in orig_tokens)
+        if had_two_letter:
+            continue
         smaller, bigger = (
             (set(expanded), set(other))
             if len(set(expanded)) <= len(set(other))

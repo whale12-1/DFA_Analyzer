@@ -74,11 +74,15 @@ from extraction.text import flatten, parse_amount
 #: Машинное имя шаблона (``ExtractedIssueTerms.source_template``).
 TEMPLATE = "atomyze_decision"
 
-#: Раздел реквизитов эмитента (раздел 2 решения).
-ISSUER_SECTION = r"Сведения об Эмитенте"
+#: Раздел реквизитов эмитента (раздел 2 решения; в MINETOKEN 2.0 заголовок другой).
+ISSUER_SECTION = (
+    r"(?:Сведения об Эмитенте|"
+    r"Сведения о лице,\s*выпускающем\s+(?:цифровые\s+финансовые\s+активы|ЦФА))"
+)
 ISSUER_SECTION_STOP: tuple[str, ...] = (
     r"Сведения об Операторе",
     r"Сведения об операторе",
+    r"Сведения о сайте",
     r"Вид и объ[её]м прав",
 )
 #: Оператор ОИС — ООО «АТОМАЙЗ»: его ОГРН известен из раздела 3 каждого решения.
@@ -185,19 +189,27 @@ _INN_IN_WINDOW_RE = re.compile(r"ИНН\s*:?\s*(?<!\d)(\d{12}|\d{10})(?!\d)")
 _OGRN_IN_WINDOW_RE = re.compile(r"(?<!\d)(\d{13})(?!\d)")
 
 
+_OPERATOR_WINDOW_STOP_RE = re.compile(
+    r"Сведения о лице,\s*выпускающем|Сведения об Эмитенте",
+    re.IGNORECASE,
+)
+
+
 def operator_requisites(document: PdfDocument) -> tuple[frozenset[str], frozenset[str]]:
     """ИНН и ОГРН **оператора** ООО «АТОМАЙЗ» из текста решения.
 
-    Реквизиты оператора стоят в разделе 3 сразу после его названия. Окно после
-    каждого упоминания оператора читается, чтобы отсечь их от реквизитов
-    эмитента: подставить ОГРН платформы вместо ОГРН эмитента — значит сломать
-    карточку эмитента и восстановление ИНН через ГИР БО ФНС.
+    Реквизиты оператора стоят сразу после его названия. Окно ограничивается
+    200 символами и обрывается на начале раздела эмитента, чтобы ОГРН эмитента
+    (как в ``MINETOKEN-2.0`` у ООО «Цифровые активы») не попадал в запретный список.
     """
     flat = flatten(document.joined_text())
     inns: set[str] = set()
     ogrns: set[str] = {OPERATOR_OGRN}
     for match in OPERATOR_MARKER_RE.finditer(flat):
-        window = flat[match.end() : match.end() + 400]
+        window = flat[match.end() : match.end() + 200]
+        stop = _OPERATOR_WINDOW_STOP_RE.search(window)
+        if stop is not None:
+            window = window[: stop.start()]
         inns.update(_INN_IN_WINDOW_RE.findall(window))
         ogrns.update(_OGRN_IN_WINDOW_RE.findall(window))
     return frozenset(inns), frozenset(ogrns)

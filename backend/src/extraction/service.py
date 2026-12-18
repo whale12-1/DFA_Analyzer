@@ -80,7 +80,7 @@ SCHEDULE_ERRORS = (ScheduleError, CashFlowError)
 #: Версия детерминированного экстрактора: при обновлении правил парсера
 #: инкремент версии автоматически включает переразбор ``needs_extraction`` и
 #: ``needs_review`` даже при неизменном ``sha256`` документа.
-EXTRACTOR_VERSION: Final[str] = "3"
+EXTRACTOR_VERSION: Final[str] = "4"
 #: Статусы, которые автоматически переразбираются при новом документе или
 #: новой версии экстрактора (``complete`` без ``force`` не трогаем).
 REPARSEABLE_STATUSES: Final[tuple[ExtractionStatus, ...]] = (
