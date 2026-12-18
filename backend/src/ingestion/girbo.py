@@ -480,7 +480,7 @@ async def _store_search_raw(
         session,
         storage,
         source=SOURCE_GIRBO_SEARCH,
-        external_id=f"search:{query}",
+        external_id=f"search:{query}"[:256],
         content_type="application/json",
         payload=json_payload(source_url=f"{GIRBO_SEARCH_URL}?query={query}", document=document),
         fetched_at=fetched_at,
