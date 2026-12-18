@@ -22,6 +22,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.storage import FileStorage
+from domain.types import DocumentUnavailableReason
 from ingestion.archive import ArchiveError, extract_pdf_from_zip
 from ingestion.html import ExtractedLink
 from ingestion.ois.base import BaseOisConnector, DocumentRef, RawOisIssue, document_file_name
@@ -108,7 +109,24 @@ class ArchiveDocumentConnector(BaseOisConnector):
         """Скачать документ, не прерывая синхронизацию из-за одного битого архива."""
         try:
             return await super().fetch_document(session, storage, issue=issue)
-        except (ArchiveError, RawDocumentError) as exc:
+        except ArchiveError as exc:
+            detail = str(exc).lower()
+            self.last_unavailable_reason = (
+                DocumentUnavailableReason.NOT_A_DOCUMENT
+                if "не pdf и не архив" in detail
+                else DocumentUnavailableReason.EMPTY_ARCHIVE
+            )
+            logger.warning(
+                "ois_document_skipped",
+                ois=self.slug,
+                external_id=issue.external_id,
+                url=issue.pdf_url,
+                error=type(exc).__name__,
+                detail=str(exc)[:300],
+            )
+            return None
+        except RawDocumentError as exc:
+            self.last_unavailable_reason = DocumentUnavailableReason.NOT_A_DOCUMENT
             logger.warning(
                 "ois_document_skipped",
                 ois=self.slug,
