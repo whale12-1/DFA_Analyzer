@@ -288,6 +288,8 @@ class MarketSource(StrEnum):
     GIRBO = "girbo"
     #: Отчётность и нормативы кредитных организаций (ЦБ РФ CreditOrgInfo.asmx).
     CBR_BANKS = "cbr_banks"
+    #: Арбитражные иски и банкротства эмитентов (Федресурс + Checko API v2).
+    ARBITRATION = "arbitration"
     #: Кредитные рейтинги: официальные реестры АКРА и Эксперт РА (этап 3Б-1).
     RATINGS_ACRA = "ratings_acra"
     RATINGS_RAEXPERT = "ratings_raexpert"

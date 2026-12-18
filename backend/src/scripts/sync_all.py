@@ -52,6 +52,8 @@ from ingestion.ois.gazprombank import FULL_CATALOG_LIMIT
 from ingestion.raw import DOCX_CONTENT_TYPE, PDF_CONTENT_TYPE
 from scripts.extract_pdfs import run_extract_pdfs
 from scripts.recompute import run_recompute
+from scripts.sync_arbitration import run_sync_arbitration
+from scripts.sync_bank_financials import run_sync_bank_financials
 from scripts.sync_cfarf import DEFAULT_PDF_LIMIT as DEFAULT_CFARF_PDF_LIMIT
 from scripts.sync_cfarf import run_sync_cfarf
 from scripts.sync_issuers import run_sync_issuers
@@ -295,6 +297,36 @@ def _extract_market(result: object) -> tuple[bool, int, str]:
     return result.ok, records, detail
 
 
+def _extract_cbr_banks(result: object) -> tuple[bool, int, str]:
+    from ingestion.cbr_banks import BankSyncReport
+    from ingestion.runs import SyncStepResult
+
+    assert isinstance(result, tuple)
+    report, step = result
+    assert isinstance(report, BankSyncReport)
+    assert isinstance(step, SyncStepResult)
+    detail = (
+        f"банков {report.banks_checked}, срезов {report.snapshots_stored}, "
+        f"пропущено (НФО) {report.banks_skipped_no_regn}"
+    )
+    return step.ok, report.snapshots_stored, detail
+
+
+def _extract_arbitration(result: object) -> tuple[bool, int, str]:
+    from ingestion.runs import SyncStepResult
+    from scripts.sync_arbitration import ArbitrationSyncReport
+
+    assert isinstance(result, tuple)
+    report, step = result
+    assert isinstance(report, ArbitrationSyncReport)
+    assert isinstance(step, SyncStepResult)
+    detail = (
+        f"эмитентов {report.issuers_checked}, снимков {report.snapshots_stored}, "
+        f"банкротств {report.bankrupt_found}"
+    )
+    return step.ok, report.snapshots_stored, detail
+
+
 def _extract_recompute(result: object) -> tuple[bool, int, str]:
     from scripts.recompute import RecomputeReport
 
@@ -380,6 +412,22 @@ async def run_sync_all(
             "girbo",
             lambda: run_sync_issuers(settings=app_settings, limit=0),
             _extract_issuers,
+            skip=skip_set,
+        )
+    )
+    stages.append(
+        await _run_stage(
+            "cbr_banks",
+            lambda: run_sync_bank_financials(settings=app_settings, limit=0),
+            _extract_cbr_banks,
+            skip=skip_set,
+        )
+    )
+    stages.append(
+        await _run_stage(
+            "arbitration",
+            lambda: run_sync_arbitration(settings=app_settings, limit=0),
+            _extract_arbitration,
             skip=skip_set,
         )
     )

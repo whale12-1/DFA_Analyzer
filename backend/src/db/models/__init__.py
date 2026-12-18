@@ -8,6 +8,7 @@ from db.models.bank_metrics import IssuerBankMetrics
 from db.models.cashflow import CashFlowRecord
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
+from db.models.litigation import IssuerLitigationSnapshot
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
 from db.models.profile import IssuerProfileRecord
@@ -27,6 +28,7 @@ __all__ = [
     "IssuerAudit",
     "IssuerBankMetrics",
     "IssuerFinancial",
+    "IssuerLitigationSnapshot",
     "IssuerProfileRecord",
     "IssuerRating",
     "MoexBond",

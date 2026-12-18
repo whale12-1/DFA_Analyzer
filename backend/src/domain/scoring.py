@@ -59,6 +59,11 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from domain.arbitration import (
+    BankCapitalSnapshot,
+    LitigationSnapshot,
+    evaluate_arbitration_risk,
+)
 from domain.debt_spiral import (
     DFA_VOLUME_CODE,
     FUNDING_COST_CODE,
@@ -511,6 +516,16 @@ FACTOR_RISK_GROUPS: dict[str, str] = {
     "market_gspread_elevated": "market_spread",
     "rating_distressed": "rating",
     "rating_speculative": "rating",
+    "arbitration_active_high": "arbitration",
+    "arbitration_active_medium": "arbitration",
+    "arbitration_acceleration_high": "arbitration",
+    "arbitration_acceleration_medium": "arbitration",
+    "arbitration_bank_capital_critical": "arbitration",
+    "arbitration_bank_capital_elevated": "arbitration",
+    "bankruptcy_status_fedresurs": "bankruptcy",
+    "bankruptcy_active_case": "bankruptcy",
+    "bankruptcy_intention_recent": "bankruptcy",
+    "bankruptcy_intention_past_year": "bankruptcy",
 }
 
 #: Группы сигналов долговой спирали: рефинансирование встык и серийные займы —
@@ -600,6 +615,10 @@ class IssuerProfile:
     #: Явное переопределение типа эмитента (``bank``/``spv``/``leasing``/``corporate``).
     #: По умолчанию тип определяется по ИНН и названию (:mod:`domain.issuer_kind`).
     issuer_kind: IssuerKind | str | None = None
+    #: Последний срез банковских форм ЦБ РФ (для банковского скоринга и исков).
+    bank_metrics: BankCapitalSnapshot | None = None
+    #: Последний снимок арбитражных исков и банкротных сигналов (Федресурс / Checko).
+    litigation: LitigationSnapshot | None = None
 
     @property
     def kind_classification(self) -> IssuerKindClassification:
@@ -1574,6 +1593,43 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
         factors.append(_missing_financials_factor(profile, kind=kind))
     else:
         factors.extend(_financial_factors(latest, ratios, kind=kind))
+    if kind is IssuerKind.BANK and profile.bank_metrics is not None:
+        bm = profile.bank_metrics
+        parts: list[str] = []
+        if bm.effective_capital is not None:
+            parts.append(f"капитал {format_rub(bm.effective_capital)}")
+        if bm.n1_0 is not None:
+            parts.append(f"Н1.0 {bm.n1_0:.2f}%")
+        if bm.total_assets_f806 is not None:
+            parts.append(f"активы {format_rub(bm.total_assets_f806)}")
+        if parts:
+            factors.append(
+                RiskFactor(
+                    code="bank_cbr_metrics",
+                    severity=RiskSeverity.INFO,
+                    title=f"Отчётность ЦБ РФ на {bm.report_date.isoformat()}",
+                    detail=", ".join(parts),
+                    params={"report_date": bm.report_date.isoformat()},
+                )
+            )
+    if profile.litigation is not None:
+        for signal in evaluate_arbitration_risk(
+            profile.litigation,
+            kind=kind,
+            reference_date=profile.reference_date or profile.litigation.as_of_date,
+            revenue=latest.revenue if latest is not None else None,
+            equity=latest.equity if latest is not None else None,
+            bank_metrics=profile.bank_metrics,
+        ):
+            factors.append(
+                RiskFactor(
+                    code=signal.code,
+                    severity=signal.severity,
+                    title=signal.title,
+                    detail=signal.detail,
+                    params=signal.params,
+                )
+            )
     factors.extend(
         _spiral_factors(
             spiral,

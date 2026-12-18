@@ -90,6 +90,16 @@ class Settings(BaseSettings):
     #: (`scripts.audit_issuers --disclosure`), секунды.
     edisclosure_request_pause_seconds: float = 1.0
 
+    # --- Мониторинг арбитражных исков и банкротств (Федресурс + Checko API v2) ---
+    #: API-ключ Checko (бесплатный тир: до 100 запросов/сутки; пусто — только Федресурс).
+    checko_api_key: str | None = None
+    #: Суточный бюджет запросов Checko API (с запасом под бесплатный лимит 100/сутки).
+    checko_daily_budget: int = 90
+    #: Включить проверку банкротных сообщений и статуса через fedresurs.ru.
+    fedresurs_enabled: bool = True
+    #: Вежливая пауза между запросами к Федресурсу / Checko, секунды.
+    litigation_request_pause_seconds: float = 0.5
+
     # --- Локальная LLM для аналитических отчётов (Ollama, этап 3В-3) ---
     #: Адрес локального Ollama API (`ollama serve`).
     ollama_base_url: str = "http://localhost:11434"
