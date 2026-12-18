@@ -21,6 +21,7 @@ import { chromium } from "playwright";
 const results = [];
 const consoleErrors = [];
 const pageErrors = [];
+const unexpectedFailedRequests = [];
 
 function check(name, condition, detail = "") {
   results.push({ name, ok: Boolean(condition), detail });
@@ -31,21 +32,33 @@ const browser = await chromium.launch({ channel: "chrome", headless: true });
 const context = await browser.newContext({ locale: "ru-RU" });
 const page = await context.newPage();
 
+/** URL намеренных негативных проверок 404 (не считаются ошибкой сети/консоли). */
+const EXPECTED_404_PATHS = ["/issuers/7707083893", "/issuers/9999999999", "/issues/999999"];
+function isExpected404(url) {
+  return EXPECTED_404_PATHS.some((path) => url.includes(path));
+}
+
 page.on("console", (message) => {
   if (message.type() !== "error") {
     return;
   }
   const text = message.text();
-  // Ожидаемый шум: 404 от намеренных негативных проверок (несуществующий ИНН) и
-  // 422 от `/simulation` на погашенных/неразобранных выпусках — страница
-  // обрабатывает его плашкой «Симуляция недоступна», а не падением.
-  const isExpected422 =
-    text.includes("422") && (message.location()?.url ?? "").includes("/simulation");
-  if (!text.includes("404") && !isExpected422) {
-    consoleErrors.push(text);
+  const url = message.location()?.url ?? "";
+  if (text.includes("404") && (isExpected404(url) || isExpected404(page.url()))) {
+    return;
   }
+  consoleErrors.push(text);
 });
 page.on("pageerror", (error) => pageErrors.push(String(error)));
+page.on("response", (response) => {
+  if (response.status() < 400) {
+    return;
+  }
+  if (response.status() === 404 && isExpected404(response.url())) {
+    return;
+  }
+  unexpectedFailedRequests.push(`${response.status()} ${response.url()}`);
+});
 
 /** Базовый адрес API: часть проверок берёт данные напрямую из контракта. */
 const apiBase = "http://127.0.0.1:8000";
@@ -113,9 +126,17 @@ check("скринер: премия в базисных пунктах", bodyTex
 
 const rowsBefore = await rowCount();
 const totalBefore = await totalCount();
-check("скринер: строки отрисованы из БД", rowsBefore >= 5, `rows=${rowsBefore}`);
+check("скринер: строки отрисованы из БД (SSR = PAGE_SIZE 20)", rowsBefore === 20, `rows=${rowsBefore}`);
+const marketHeaderHeight = await page
+  .locator('section[aria-label="Рыночные данные"]')
+  .evaluate((el) => Math.round(el.getBoundingClientRect().height));
+check(
+  "шапка: компактная высота MarketHeader (<= 300px)",
+  marketHeaderHeight > 0 && marketHeaderHeight <= 300,
+  `height=${marketHeaderHeight}px`,
+);
 check("скринер: пагинация по серверу", totalBefore >= rowsBefore, `total=${totalBefore}`);
-check("скринер: счётчик пагинации", /строки\s*1–\d+\s*из\s*\d+/.test(bodyText), `total=${totalBefore}`);
+check("скринер: счётчик пагинации", /строки\s*1–20\s*из\s*\d+/.test(bodyText), `total=${totalBefore}`);
 
 // --- 2. Переключатель источника данных: Все / Живые ОИС / Демо -------------
 const scopeGroup = page.getByRole("group", { name: "Источник данных" });
@@ -148,9 +169,13 @@ if (pdfHref) {
 }
 const oisLink = page.locator('table tbody a[title="Страница выпуска на сайте ОИС"]').first();
 const oisHref = (await oisLink.getAttribute("href")) ?? "";
-// Площадок ОИС несколько (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ, Атомайз) — проверяется
-// https-адрес карточки выпуска на сайте площадки, а не конкретный домен.
-check("источник: ссылка на страницу выпуска ОИС", /^https:\/\/[a-z0-9.-]+\.(ru|com)\//.test(oisHref), oisHref);
+// Площадок ОИС несколько (Токеон, ЦФА Хаб, СПБ Биржа, ВТБ, Атомайз, цфа.рф) —
+// проверяется https-адрес карточки выпуска, включая punycode `.xn--p1ai`.
+check(
+  "источник: ссылка на страницу выпуска ОИС",
+  /^https:\/\/[a-z0-9.-]+\.(ru|com|xn--p1ai)\//.test(oisHref),
+  oisHref,
+);
 
 await selectScope("Демо");
 const demoTotal = await totalCount();
@@ -1308,31 +1333,79 @@ check(
   oisOptionLabels.slice(0, 14).join(", "),
 );
 
-// --- 13.5. Адаптивность: 1440px и 1024px без горизонтального скролла -------
+// --- 13.5. Адаптивность, новые бейджи, пагинация эмитента и 0 переполнений ---
+// Крупный банковский эмитент (Сбербанк КИБ): клиентская пагинация + бейдж «Банк».
+const sberIssuerRes = await page.goto("http://localhost:3000/issuers/7710048970", {
+  waitUntil: "networkidle",
+});
+if (sberIssuerRes?.status() === 200) {
+  const sberBody = await page.innerText("body");
+  const sberIssueRows = await page.locator("table").first().locator("tbody tr").count();
+  check(
+    "эмитент-банк (Сбербанк КИБ): таблица выпусков пагинирована (<= 15 строк)",
+    sberIssueRows > 0 && sberIssueRows <= 15,
+    `rows=${sberIssueRows}`,
+  );
+  check("эмитент-банк (Сбербанк КИБ): бейдж типа эмитента «Банк»", sberBody.includes("Банк"));
+}
+
+// Новые аналитические бейджи в карточках выпусков (ofz_curve_clamped / document_unavailable).
+const clampedApi = await (
+  await context.request.get(`${apiBase}/api/v1/issues?limit=100`)
+).json();
+const clampedIssue = clampedApi.items.find((item) => item.ofz_curve_clamped === true);
+if (clampedIssue) {
+  await page.goto(`http://localhost:3000/issues/${clampedIssue.id}`, { waitUntil: "networkidle" });
+  const clampedBody = await page.innerText("body");
+  check(
+    "выпуск (clamped): бейдж края кривой ОФЗ",
+    clampedBody.includes("край кривой ОФЗ"),
+    clampedIssue.external_id,
+  );
+}
+
 for (const [width, height] of [
   [1440, 900],
+  [1280, 800],
   [1024, 768],
 ]) {
   await page.setViewportSize({ width, height });
   for (const path of ["/", "/upcoming", "/issuers/9704168849"]) {
     await page.goto(`http://localhost:3000${path}`, { waitUntil: "networkidle" });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
+    const { docOverflow, tableOverflow } = await page.evaluate(() => {
+      const table = document.querySelector("table");
+      const wrapper = table?.parentElement;
+      return {
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        tableOverflow: wrapper ? Math.round(wrapper.scrollWidth - wrapper.clientWidth) : 0,
+      };
+    });
     check(
       `адаптивность ${width}px ${path}: нет горизонтального скролла`,
-      overflow <= 1,
-      `overflow=${overflow}`,
+      docOverflow <= 1,
+      `overflow=${docOverflow}`,
     );
+    if (width >= 1280 && path === "/") {
+      check(
+        `адаптивность ${width}px /: таблица без внутреннего переполнения`,
+        tableOverflow <= 1,
+        `tableOverflow=${tableOverflow}`,
+      );
+    }
   }
 }
 await page.setViewportSize({ width: 1280, height: 720 });
 
-// --- 14. Консоль браузера --------------------------------------------------
+// --- 14. Консоль браузера и сетевые ошибки ---------------------------------
 check(
   "консоль браузера без ошибок",
   consoleErrors.length === 0 && pageErrors.length === 0,
   [...consoleErrors, ...pageErrors].join(" | ").slice(0, 400),
+);
+check(
+  "нет неожиданных HTTP-ошибок (>= 400)",
+  unexpectedFailedRequests.length === 0,
+  unexpectedFailedRequests.join(" | ").slice(0, 400),
 );
 
 await browser.close();

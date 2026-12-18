@@ -314,6 +314,7 @@ export function IssuesTable({
   const [clientPage, setClientPage] = useState(0);
   const isControlled = sorting !== undefined && onSortingChange !== undefined;
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table v8 useReactTable returns non-memoizable helpers
   const table = useReactTable({
     data: items,
     columns,
