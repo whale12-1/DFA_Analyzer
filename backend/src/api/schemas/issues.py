@@ -11,8 +11,10 @@ from api.schemas.common import ApiModel
 from domain.monte_carlo import PdAnchorSource, SimulationImpact
 from domain.types import (
     CouponType,
+    DocumentUnavailableReason,
     ExtractionStatus,
     FlowType,
+    InstrumentKind,
     KeyRateSource,
     MetricsSkipReason,
     PremiumClass,
@@ -72,6 +74,21 @@ class IssueListItem(ApiModel):
     extraction_status: ExtractionStatus = Field(
         description="Полнота данных: complete / needs_extraction / needs_review / failed"
     )
+    document_unavailable_reason: DocumentUnavailableReason | None = Field(
+        default=None,
+        description=(
+            "Причина недоступности текста «Решения о выпуске» "
+            "(empty_url, sber_unavailable, empty_archive, scanned_document и др.); "
+            "null — документ доступен или ещё не проверялся"
+        ),
+    )
+    instrument_kind: InstrumentKind | None = Field(
+        default=None,
+        description=(
+            "Экономический тип инструмента ЦФА (debt, structured, commodity_hybrid, "
+            "equity_like, amortizing, charity_or_non_debt); null — не классифицирован"
+        ),
+    )
     is_demo: bool = Field(description="Демонстрационные данные seed")
     is_matured: bool = Field(
         default=False,
@@ -123,9 +140,10 @@ class IssueListItem(ApiModel):
     metrics_skip_reason: MetricsSkipReason | None = Field(
         default=None,
         description=(
-            "Причина, по которой метрики не рассчитаны/неполны: needs_extraction, "
-            "needs_review, failed, incomplete_data, calculation_error, matured, "
-            "missing_ofz_curve, missing_benchmark; null — метрики полные"
+            "Причина, по которой метрики не рассчитаны/неполны: non_debt_instrument, "
+            "document_unavailable, needs_extraction, needs_review, failed, incomplete_data, "
+            "calculation_error, matured, missing_ofz_curve, missing_benchmark; "
+            "null — метрики полные"
         ),
     )
     premium_class: PremiumClass | None = Field(
@@ -273,6 +291,20 @@ class IssueCardResponse(ApiModel):
     has_collateral: bool | None
     validation_status: ValidationStatus
     extraction_status: ExtractionStatus
+    document_unavailable_reason: DocumentUnavailableReason | None = Field(
+        default=None,
+        description=(
+            "Причина недоступности текста «Решения о выпуске» "
+            "(empty_url, sber_unavailable, empty_archive, scanned_document и др.)"
+        ),
+    )
+    instrument_kind: InstrumentKind | None = Field(
+        default=None,
+        description=(
+            "Экономический тип инструмента ЦФА (debt, structured, commodity_hybrid, "
+            "equity_like, amortizing, charity_or_non_debt)"
+        ),
+    )
     extraction_notes: list[ExtractionNoteItem] = Field(default_factory=list)
     legal_terms: list[LegalClauseItem] = Field(default_factory=list)
     is_demo: bool

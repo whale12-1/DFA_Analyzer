@@ -1452,6 +1452,24 @@
         "title": "DebtSpiralSignalSchema",
         "description": "Один сигнал долговой спирали по выпускам ЦФА эмитента."
       },
+      "DocumentUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "empty_url",
+          "expired_atomyze_stream",
+          "cfarf_flipbook",
+          "unsupported_extension",
+          "sber_unavailable",
+          "tokeon_no_pdf",
+          "empty_archive",
+          "html_response",
+          "not_a_document",
+          "scanned_document",
+          "legacy_doc_format"
+        ],
+        "title": "DocumentUnavailableReason",
+        "description": "Терминальная причина, по которой текст «Решения о выпуске» недоступен.\n\n``NULL`` в ``dfa_issues.document_unavailable_reason`` означает, что документ\nуже скачан либо ещё не проверялся. Непустое значение фиксирует объективную\nпричину недоступности (синхронизировано с ``SkipReason`` в ``cfarf_links``),\nчтобы повторные прогоны не тратили HTTP-бюджет, а отчёты и UI не маскировали\nнедоступный документ под ошибку парсера."
+      },
       "DossierAuditItem": {
         "properties": {
           "risk_level": {
@@ -2236,6 +2254,19 @@
         "title": "HealthReadyResponse",
         "description": "Ответ readiness-пробника: готовность принимать трафик."
       },
+      "InstrumentKind": {
+        "type": "string",
+        "enum": [
+          "debt",
+          "structured",
+          "commodity_hybrid",
+          "equity_like",
+          "amortizing",
+          "charity_or_non_debt"
+        ],
+        "title": "InstrumentKind",
+        "description": "Тип инструмента ЦФА по экономической природе.\n\nОтделяет стандартные долговые ЦФА (для которых считаются XIRR и спреды) от\nнестандартных/недолговых бумаг, где доходность к погашению не определена."
+      },
       "IssueCardResponse": {
         "properties": {
           "id": {
@@ -2425,6 +2456,28 @@
           },
           "extraction_status": {
             "$ref": "#/components/schemas/ExtractionStatus"
+          },
+          "document_unavailable_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Причина недоступности текста «Решения о выпуске» (empty_url, sber_unavailable, empty_archive, scanned_document и др.)"
+          },
+          "instrument_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstrumentKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Экономический тип инструмента ЦФА (debt, structured, commodity_hybrid, equity_like, amortizing, charity_or_non_debt)"
           },
           "extraction_notes": {
             "items": {
@@ -2814,6 +2867,28 @@
             "$ref": "#/components/schemas/ExtractionStatus",
             "description": "Полнота данных: complete / needs_extraction / needs_review / failed"
           },
+          "document_unavailable_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Причина недоступности текста «Решения о выпуске» (empty_url, sber_unavailable, empty_archive, scanned_document и др.); null — документ доступен или ещё не проверялся"
+          },
+          "instrument_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstrumentKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Экономический тип инструмента ЦФА (debt, structured, commodity_hybrid, equity_like, amortizing, charity_or_non_debt); null — не классифицирован"
+          },
           "is_demo": {
             "type": "boolean",
             "title": "Is Demo",
@@ -2971,7 +3046,7 @@
                 "type": "null"
               }
             ],
-            "description": "Причина, по которой метрики не рассчитаны/неполны: needs_extraction, needs_review, failed, incomplete_data, calculation_error, matured, missing_ofz_curve, missing_benchmark; null — метрики полные"
+            "description": "Причина, по которой метрики не рассчитаны/неполны: non_debt_instrument, document_unavailable, needs_extraction, needs_review, failed, incomplete_data, calculation_error, matured, missing_ofz_curve, missing_benchmark; null — метрики полные"
           },
           "premium_class": {
             "anyOf": [
@@ -5299,6 +5374,8 @@
           "needs_extraction",
           "needs_review",
           "failed",
+          "document_unavailable",
+          "non_debt_instrument",
           "incomplete_data",
           "calculation_error",
           "matured",

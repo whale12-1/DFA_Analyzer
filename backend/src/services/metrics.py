@@ -71,6 +71,7 @@ from domain.tax import NDFL_BASE_RATE, NDFL_PROGRESSIVE_RATE, net_position_flat
 from domain.types import (
     CouponType,
     ExtractionStatus,
+    InstrumentKind,
     KeyRateSource,
     MetricsSkipReason,
     PremiumClass,
@@ -354,6 +355,11 @@ def evaluate_issue_metrics(
     не выглядело как «ноль». Битый выпуск не роняет пересчёт всего рынка.
     """
     status = issue.extraction_status
+    if status is not ExtractionStatus.COMPLETE:
+        if issue.instrument_kind is not None and issue.instrument_kind is not InstrumentKind.DEBT:
+            return _log_skip(issue, MetricsSkipReason.NON_DEBT_INSTRUMENT)
+        if issue.document_unavailable_reason is not None:
+            return _log_skip(issue, MetricsSkipReason.DOCUMENT_UNAVAILABLE)
     if status is ExtractionStatus.NEEDS_EXTRACTION:
         return _log_skip(issue, MetricsSkipReason.NEEDS_EXTRACTION)
     if status is ExtractionStatus.NEEDS_REVIEW:

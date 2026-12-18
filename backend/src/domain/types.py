@@ -87,6 +87,44 @@ class ExtractionStatus(StrEnum):
     FAILED = "failed"
 
 
+class DocumentUnavailableReason(StrEnum):
+    """Терминальная причина, по которой текст «Решения о выпуске» недоступен.
+
+    ``NULL`` в ``dfa_issues.document_unavailable_reason`` означает, что документ
+    уже скачан либо ещё не проверялся. Непустое значение фиксирует объективную
+    причину недоступности (синхронизировано с ``SkipReason`` в ``cfarf_links``),
+    чтобы повторные прогоны не тратили HTTP-бюджет, а отчёты и UI не маскировали
+    недоступный документ под ошибку парсера.
+    """
+
+    EMPTY_URL = "empty_url"
+    EXPIRED_ATOMYZE_STREAM = "expired_atomyze_stream"
+    CFARF_FLIPBOOK = "cfarf_flipbook"
+    UNSUPPORTED_EXTENSION = "unsupported_extension"
+    SBER_UNAVAILABLE = "sber_unavailable"
+    TOKEON_NO_PDF = "tokeon_no_pdf"
+    EMPTY_ARCHIVE = "empty_archive"
+    HTML_RESPONSE = "html_response"
+    NOT_A_DOCUMENT = "not_a_document"
+    SCANNED_DOCUMENT = "scanned_document"
+    LEGACY_DOC_FORMAT = "legacy_doc_format"
+
+
+class InstrumentKind(StrEnum):
+    """Тип инструмента ЦФА по экономической природе.
+
+    Отделяет стандартные долговые ЦФА (для которых считаются XIRR и спреды) от
+    нестандартных/недолговых бумаг, где доходность к погашению не определена.
+    """
+
+    DEBT = "debt"
+    STRUCTURED = "structured"
+    COMMODITY_HYBRID = "commodity_hybrid"
+    EQUITY_LIKE = "equity_like"
+    AMORTIZING = "amortizing"
+    CHARITY_OR_NON_DEBT = "charity_or_non_debt"
+
+
 class KeyRateSource(StrEnum):
     """Источник ключевой ставки, применённой к купонам флоатера.
 
@@ -114,6 +152,8 @@ class MetricsSkipReason(StrEnum):
     NEEDS_EXTRACTION = "needs_extraction"
     NEEDS_REVIEW = "needs_review"
     FAILED = "failed"
+    DOCUMENT_UNAVAILABLE = "document_unavailable"
+    NON_DEBT_INSTRUMENT = "non_debt_instrument"
     INCOMPLETE_DATA = "incomplete_data"
     CALCULATION_ERROR = "calculation_error"
     MATURED = "matured"

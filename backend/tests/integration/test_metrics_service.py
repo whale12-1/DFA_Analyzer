@@ -10,7 +10,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models import IssueMetrics
-from domain.types import CouponType, ExtractionStatus, FlowType, KeyRateSource, MetricsSkipReason
+from domain.types import (
+    CouponType,
+    DocumentUnavailableReason,
+    ExtractionStatus,
+    FlowType,
+    InstrumentKind,
+    KeyRateSource,
+    MetricsSkipReason,
+)
 from services.metrics import recompute_metrics
 
 AS_OF = date(2026, 12, 9)
@@ -320,3 +328,32 @@ async def test_non_positive_nominal_is_incomplete_data_not_calculation_error(
     assert stored is not None
     assert stored.gross_xirr is None
     assert stored.metrics_skip_reason is MetricsSkipReason.INCOMPLETE_DATA
+
+
+async def test_hygiene_skip_reasons_take_precedence_over_extraction_status(
+    db_session: AsyncSession, factory: Any
+) -> None:
+    """non_debt_instrument и document_unavailable приоритетнее needs_extraction и needs_review."""
+    issuer = await factory.issuer(db_session)
+    await factory.ofz_curve(db_session)
+
+    scanned = await factory.issue(db_session, issuer, external_id="SCAN-1")
+    scanned.extraction_status = ExtractionStatus.NEEDS_REVIEW
+    scanned.document_unavailable_reason = DocumentUnavailableReason.SCANNED_DOCUMENT
+
+    non_debt = await factory.issue(db_session, issuer, external_id="MINETOKEN-1")
+    non_debt.extraction_status = ExtractionStatus.NEEDS_EXTRACTION
+    non_debt.instrument_kind = InstrumentKind.COMMODITY_HYBRID
+    non_debt.document_unavailable_reason = DocumentUnavailableReason.EMPTY_URL
+
+    await db_session.flush()
+    scanned_id, non_debt_id = scanned.id, non_debt.id
+    await recompute_metrics(db_session, as_of=AS_OF)
+
+    scanned_metrics = await _metrics_row(db_session, scanned_id)
+    assert scanned_metrics is not None
+    assert scanned_metrics.metrics_skip_reason is MetricsSkipReason.DOCUMENT_UNAVAILABLE
+
+    non_debt_metrics = await _metrics_row(db_session, non_debt_id)
+    assert non_debt_metrics is not None
+    assert non_debt_metrics.metrics_skip_reason is MetricsSkipReason.NON_DEBT_INSTRUMENT

@@ -21,7 +21,13 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db.base import MONEY, RATE, Base, TimestampMixin, enum_column
-from domain.types import CouponType, ExtractionStatus, ValidationStatus
+from domain.types import (
+    CouponType,
+    DocumentUnavailableReason,
+    ExtractionStatus,
+    InstrumentKind,
+    ValidationStatus,
+)
 
 if TYPE_CHECKING:
     from db.models.cashflow import CashFlowRecord
@@ -49,6 +55,8 @@ class DfaIssue(TimestampMixin, Base):
         Index("ix_dfa_issues_issuer_inn", "issuer_inn"),
         Index("ix_dfa_issues_issuer_ogrn", "issuer_ogrn"),
         Index("ix_dfa_issues_extraction_status", "extraction_status"),
+        Index("ix_dfa_issues_document_unavailable_reason", "document_unavailable_reason"),
+        Index("ix_dfa_issues_instrument_kind", "instrument_kind"),
         {"comment": "Нормализованные выпуски ЦФА"},
     )
 
@@ -173,6 +181,23 @@ class DfaIssue(TimestampMixin, Base):
         nullable=False,
         server_default=ExtractionStatus.COMPLETE.value,
         doc="Полнота данных: complete / needs_extraction / needs_review / failed",
+    )
+    document_unavailable_reason: Mapped[DocumentUnavailableReason | None] = mapped_column(
+        enum_column(DocumentUnavailableReason, "document_unavailable_reason", length=32),
+        nullable=True,
+        doc=(
+            "Терминальная причина недоступности текста решения о выпуске "
+            "(empty_url / sber_unavailable / empty_archive / scanned_document / ...); "
+            "NULL — документ есть или ещё не проверялся"
+        ),
+    )
+    instrument_kind: Mapped[InstrumentKind | None] = mapped_column(
+        enum_column(InstrumentKind, "instrument_kind", length=32),
+        nullable=True,
+        doc=(
+            "Тип инструмента ЦФА (debt / structured / commodity_hybrid / equity_like / "
+            "amortizing / charity_or_non_debt); NULL — ещё не классифицирован"
+        ),
     )
     status: Mapped[str | None] = mapped_column(
         String(32),
