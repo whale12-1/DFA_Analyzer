@@ -43,14 +43,21 @@ CBR_FULL_CO_LIST_URL: Final = "https://www.cbr.ru/banking_sector/credit/FullCoLi
 CBR_CREDIT_ORG_SOAP_URL: Final = "https://www.cbr.ru/CreditInfoWebServ/CreditOrgInfo.asmx"
 SOURCE_CBR_BANKS: Final = "cbr_soap"
 
-#: Явный fallback регномеров КО, которые могут отсутствовать в таблице `FullCoList`.
+#: Явный fallback регномеров КО, отсутствующих в `FullCoList` или без ОГРН в `issuers`.
 FALLBACK_BANK_REG_NUMBERS: Final[dict[str, int]] = {
+    "6163011391": 2225,  # ПАО КБ «Центр-инвест»
+    "7706196340": 2546,  # АО АКБ «НОВИКОМБАНК»
+    "7725038124": 2312,  # АО «Банк ДОМ.РФ»
+    "7728168971": 1326,  # АО «АЛЬФА-БАНК»
+    "7730060164": 2272,  # ПАО РОСБАНК
     "7744001497": 354,  # Газпромбанк (АО)
+    "7831000027": 436,  # ПАО «Банк «Санкт-Петербург»
 }
 
 _THOUSAND: Final = Decimal("1000")
 _REGN_RE: Final = re.compile(r"^\d{1,5}$")
 _INN_RE: Final = re.compile(r"^\d{10}$")
+_OGRN_RE: Final = re.compile(r"^\d{13}$")
 _DATE_ISO_RE: Final = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 _DATE_COMPACT_RE: Final = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
 
@@ -103,7 +110,11 @@ def _soap_envelope(action: str, body_xml: str) -> str:
 
 
 def parse_full_co_list(html: str) -> dict[str, int]:
-    """Извлечь отображение ``ИНН → регномер ЦБ РФ`` из страницы ``FullCoList``."""
+    """Извлечь отображение ``ИНН/ОГРН → регномер ЦБ РФ`` из страницы ``FullCoList``.
+
+    Живой HTML ``FullCoList`` содержит регномер (1–5 цифр) и 13-значный ОГРН
+    (без ИНН); поддержка 10-значного ИНН сохранена на случай смены таблицы.
+    """
     soup = BeautifulSoup(html, "lxml")
     mapping: dict[str, int] = {}
     for row in soup.find_all("tr"):
@@ -111,15 +122,29 @@ def parse_full_co_list(html: str) -> dict[str, int]:
         if len(cells) < 3:
             continue
         reg_text: str | None = None
+        ogrn_text: str | None = None
         inn_text: str | None = None
-        for cell in cells:
+        # В живой таблице первый столбец — порядковый номер строки, регномер стоит
+        # после него (обычно cells[2]); если найден ОГРН — берём ближайший
+        # предшествующий короткий номер, а не индекс строки.
+        for idx, cell in enumerate(cells):
             cleaned = cell.replace(" ", "")
-            if reg_text is None and _REGN_RE.match(cleaned):
-                reg_text = cleaned
+            if ogrn_text is None and _OGRN_RE.match(cleaned):
+                ogrn_text = cleaned
+                if idx >= 1:
+                    prev = cells[idx - 1].replace(" ", "")
+                    if _REGN_RE.match(prev):
+                        reg_text = prev
             elif inn_text is None and _INN_RE.match(cleaned):
                 inn_text = cleaned
-        if reg_text and inn_text:
-            mapping[inn_text] = int(reg_text)
+            elif reg_text is None and _REGN_RE.match(cleaned):
+                reg_text = cleaned
+        if reg_text:
+            regn = int(reg_text)
+            if ogrn_text:
+                mapping[ogrn_text] = regn
+            if inn_text:
+                mapping[inn_text] = regn
     return mapping
 
 
@@ -425,7 +450,7 @@ async def sync_bank_financials(
     skipped = 0
     errors: list[str] = []
     for bank in banks:
-        reg_number = reg_map.get(bank.inn)
+        reg_number = reg_map.get(bank.inn) or (reg_map.get(bank.ogrn) if bank.ogrn else None)
         if reg_number is None:
             # НФО/брокеры вроде Сбербанк КИБ (7710048970) не входят в FullCoList —
             # тихо пропускаем без ошибок.
