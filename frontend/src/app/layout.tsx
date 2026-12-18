@@ -30,7 +30,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="ru" className="h-full antialiased">
       <body className="flex min-h-full flex-col overflow-x-hidden bg-background text-foreground">
         <Providers>
-          <header className="sticky top-0 z-30 border-b border-line bg-background/85 backdrop-blur">
+          <header className="sticky top-0 z-30 border-b border-line bg-background/95">
             <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
               <Link href="/" className="flex min-w-0 items-center gap-2.5" title="DFA Analyzer — скринер ЦФА">
                 <span
@@ -71,7 +71,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <footer className="border-t border-line bg-surface">
             <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-muted sm:px-6">
               <span>
-                Демонстрационные данные (walking skeleton). Не является инвестиционной
+                Аналитический инструмент рынка ЦФА РФ. Не является индивидуальной инвестиционной
                 рекомендацией.
               </span>
               <span className="tabular text-[11px] text-muted/80">

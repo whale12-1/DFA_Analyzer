@@ -116,6 +116,9 @@ export type DataScope = NonNullable<IssueQueryParamsGenerated["data_scope"]>;
 /** Жизненный цикл выпуска: будущие/открытые, действующие, погашенные, все. */
 export type Lifecycle = NonNullable<IssueQueryParamsGenerated["lifecycle"]>;
 
+/** Единый размер страницы скринера для SSR и клиентской пагинации. */
+export const SCREENER_PAGE_SIZE = 20;
+
 /** Адрес API для браузера (публичный) и для SSR (может быть внутренним в Docker). */
 const PUBLIC_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 const SERVER_BASE_URL = process.env.API_BASE_URL ?? PUBLIC_BASE_URL;

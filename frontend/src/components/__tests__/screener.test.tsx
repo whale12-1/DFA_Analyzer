@@ -18,7 +18,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { Screener } from "@/components/screener";
-import { fetchIssues } from "@/lib/api";
+import { SCREENER_PAGE_SIZE, fetchIssues } from "@/lib/api";
 
 const filters: IssueFiltersResponse = {
   ois_names: ["Сбер (Цифровые активы)", "А-Токен (Альфа-Банк)", "Токеон"],
@@ -30,7 +30,7 @@ const filters: IssueFiltersResponse = {
 const emptyResponse: IssueListResponse = {
   items: [],
   total: 0,
-  limit: 10,
+  limit: SCREENER_PAGE_SIZE,
   offset: 0,
   generated_at: "2026-12-13T10:00:00Z",
 };
@@ -68,7 +68,9 @@ describe("Screener: радар и фильтры по датам", () => {
 
     await waitFor(() => {
       expect(
-        allCalls().some((query) => query.lifecycle === "upcoming" && query.limit === 10),
+        allCalls().some(
+          (query) => query.lifecycle === "upcoming" && query.limit === SCREENER_PAGE_SIZE,
+        ),
       ).toBe(true);
     });
     expect(screen.getByRole("button", { name: /Будущие и открытые/i })).toHaveAttribute(
@@ -117,7 +119,7 @@ describe("Screener: радар и фильтры по датам", () => {
         allCalls().some(
           (query) =>
             query.lifecycle === "upcoming" &&
-            query.limit === 10 &&
+            query.limit === SCREENER_PAGE_SIZE &&
             query.sortBy === "placement_date" &&
             query.availableToNonQualified === true,
         ),

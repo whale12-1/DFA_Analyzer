@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { MarketHeader } from "@/components/market-header";
 import { Screener } from "@/components/screener";
 import {
+  SCREENER_PAGE_SIZE,
   fetchFilters,
   fetchIssues,
   type IssueFiltersResponse,
@@ -58,7 +59,7 @@ export default async function HomePage({
   let filters: IssueFiltersResponse;
   try {
     [issues, filters] = await Promise.all([
-      fetchIssues({ limit: 100, lifecycle }),
+      fetchIssues({ limit: SCREENER_PAGE_SIZE, lifecycle }),
       fetchFilters(),
     ]);
   } catch (error) {

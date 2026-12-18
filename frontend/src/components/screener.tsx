@@ -5,6 +5,7 @@ import { type OnChangeFn, type SortingState } from "@tanstack/react-table";
 import { useDeferredValue, useMemo, useState } from "react";
 import { IssuesTable } from "@/components/issues-table";
 import {
+  SCREENER_PAGE_SIZE,
   fetchIssues,
   type CouponType,
   type DataScope,
@@ -25,7 +26,7 @@ const dateInputClass =
   "h-9 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent";
 
 /** Размер страницы: сортировка и пагинация выполняются на сервере. */
-const PAGE_SIZE = 10;
+const PAGE_SIZE = SCREENER_PAGE_SIZE;
 
 /** Переключатель источника данных: всё / живые ОИС / демо-seed. */
 const DATA_SCOPE_OPTIONS: { value: DataScope; label: string; hint: string }[] = [
