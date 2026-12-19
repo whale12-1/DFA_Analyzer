@@ -128,7 +128,7 @@ describe("Новые бейджи качества и гигиены данны�
 
     expect(screen.getByText("19,58%")).toBeInTheDocument();
     expect(screen.getByText(/22,50%/)).toBeInTheDocument();
-    expect(screen.getByText("≈ край ОФЗ")).toBeInTheDocument();
+    expect(screen.getByText(/≈\s*ОФЗ/)).toBeInTheDocument();
     expect(screen.getByText("Структурный")).toBeInTheDocument();
   });
 

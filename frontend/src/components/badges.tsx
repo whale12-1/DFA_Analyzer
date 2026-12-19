@@ -112,7 +112,9 @@ export function RatingBadge({
       title={hint}
     >
       <span className={withdrawn ? "line-through decoration-1" : undefined}>{rating}</span>
-      {withdrawn ? <span className="text-[10px]">Отозван</span> : null}
+      {withdrawn && rating.trim().toLowerCase() !== "отозван" ? (
+        <span className="text-[10px]">Отозван</span>
+      ) : null}
     </span>
   );
 }

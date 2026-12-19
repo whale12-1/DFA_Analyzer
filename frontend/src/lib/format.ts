@@ -871,7 +871,7 @@ export function upcomingCountdown(item: {
   if (totalHours < 24) {
     return { label: `${prefix} ${hours ?? 0} ч`, urgent: true };
   }
-  return { label: `${prefix} ${days ?? 0} дн`, urgent: false };
+  return { label: `${prefix} ${days ?? 0} дн.`, urgent: false };
 }
 
 export function couponDescription(item: {

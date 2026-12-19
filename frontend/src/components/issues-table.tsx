@@ -64,15 +64,15 @@ const RIGHT_ALIGNED_COLUMNS = new Set([
 ]);
 
 const COLGROUP_WITH_ISSUER: Record<string, string> = {
-  issuer_name: "w-[18%] xl:w-[16.5%]",
-  title: "w-[19.5%] xl:w-[18%]",
-  placement_date: "hidden xl:table-cell xl:w-[8.5%]",
-  coupon: "w-[11%] xl:w-[10%]",
-  yield_net_percent: "w-[11%] xl:w-[9.5%]",
-  spread_to_benchmark_bps: "w-[12%] xl:w-[11%]",
-  spread_to_ofz_bps: "w-[10%] xl:w-[9.5%]",
-  maturity_date: "w-[10%] xl:w-[9%]",
-  documents: "w-[8.5%] xl:w-[8%]",
+  issuer_name: "w-[16.5%] xl:w-[15%]",
+  title: "w-[17%] xl:w-[15.5%]",
+  placement_date: "hidden xl:table-cell xl:w-[8%]",
+  coupon: "w-[10%] xl:w-[9%]",
+  yield_net_percent: "w-[10%] xl:w-[9%]",
+  spread_to_benchmark_bps: "w-[13.5%] xl:w-[12.5%]",
+  spread_to_ofz_bps: "w-[12.5%] xl:w-[12%]",
+  maturity_date: "w-[12.5%] xl:w-[11.5%]",
+  documents: "w-[8%] xl:w-[7.5%]",
 };
 
 const COLGROUP_WITHOUT_ISSUER: Record<string, string> = {
@@ -321,16 +321,21 @@ function buildColumns(hideIssuerColumn: boolean) {
               {formatBps(issue.spread_to_ofz_bps)}
             </div>
             {issue.ofz_benchmark_ytm != null || issue.ofz_curve_clamped ? (
-              <div className="mt-0.5 flex items-center justify-end gap-1 overflow-hidden">
+              <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-1 gap-y-0">
                 {issue.ofz_benchmark_ytm != null ? (
                   <span
-                    className="tabular truncate text-[11px] leading-4 text-muted"
-                    title="Доходность на кривой ОФЗ для сопоставимого срока"
+                    className="tabular whitespace-nowrap text-[11px] leading-4 text-muted"
+                    title={
+                      issue.ofz_curve_clamped
+                        ? "Приблизительно: срок вне диапазона теноров кривой ОФЗ (доходность по краю кривой)"
+                        : "Доходность на кривой ОФЗ для сопоставимого срока"
+                    }
                   >
-                    ОФЗ {formatPercent(issue.ofz_benchmark_ytm)}
+                    {issue.ofz_curve_clamped ? "≈ " : ""}ОФЗ {formatPercent(issue.ofz_benchmark_ytm)}
                   </span>
-                ) : null}
-                <OfzClampedBadge clamped={issue.ofz_curve_clamped} compact />
+                ) : (
+                  <OfzClampedBadge clamped={issue.ofz_curve_clamped} compact />
+                )}
               </div>
             ) : null}
           </div>
@@ -359,14 +364,15 @@ function buildColumns(hideIssuerColumn: boolean) {
                 </span>
               ) : issue.days_to_maturity !== null && issue.days_to_maturity !== undefined ? (
                 <span
-                  className="tabular truncate text-[11px] leading-4 text-muted"
+                  className="tabular whitespace-nowrap text-[11px] leading-4 text-muted"
                   title={
                     hasVolume
-                      ? `${issue.days_to_maturity} дн. до погашения · Объём: ${volume}`
-                      : `${issue.days_to_maturity} дн. до погашения`
+                      ? `${new Intl.NumberFormat("ru-RU").format(issue.days_to_maturity)} дн. до погашения · Объём: ${volume}`
+                      : `${new Intl.NumberFormat("ru-RU").format(issue.days_to_maturity)} дн. до погашения`
                   }
                 >
-                  {issue.days_to_maturity} дн.{hasVolume ? ` · ${volume}` : ""}
+                  {new Intl.NumberFormat("ru-RU").format(issue.days_to_maturity)} дн.
+                  {hasVolume ? ` · ${volume}` : ""}
                 </span>
               ) : hasVolume ? (
                 <span className="tabular truncate text-[11px] leading-4 text-muted">{volume}</span>

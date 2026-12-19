@@ -216,7 +216,7 @@ describe("UpcomingRadar: лента скорых размещений", () => {
     // Обратный отсчёт: меньше суток — срочный бейдж, больше — спокойный.
     expect(screen.getByText("Осталось 3 ч")).toBeInTheDocument();
     expect(screen.getByTitle("До конца или начала сбора меньше 24 часов")).toBeInTheDocument();
-    expect(screen.getByText("До старта 8 дн")).toBeInTheDocument();
+    expect(screen.getByText("До старта 8 дн.")).toBeInTheDocument();
 
     // Риск-контекст из БД.
     expect(screen.getByText("AAA(RU)")).toBeInTheDocument();

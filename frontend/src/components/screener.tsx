@@ -307,18 +307,65 @@ export function Screener({
   );
 
   const deferredSearch = useDeferredValue(search);
-  const skipFirstUrlSync = useRef(true);
+  const urlReadyRef = useRef(false);
 
   const sortBy = SORT_FIELD_BY_COLUMN[sorting.at(0)?.id ?? ""] ?? "net_xirr_13";
   const sortDir: SortOrder = sorting.at(0)?.desc === false ? "asc" : "desc";
 
-  // Синхронизируем ВСЕ параметры скринера с URL, сохраняя служебный history.state Next.js.
+  // При возврате «Назад» (goBack) восстанавливаем фильтры из фактического URL
+  // в микрозадаче (без синхронного setState в теле эффекта), прежде чем
+  // разрешить replaceState перезаписывать адресную строку.
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
-    if (skipFirstUrlSync.current) {
-      skipFirstUrlSync.current = false;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) {
+        return;
+      }
+      const parsed = parseClientState(window.location.search);
+      if (!isSameState(parsed, ssrSnapshot)) {
+        setLifecycle(parsed.lifecycle);
+        setDataScope(parsed.dataScope);
+        setSearch(parsed.search);
+        setOisName(parsed.oisName);
+        setCouponType(parsed.couponType);
+        setRiskLevel(parsed.riskLevel);
+        setAvailableToNonQualified(parsed.availableToNonQualified);
+        setPlacementFrom(parsed.placementFrom);
+        setPlacementTo(parsed.placementTo);
+        setMaturityFrom(parsed.maturityFrom);
+        setMaturityTo(parsed.maturityTo);
+        setSorting(sortingFromApi(parsed.sortBy, parsed.sortDir));
+        setOffset(parsed.offset);
+        setPresetActive(
+          parsed.lifecycle === "upcoming" &&
+            parsed.availableToNonQualified &&
+            parsed.sortBy === "placement_date" &&
+            parsed.sortDir === "desc",
+        );
+        if (
+          parsed.dataScope !== "all" ||
+          parsed.placementFrom ||
+          parsed.placementTo ||
+          parsed.maturityFrom ||
+          parsed.maturityTo
+        ) {
+          setFiltersOpen(true);
+        }
+      }
+      urlReadyRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Синхронизируем ВСЕ параметры скринера с URL, сохраняя служебный history.state Next.js.
+  useEffect(() => {
+    if (typeof window === "undefined" || !urlReadyRef.current) {
       return;
     }
     const nextSearch = buildUrlSearch({

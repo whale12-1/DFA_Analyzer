@@ -63,11 +63,18 @@ page.on("response", (response) => {
 /** Базовый адрес API: часть проверок берёт данные напрямую из контракта. */
 const apiBase = "http://127.0.0.1:8000";
 
-/** Общее число строк по фильтру — из счётчика «всего: N» / «из M». */
+function parseRuInt(raw) {
+  return raw ? Number(raw.replace(/[\s\u00a0]+/g, "")) : 0;
+}
+
+/** Общее число строк по фильтру — из счётчика «Показаны X–Y из M» / «всего: N». */
 async function totalCount() {
   const text = await page.innerText("body");
-  const match = text.match(/всего:\s*(\d+)/) ?? text.match(/из\s*(\d+)/);
-  return match ? Number(match[1]) : 0;
+  const match =
+    text.match(/показаны\s*[\d\s\u00a0]+–[\d\s\u00a0]+\s*из\s*([\d\s\u00a0]+)/i) ??
+    text.match(/всего:\s*([\d\s\u00a0]+)/i) ??
+    text.match(/из\s*([\d\s\u00a0]+)/i);
+  return parseRuInt(match?.[1]);
 }
 
 async function rowCount() {
@@ -90,8 +97,8 @@ check("шапка: ключевая ставка ЦБ", /кс цб/i.test(bodyTe
 check("шапка: значение ставки из API", /кс цб\s*\d+,\d{2}%/i.test(bodyText));
 check("шапка: кривая ОФЗ", /кривая офз\s*\d+\s*т\./i.test(bodyText));
 check("шапка: статус синхронизации", /источники/i.test(bodyText) && /\d+\/\d+/.test(bodyText));
-check("шапка: счётчики живых/демо", /живых\s*\d+\s*·\s*демо\s*\d+/.test(bodyText));
-check("шапка: честная разбивка статусов", /ждут док\.\s*\d+\s*·\s*парсер\s*\d+\s*·\s*недолг\.\s*\d+\s*·\s*недост\.\s*\d+/.test(bodyText));
+check("шапка: счётчики живых/демо", /живых\s*[\d\s\u00a0]+·\s*демо\s*[\d\s\u00a0]+/i.test(bodyText));
+check("шапка: честная разбивка статусов", /ждут док\.\s*[\d\s\u00a0]+·\s*парсер\s*[\d\s\u00a0]+·\s*недолг\.\s*[\d\s\u00a0]+·\s*недост\.\s*[\d\s\u00a0]+/i.test(bodyText));
 check("шапка: индикатор отчётности ГИР БО и банков ЦБ", /гир бо\s*·\s*банки цб/i.test(bodyText));
 const ratingsCounter = bodyText.match(/рейтинги\s*·\s*суды\s*(\d+)/i);
 check(
@@ -115,7 +122,7 @@ check(
   `height=${marketHeaderHeight}px`,
 );
 check("скринер: пагинация по серверу", totalBefore >= rowsBefore, `total=${totalBefore}`);
-check("скринер: счётчик пагинации", /показаны\s*1–20\s*из\s*\d+/i.test(bodyText), `total=${totalBefore}`);
+check("скринер: счётчик пагинации", /показаны\s*1–20\s*из\s*[\d\s\u00a0]+/i.test(bodyText), `total=${totalBefore}`);
 
 // Раскрываем панель «Фильтры» для доступа к переключателю «Источник данных»
 await page.getByRole("button", { name: /Фильтры/ }).click();
@@ -315,7 +322,7 @@ if (pendingIssue) {
 }
 
 // --- 4. Серверная сортировка ----------------------------------------------
-const ofzHeaderButton = page.locator("table thead th button", { hasText: "Спред к ОФЗ" });
+const ofzHeaderButton = page.locator("table thead th button", { hasText: /G-spread/i });
 await ofzHeaderButton.click();
 await page.waitForTimeout(1500);
 const ascFirst = await page.locator("table tbody tr").first().innerText();
@@ -336,7 +343,7 @@ const percentRu = new Intl.NumberFormat("ru-RU", {
   maximumFractionDigits: 2,
 });
 const asYield = (value) => `${percentRu.format(Number(value))}%`;
-const yieldHeaderButton = page.locator("table thead th button", { hasText: "Доходность" });
+const yieldHeaderButton = page.locator("table thead th button", { hasText: "XIRR нетто" });
 await yieldHeaderButton.click();
 await page.waitForTimeout(1500);
 const yieldFirst = (await page.locator("table tbody tr td:nth-child(5)").first().innerText()).split(
@@ -365,8 +372,8 @@ check(
 
 // --- 5. Пагинация ----------------------------------------------------------
 await page.waitForTimeout(1500);
-const nextButton = page.getByRole("button", { name: /Вперёд/ });
-check("скринер: кнопка «Вперёд» есть", (await nextButton.count()) === 1);
+const nextButton = page.getByRole("button", { name: "Следующая страница" });
+check("скринер: кнопка «Следующая страница» есть", (await nextButton.count()) === 1);
 if (await nextButton.isEnabled()) {
   const firstPageRows = await page.locator("table tbody tr").first().innerText();
   await nextButton.click();
@@ -374,17 +381,17 @@ if (await nextButton.isEnabled()) {
   const secondPageRows = await page.locator("table tbody tr").first().innerText();
   check("пагинация: вторая страница отличается", firstPageRows !== secondPageRows);
   check(
-    "пагинация: «Назад» активна и возвращает на первую страницу",
-    (await page.getByRole("button", { name: /Назад/ }).isEnabled()) === true,
+    "пагинация: «Предыдущая страница» активна и возвращает на первую страницу",
+    (await page.getByRole("button", { name: "Предыдущая страница" }).isEnabled()) === true,
   );
-  await page.getByRole("button", { name: /Назад/ }).click();
+  await page.getByRole("button", { name: "Предыдущая страница" }).click();
   await page.waitForTimeout(1500);
 } else {
   check("пагинация: одна страница", totalBefore <= rowsBefore, `total=${totalBefore}`);
 }
 
 // --- 6. Фильтр по типу купона и поиск по кириллице ------------------------
-const couponSelect = page.locator("select").nth(1);
+const couponSelect = page.getByLabel("Тип купона");
 await couponSelect.selectOption("floater");
 await page.waitForTimeout(1500);
 const rowsFloater = await rowCount();
@@ -742,7 +749,7 @@ if (issueWithFlags) {
     issueBody.includes("«") && /стр\.\s*\d+/.test(issueBody),
     firstMatch(issueBody, /стр\.\s*\d+/),
   );
-  check("выпуск: доходность из API (XIRR)", /xirr до ндфл/i.test(issueBody));
+  check("выпуск: доходность из API (XIRR)", /до ндфл\s+\d/i.test(issueBody));
   check("выпуск: график выплат с числом строк", /график выплат\s*\(\d+\)/i.test(issueBody));
   const flowRows = await page.locator("table tbody tr").count();
   check("выпуск: строки графика выплат отрисованы", flowRows > 0, `rows=${flowRows}`);
@@ -919,7 +926,9 @@ if (unavailableIssue) {
   );
   check(
     "симуляция: плашка с причиной из API (422)",
-    (await unavailableSection.innerText()).includes(unavailableCode),
+    (await unavailableSection
+      .locator(`[data-unavailable-code="${unavailableCode}"]`)
+      .count()) === 1 && !(await unavailableSection.innerText()).includes(unavailableCode),
     unavailableCode,
   );
   check(
@@ -1166,8 +1175,15 @@ if (mismatchIssue) {
     "выпуск на проверке: блок «Замечания валидатора»",
     /замечания валидатора/i.test(reviewBody),
   );
-  check("выпуск на проверке: причина из JSONB extraction_notes", reviewBody.includes("volume_mismatch"));
-  check("выпуск на проверке: доходность не рассчитана", reviewBody.includes("Метрики не рассчитаны"));
+  check(
+    "выпуск на проверке: причина из JSONB extraction_notes (человекочитаемый текст без кода)",
+    (await page.locator('[data-note-code="volume_mismatch"]').count()) === 1 &&
+      !reviewBody.includes("volume_mismatch"),
+  );
+  check(
+    "выпуск на проверке: доходность не рассчитана",
+    /доходность не рассчитывается до проверки/i.test(reviewBody),
+  );
 }
 
 // Скринер: индикаторы оговорок и бейдж статуса.
@@ -1341,7 +1357,7 @@ if (clampedIssue) {
   const clampedBody = await page.innerText("body");
   check(
     "выпуск (clamped): бейдж края кривой ОФЗ",
-    clampedBody.includes("край кривой ОФЗ"),
+    clampedBody.includes("≈ край ОФЗ") || clampedBody.includes("край кривой ОФЗ"),
     clampedIssue.external_id,
   );
 }

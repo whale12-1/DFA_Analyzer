@@ -784,7 +784,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[11px] text-muted">
           <span>
             Лента обновлена <span className="tabular">{formatDateTime(data.generated_at)}</span>{" "}
-            (МСК) · показано <span className="tabular">{items.length}</span> из{" "}
+            (МСК) · загружено <span className="tabular">{items.length}</span> из{" "}
             <span className="tabular">{data.counts.total}</span>
           </span>
           <span>Параметры выпусков без опубликованного PDF не досчитываются.</span>

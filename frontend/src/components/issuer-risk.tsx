@@ -51,10 +51,24 @@ function FactorParamList({ factor }: { factor: RiskFactor }) {
   );
 }
 
+const SPIRAL_TOKEN_LABELS: Record<string, string> = {
+  dfa_volume: "объём ЦФА",
+  funding_cost: "стоимость фондирования",
+  refinancing_pattern: "график рефинансирования",
+};
+
+function sanitizeFactorDetail(raw: string): string {
+  return raw
+    .replaceAll("dfa_volume", SPIRAL_TOKEN_LABELS.dfa_volume)
+    .replaceAll("funding_cost", SPIRAL_TOKEN_LABELS.funding_cost)
+    .replaceAll("refinancing_pattern", SPIRAL_TOKEN_LABELS.refinancing_pattern);
+}
+
 function FactorRow({ factor, muted = false }: { factor: RiskFactor; muted?: boolean }) {
   const severity = factor.severity ?? "info";
   const title = factor.title ?? factor.text;
   const accentBorder = muted ? "border-l-line" : SEVERITY_BORDER[severity];
+  const detail = sanitizeFactorDetail(factor.detail ?? factor.text);
 
   return (
     <li
@@ -78,7 +92,7 @@ function FactorRow({ factor, muted = false }: { factor: RiskFactor; muted?: bool
           ) : null}
         </div>
       </div>
-      <p className="mt-0.5 text-xs leading-relaxed text-muted">{factor.detail ?? factor.text}</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted">{detail}</p>
       <FactorParamList factor={factor} />
     </li>
   );

@@ -215,18 +215,18 @@ export function FinancialsTable({
         </div>
       ) : (
         <div className="panel overflow-x-auto">
-          <table className="w-full min-w-[880px] text-xs">
+          <table className="w-full text-xs">
             <thead className="bg-surface-muted/70">
               <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
-                <th className="px-3 py-2 font-medium">Год</th>
-                <th className="px-3 py-2 text-right font-medium">Выручка</th>
-                <th className="px-3 py-2 text-right font-medium">Чистая прибыль</th>
-                <th className="px-3 py-2 text-right font-medium">Совокупный долг</th>
-                <th className="px-3 py-2 text-right font-medium">Капитал</th>
-                <th className="px-3 py-2 text-right font-medium">Деньги</th>
-                <th className="px-3 py-2 text-right font-medium">Активы</th>
-                <th className="px-3 py-2 font-medium">Источник</th>
-                <th className="px-3 py-2 text-right font-medium">Обновлено</th>
+                <th className="px-2.5 py-2 font-medium">Год</th>
+                <th className="px-2 py-2 text-right font-medium">Выручка</th>
+                <th className="px-2 py-2 text-right font-medium">Прибыль</th>
+                <th className="px-2 py-2 text-right font-medium">Долг</th>
+                <th className="px-2 py-2 text-right font-medium">Капитал</th>
+                <th className="px-2 py-2 text-right font-medium">Деньги</th>
+                <th className="px-2 py-2 text-right font-medium">Активы</th>
+                <th className="px-2 py-2 font-medium">Источник</th>
+                <th className="px-2.5 py-2 text-right font-medium">Обновлено</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">

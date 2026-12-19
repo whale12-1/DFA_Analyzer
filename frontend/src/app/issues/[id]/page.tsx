@@ -150,7 +150,9 @@ export default async function IssuePage({ params }: PageProps) {
     !(metrics?.metrics_skip_reason === "document_unavailable" && hasUnavailableReason) &&
     !(metrics?.metrics_skip_reason === "non_debt_instrument" && Boolean(issue.instrument_kind)) &&
     !(metrics?.metrics_skip_reason === "matured" && issue.is_matured) &&
-    !(metrics?.metrics_skip_reason === "needs_extraction" && !showExtractionBadge);
+    !(metrics?.metrics_skip_reason === "needs_extraction" && !showExtractionBadge) &&
+    !(metrics?.metrics_skip_reason === "needs_review" && issue.extraction_status === "needs_review") &&
+    metrics?.metrics_skip_reason !== "missing_benchmark";
 
   const simulationUnavailable =
     issue.extraction_status !== "complete"
@@ -207,9 +209,11 @@ export default async function IssuePage({ params }: PageProps) {
     ? `до НДФЛ ${formatPercent(metrics?.gross_xirr)} · 15%: ${formatPercent(metrics?.net_xirr_15)}`
     : issue.is_matured
       ? "выпуск погашен"
-      : metrics?.metrics_skip_reason
-        ? metricsSkipReasonLabel(metrics.metrics_skip_reason)
-        : "не рассчитано";
+      : isScannedWithDoc
+        ? "скан (нужен OCR)"
+        : metrics?.metrics_skip_reason
+          ? metricsSkipReasonLabel(metrics.metrics_skip_reason)
+          : "не рассчитано";
 
   const isFloater = issue.coupon_type === "floater";
   const keyRateValue = metrics?.cbr_key_rate_used ? formatPercent(metrics.cbr_key_rate_used) : "—";
@@ -318,7 +322,7 @@ export default async function IssuePage({ params }: PageProps) {
                 {documentUnavailableReasonHint(issue.document_unavailable_reason)}
               </span>
             ) : null}
-            {issue.extracted_at ? (
+            {issue.extracted_at && !isScannedWithDoc && !isNonDebt ? (
               <span className="tabular text-[11px] text-muted">
                 PDF разобран {formatDateTime(issue.extracted_at)}
               </span>
@@ -328,8 +332,9 @@ export default async function IssuePage({ params }: PageProps) {
 
         {needsReview ? (
           <div className="border-t border-line border-l-2 border-l-risk-medium bg-risk-medium-bg/35 px-4 py-2 text-xs text-risk-medium">
-            Валидатор нашёл противоречия в параметрах выпуска — доходность не рассчитывается до
-            проверки. Причины указаны в блоке «Замечания валидатора».
+            {isScannedWithDoc
+              ? "Документ представляет собой скан без текстового слоя — автоматический разбор параметров невозможен (требуется OCR или ручная проверка)."
+              : "Валидатор нашёл противоречия в параметрах выпуска — доходность не рассчитывается до проверки. Причины указаны в блоке «Замечания валидатора»."}
           </div>
         ) : null}
 
@@ -358,7 +363,7 @@ export default async function IssuePage({ params }: PageProps) {
                 ? `ОФЗ ${formatPercent(metrics.ofz_benchmark_ytm)}${
                     metrics.ofz_curve_date ? ` · ${formatDate(metrics.ofz_curve_date)}` : ""
                   }`
-                : "нет кривой ОФЗ"
+                : "—"
             }
           />
           <MetricCell
@@ -376,7 +381,7 @@ export default async function IssuePage({ params }: PageProps) {
             subline={
               metrics?.benchmark_secid
                 ? `${metrics.benchmark_secid} · ${formatPercent(metrics.benchmark_ytm)}`
-                : "нет бенчмарка"
+                : "—"
             }
           />
           <MetricCell
@@ -564,7 +569,13 @@ export default async function IssuePage({ params }: PageProps) {
               />
               <DataRow
                 label="Статус разбора"
-                value={EXTRACTION_STATUS_LABELS[issue.extraction_status] ?? "Уточняется"}
+                value={
+                  isNonDebt
+                    ? "недолговой инструмент"
+                    : isScannedWithDoc
+                      ? "скан (нужен OCR)"
+                      : (EXTRACTION_STATUS_LABELS[issue.extraction_status] ?? "Уточняется")
+                }
               />
               <DataRow
                 label="Источник данных"
@@ -585,18 +596,23 @@ export default async function IssuePage({ params }: PageProps) {
             <section aria-label="Замечания валидатора" className="flex flex-col gap-2">
               <SectionHeader title={`Замечания валидатора (${extractionNotes.length})`} />
               <ul className="panel divide-y divide-line overflow-hidden">
-                {extractionNotes.map((note) => (
-                  <li
-                    key={note.code}
-                    data-note-code={note.code}
-                    className="flex flex-col gap-0.5 px-3.5 py-2.5 text-xs"
-                  >
-                    <span className="font-medium text-foreground">
-                      {extractionNoteLabel(note.code)}
-                    </span>
-                    <span className="leading-relaxed text-muted">{note.message}</span>
-                  </li>
-                ))}
+                {extractionNotes.map((note) => {
+                  const title = extractionNoteLabel(note.code);
+                  const cleanMsg = note.message.replace(/\.$/, "").trim();
+                  const duplicate = cleanMsg.toLowerCase() === title.toLowerCase();
+                  return (
+                    <li
+                      key={note.code}
+                      data-note-code={note.code}
+                      className="flex flex-col gap-0.5 px-3.5 py-2.5 text-xs"
+                    >
+                      <span className="font-medium text-foreground">{title}</span>
+                      {!duplicate && note.message ? (
+                        <span className="leading-relaxed text-muted">{note.message}</span>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ) : null}
