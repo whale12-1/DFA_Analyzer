@@ -21,7 +21,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
 import structlog
 
@@ -79,7 +79,21 @@ __all__ = [
     "ResolvedDocument",
     "looks_like_html",
     "parse_binary_document",
+    "rewrite_alfabank_mirror",
 ]
+
+ALFABANK_BLOCKED_HOSTS = frozenset({"alfabank.st", "www.alfabank.st"})
+ALFABANK_MIRROR_HOST = "alfabank.servicecdn.ru"
+
+
+def rewrite_alfabank_mirror(url: str) -> str | None:
+    """Переписать заблокированный ``alfabank.st`` на официальное зеркало ``servicecdn``."""
+    parts = urlsplit(url)
+    if (parts.hostname or "").lower() not in ALFABANK_BLOCKED_HOSTS:
+        return None
+    netloc = ALFABANK_MIRROR_HOST if parts.port is None else f"{ALFABANK_MIRROR_HOST}:{parts.port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
 
 TEXT_CONTENT_TYPE = "text/plain"
 _HTML_PREFIXES = (b"<!doctype", b"<html", b"<head", b"<body", b"<script", b"<!--")
@@ -372,7 +386,12 @@ class CfarfDocumentFetcher:
         )
 
     async def _fetch_direct(self, url: str) -> DocumentFetchOutcome:
-        """Прямая загрузка PDF/DOCX/ZIP/RAR с проверкой HTTP-кода и сигнатуры."""
+        """Прямая загрузка PDF/DOCX/ZIP/RAR с проверкой HTTP-кода и сигнатуры.
+
+        Для ``alfabank.st`` при ``HTTP 403`` выполняется штатный fallback на
+        официальное зеркало ``alfabank.servicecdn.ru``.
+        """
+        resolved_url = url
         try:
             response = await self._client.get_response(url, raise_for_status=False)
         except MarketHttpError as exc:
@@ -381,13 +400,29 @@ class CfarfDocumentFetcher:
                 http_attempted=True,
             )
         if response.status_code == 403:
+            mirror_url = rewrite_alfabank_mirror(url)
+            if mirror_url is not None:
+                logger.info(
+                    "cfarf_alfabank_mirror_fallback",
+                    original_url=url,
+                    mirror_url=mirror_url,
+                )
+                try:
+                    response = await self._client.get_response(mirror_url, raise_for_status=False)
+                    resolved_url = mirror_url
+                except MarketHttpError as exc:
+                    return DocumentFetchOutcome(
+                        error=f"{type(exc).__name__}: {exc}",
+                        http_attempted=True,
+                    )
+        if response.status_code == 403:
             return DocumentFetchOutcome(
                 skip_reason=SkipReason.HTTP_FORBIDDEN,
                 http_attempted=True,
             )
         if response.is_error:
             return DocumentFetchOutcome(
-                error=f"MarketHttpError: GET {url} -> HTTP {response.status_code}",
+                error=f"MarketHttpError: GET {resolved_url} -> HTTP {response.status_code}",
                 http_attempted=True,
             )
         if not response.content:
@@ -395,7 +430,7 @@ class CfarfDocumentFetcher:
                 skip_reason=SkipReason.EMPTY_ARCHIVE,
                 http_attempted=True,
             )
-        return parse_binary_document(response.content, resolved_url=url)
+        return parse_binary_document(response.content, resolved_url=resolved_url)
 
     async def _fetch_sber(self, url: str) -> DocumentFetchOutcome:
         """Резолвер ``dfa.sber.ru/dfa/view/<id>`` → decision-API (``multipart/form-data``)."""

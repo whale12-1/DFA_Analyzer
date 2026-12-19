@@ -17,7 +17,11 @@ import httpx
 import pytest
 
 from ingestion.aggregators.cfarf import CfarfRecord, cfarf_external_id
-from ingestion.aggregators.cfarf_documents import CfarfDocumentFetcher, parse_binary_document
+from ingestion.aggregators.cfarf_documents import (
+    CfarfDocumentFetcher,
+    parse_binary_document,
+    rewrite_alfabank_mirror,
+)
 from ingestion.aggregators.cfarf_links import (
     DecisionUrlKind,
     SkipReason,
@@ -388,6 +392,54 @@ async def test_fetcher_tokeon_resolver_caches_catalog_and_falls_back_to_html() -
     assert html_fallback.document is not None and html_fallback.document.data == PDF_BYTES
     assert missing.document is None
     assert missing.skip_reason is SkipReason.TOKEON_NO_PDF
+
+
+async def test_fetcher_alfabank_st_403_falls_back_to_servicecdn_mirror() -> None:
+    original_url = "https://alfabank.st/site-upload/57/31/7579/reshenie.zip"
+    mirror_url = "https://alfabank.servicecdn.ru/site-upload/57/31/7579/reshenie.zip"
+    assert rewrite_alfabank_mirror(original_url) == mirror_url
+    assert rewrite_alfabank_mirror("https://www.alfabank.st/a/b.zip?x=1") == (
+        "https://alfabank.servicecdn.ru/a/b.zip?x=1"
+    )
+    assert rewrite_alfabank_mirror("https://img.cfahub.ru/files/a.pdf") is None
+
+    zip_pdf = _make_zip({"Решение.pdf": PDF_BYTES, "Решение.pdf.sig": b"SIG"})
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen.append(url)
+        if url == original_url:
+            return httpx.Response(403, text="Forbidden")
+        if url == mirror_url:
+            return httpx.Response(200, content=zip_pdf)
+        return httpx.Response(404)
+
+    client = MarketHttpClient(
+        HttpSettings(max_retries=1, backoff_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+    )
+    async with client:
+        fetcher = CfarfDocumentFetcher(client, pause_seconds=0.0)
+        outcome = await fetcher.fetch(original_url)
+
+    assert seen == [original_url, mirror_url]
+    assert outcome.http_attempted is True
+    assert outcome.document is not None
+    assert outcome.document.content_type == PDF_CONTENT_TYPE
+    assert outcome.document.resolved_url == mirror_url
+    assert outcome.document.extra_payload["unpacked_from_zip"] is True
+
+    # Если и зеркало отдаёт 403 — честный HTTP_FORBIDDEN.
+    client_403 = MarketHttpClient(
+        HttpSettings(max_retries=1, backoff_seconds=0.0),
+        transport=httpx.MockTransport(lambda _req: httpx.Response(403, text="Forbidden")),
+    )
+    async with client_403:
+        fetcher_403 = CfarfDocumentFetcher(client_403, pause_seconds=0.0)
+        denied = await fetcher_403.fetch(original_url)
+    assert denied.document is None
+    assert denied.skip_reason is SkipReason.HTTP_FORBIDDEN
 
 
 def test_select_document_targets_merges_new_and_existing_without_duplicates() -> None:
