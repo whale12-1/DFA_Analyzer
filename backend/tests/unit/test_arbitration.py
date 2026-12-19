@@ -50,6 +50,45 @@ def test_small_base_and_zero_baseline_do_not_false_positive() -> None:
     assert signals == []
 
 
+def test_corporate_active_lawsuit_materiality_floor() -> None:
+    # Реальный кейс ООО «ВПЕРЕД» (1655476635): иск 67 969 ₽ при тонком капитале 520 тыс. ₽
+    # давал 13.1% капитала — не должен триггерить arbitration_active_medium ниже 1 млн ₽.
+    small_claim = LitigationSnapshot(
+        as_of_date=TODAY,
+        source="merged",
+        def_active_count=1,
+        def_active_sum=Decimal("67969"),
+    )
+    assert (
+        evaluate_arbitration_risk(
+            small_claim,
+            kind=IssuerKind.CORPORATE,
+            reference_date=TODAY,
+            revenue=Decimal("30000000"),
+            equity=Decimal("520000"),
+        )
+        == []
+    )
+
+    # От 1 млн ₽ при доле > 10% капитала сигнал срабатывает штатно.
+    material_claim = LitigationSnapshot(
+        as_of_date=TODAY,
+        source="merged",
+        def_active_count=1,
+        def_active_sum=Decimal("1000000"),
+    )
+    sigs = evaluate_arbitration_risk(
+        material_claim,
+        kind=IssuerKind.CORPORATE,
+        reference_date=TODAY,
+        revenue=Decimal("100000000"),
+        equity=Decimal("5000000"),
+    )
+    assert any(
+        s.code == "arbitration_active_medium" and s.severity is RiskSeverity.MEDIUM for s in sigs
+    )
+
+
 def test_corporate_acceleration_and_zero_baseline_material() -> None:
     # Ускорение >= 3x при доле >= 5% выручки → HIGH
     accel = LitigationSnapshot(

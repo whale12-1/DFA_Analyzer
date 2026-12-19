@@ -37,6 +37,7 @@ __all__ = [
     "BANK_CAPITAL_HIGH_RATIO",
     "BANK_CAPITAL_MEDIUM_RATIO",
     "BANK_MATERIAL_CLAIM_FLOOR_RUB",
+    "CORP_ACTIVE_MATERIAL_FLOOR_RUB",
     "CORP_MATERIAL_FLOOR_RUB",
     "INTENTION_HIGH_DAYS",
     "INTENTION_MEDIUM_DAYS",
@@ -52,6 +53,7 @@ ARBITRATION_ACCEL_MEDIUM: Final = Decimal("2.0")
 ARBITRATION_ACCEL_HIGH: Final = Decimal("3.0")
 
 CORP_MATERIAL_FLOOR_RUB: Final = Decimal("10000000")  # 10 млн ₽
+CORP_ACTIVE_MATERIAL_FLOOR_RUB: Final = Decimal("1000000")  # 1 млн ₽
 CORP_90D_REV_MEDIUM: Final = Decimal("0.02")
 CORP_90D_REV_HIGH: Final = Decimal("0.05")
 CORP_90D_EQ_HIGH: Final = Decimal("0.15")
@@ -334,8 +336,11 @@ def _corporate_lawsuit_signals(
     pos_rev = revenue if (revenue is not None and revenue > ZERO) else None
     pos_eq = equity if (equity is not None and equity > ZERO) else None
 
-    # 1. Нагрузка активных исков к выручке / капиталу.
-    if snapshot.def_active_sum is not None and snapshot.def_active_sum > ZERO:
+    # 1. Нагрузка активных исков к выручке / капиталу (порог материальности от 1 млн ₽).
+    if (
+        snapshot.def_active_sum is not None
+        and snapshot.def_active_sum >= CORP_ACTIVE_MATERIAL_FLOOR_RUB
+    ):
         active_sum = snapshot.def_active_sum
         rev_ratio = safe_divide(active_sum, pos_rev) if pos_rev is not None else None
         eq_ratio = safe_divide(active_sum, pos_eq) if pos_eq is not None else None
