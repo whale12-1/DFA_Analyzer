@@ -1,22 +1,18 @@
 "use client";
 
 /**
- * Радар скорых размещений ЦФА (этап 6.2, `GET /api/v1/upcoming`).
+ * Радар скорых размещений ЦФА (`GET /api/v1/upcoming`).
  *
- * Это тонкий presentation-слой: лента, счётчики стадий и статусы источников
- * приходят из API готовыми. UI только группирует карточки по срочности,
- * показывает обратный отсчёт (`days_left`/`hours_left` считает backend) и
- * вызывает `POST /api/v1/upcoming/sync` по кнопке «Обновить радар».
- *
- * Финансовые величины (ставка, объём, G-spread) не пересчитываются: если
- * параметров выпуска ещё нет до разбора PDF, показывается честная подпись
- * «Условия до выхода PDF», а не выдуманные нули.
+ * Плотная табличная лента с группировкой по стадиям и сплошными закреплёнными
+ * заголовками групп (без `backdrop-blur`). Счётчики стадий объединены в
+ * единственный интерактивный `SegmentedControl`.
  */
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useDeferredValue, useMemo, useState } from "react";
 import { OisBadge, RatingBadge, RiskBadge } from "@/components/badges";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui";
 import {
   ApiError,
   fetchUpcoming,
@@ -45,53 +41,35 @@ import {
   isUpcomingSourceAvailable,
   oisShortLabel,
   oisSlugLabel,
+  syncSourceLabel,
   upcomingCountdown,
   type UpcomingCountdown,
 } from "@/lib/format";
 
-/** Порядок групп в ленте при `stage=all`: от самой срочной к ранним анонсам. */
+const INITIAL_GROUP_LIMIT = 25;
+const GROUP_LOAD_STEP = 20;
+
 const STAGE_GROUPS: { stage: AnnouncementStage; title: string }[] = [
   { stage: "open_book", title: "Идёт сбор заявок" },
   { stage: "scheduled", title: "Скоро старт" },
   { stage: "early_announcement", title: "Ранние анонсы" },
 ];
 
-const STAGE_OPTIONS: { value: UpcomingStageFilter; label: string; hint: string }[] = [
-  { value: "all", label: "Все", hint: "Все стадии: сбор, объявленные старты и ранние анонсы" },
-  { value: "open_book", label: "Идёт сбор", hint: "Сбор заявок уже идёт" },
-  { value: "scheduled", label: "Скоро старт", hint: "Дата начала сбора объявлена и ещё впереди" },
-  { value: "early_announcement", label: "Ранние анонсы", hint: "Ранние анонсы без подтверждённых сроков" },
+const SOURCE_KIND_OPTIONS: readonly SegmentedOption<UpcomingSourceKindFilter>[] = [
+  { value: "all", label: "Все", title: "Подтверждённые выпуски ОИС и ранние анонсы" },
+  { value: "ois", label: "ОИС", title: "Только подтверждённые выпуски из каталогов ОИС" },
+  { value: "telegram", label: "Telegram", title: "Только ранние анонсы из Telegram-каналов" },
+  { value: "rss", label: "RSS", title: "Только ранние анонсы из RSS-лент" },
+  { value: "web", label: "Веб / Cbonds", title: "Веб-источники: Cbonds и другие публикации" },
 ];
 
-const SOURCE_KIND_OPTIONS: { value: UpcomingSourceKindFilter; label: string; hint: string }[] = [
-  { value: "all", label: "Все", hint: "Подтверждённые выпуски ОИС и ранние анонсы" },
-  { value: "ois", label: "ОИС", hint: "Только подтверждённые выпуски из каталогов ОИС" },
-  { value: "telegram", label: "Telegram", hint: "Только ранние анонсы из Telegram-каналов" },
-  { value: "rss", label: "RSS", hint: "Только ранние анонсы из RSS-лент" },
-  {
-    value: "web",
-    label: "Веб / Cbonds",
-    hint: "Только ранние анонсы из веб-источников: Cbonds и другие сайты",
-  },
-];
-
-const STAGE_COUNTERS: { stage: UpcomingStageFilter; label: string; key: keyof UpcomingCounts }[] = [
-  { stage: "open_book", label: "Идёт сбор", key: "open_book" },
-  { stage: "scheduled", label: "Скоро старт", key: "scheduled" },
-  { stage: "early_announcement", label: "Ранние анонсы", key: "early_announcement" },
-];
-
-const SMALL_BADGE =
-  "inline-flex items-center whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] ring-1 ring-inset";
-
-/** Понятный текст ошибки обновления: 503 — радар отключён настройками backend. */
 function syncErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 503) {
-      return "сбор анонсов отключён настройками радара на backend (UPCOMING_RADAR_ENABLED). Лента остаётся доступной.";
+      return "сбор анонсов временно отключён настройками сервера. Лента остаётся доступной.";
     }
     if (error.status === 422) {
-      return "неизвестный источник анонсов — проверьте UPCOMING_TG_CHANNELS и UPCOMING_RSS_FEEDS на backend.";
+      return "не удалось распознать один из настроенных источников анонсов.";
     }
     if (error.status >= 500) {
       return `сервис сбора недоступен (HTTP ${error.status}). Попробуйте позже.`;
@@ -104,14 +82,13 @@ function syncErrorMessage(error: unknown): string {
   return "не удалось связаться с API.";
 }
 
-/** Итог ручного обновления радара одной строкой. */
 function syncSummary(result: UpcomingSyncResponse): string {
   const failed = result.sources.filter((source) => !source.available);
   const failedNote =
     failed.length > 0
-      ? ` · источников с ошибкой: ${failed.length} (${failed.map((source) => source.source_name).join(", ")})`
+      ? ` · ошибок: ${failed.length} (${failed.map((source) => syncSourceLabel(source.source_name)).join(", ")})`
       : "";
-  return `Радар обновлён: анонсов ${result.announcements}, новых ${result.new_saved}, обновлено ${result.updated}, проверено публикаций ${result.posts_checked}${failedNote}`;
+  return `Радар обновлён: анонсов ${result.announcements}, новых ${result.new_saved}, обновлено ${result.updated}, проверено ${result.posts_checked}${failedNote}`;
 }
 
 function sourceStatusClass(status: string): string {
@@ -124,354 +101,108 @@ function sourceStatusClass(status: string): string {
   return "text-muted";
 }
 
-/** Полоса счётчиков по стадиям: клик по счётчику включает фильтр стадии. */
-function StageCounters({
-  counts,
-  stage,
-  onSelect,
-}: {
-  counts: UpcomingCounts;
-  stage: UpcomingStageFilter;
-  onSelect: (stage: UpcomingStageFilter) => void;
-}) {
-  return (
-    <div role="group" aria-label="Счётчики по стадиям" className="flex flex-wrap items-center gap-2">
-      {STAGE_COUNTERS.map((counter) => {
-        const active = stage === counter.stage;
-        return (
-          <button
-            key={counter.stage}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onSelect(counter.stage)}
-            title={`Показать стадию «${counter.label}»`}
-            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
-              active
-                ? "border-accent bg-surface-muted font-semibold text-accent"
-                : "border-line bg-surface text-foreground hover:border-accent"
-            }`}
-          >
-            <span className={active ? "text-accent" : "text-muted"}>{counter.label}</span>
-            <span className="tabular text-sm font-semibold">{counts[counter.key]}</span>
-          </button>
-        );
-      })}
-      <span className="flex items-center gap-1.5 rounded-md border border-dashed border-line px-2.5 py-1.5 text-xs text-muted">
-        Всего <span className="tabular text-sm font-semibold text-foreground">{counts.total}</span>
-      </span>
-    </div>
-  );
-}
-
-/** Компактный индикатор источников анонсов с раскрываемым списком статусов. */
-function SourceStatusList({ sources }: { sources: UpcomingSourceStatus[] }) {
-  const [open, setOpen] = useState(false);
+function SourceStatusPopover({ sources }: { sources: UpcomingSourceStatus[] }) {
   if (sources.length === 0) {
-    return <span className="text-xs text-muted">Источники анонсов ещё не настроены на backend.</span>;
+    return (
+      <span className="text-[11px] text-muted" title="Источники анонсов не настроены">
+        Источники: —
+      </span>
+    );
   }
-  const ok = sources.filter((source) => isUpcomingSourceAvailable(source.status));
-  const failed = sources.filter((source) => source.status === "failed");
-  const missing = sources.filter((source) => source.status === "missing");
-  const summaryColor =
-    failed.length > 0 ? "text-risk-high" : ok.length > 0 ? "text-risk-low" : "text-muted";
+  const okCount = sources.filter((source) => isUpcomingSourceAvailable(source.status)).length;
+  const failedCount = sources.filter((source) => source.status === "failed").length;
+  const toneClass =
+    failedCount > 0 ? "text-risk-high" : okCount > 0 ? "text-risk-low" : "text-muted";
 
   return (
-    <div className="flex flex-col gap-1.5 text-xs">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <button
-          type="button"
-          onClick={() => setOpen((value) => !value)}
-          aria-expanded={open}
-          className="flex items-center gap-1 text-left"
-        >
-          <span className={`font-medium ${summaryColor}`}>
-            Источники анонсов: <span className="tabular">{ok.length}</span> из{" "}
-            <span className="tabular">{sources.length}</span> доступны
-          </span>
-          <span aria-hidden="true" className="text-muted">
-            {open ? "▲" : "▾"}
-          </span>
-        </button>
-        {failed.length > 0 ? (
-          <span className="text-risk-high">
-            Не отвечают: {failed.map((source) => source.source_name).join(", ")}
-          </span>
-        ) : null}
-        {failed.length === 0 && missing.length > 0 ? (
-          <span className="text-muted">
-            ещё не собирались: {missing.map((source) => source.source_name).join(", ")}
-          </span>
-        ) : null}
-      </div>
-      {open ? (
-        <ul
-          aria-label="Статус источников анонсов"
-          className="flex flex-col gap-1 rounded-md border border-line bg-surface-muted/50 px-2.5 py-2"
-        >
+    <details className="relative">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-foreground">
+        <span
+          aria-hidden="true"
+          className={`h-1.5 w-1.5 rounded-full ${
+            failedCount > 0 ? "bg-risk-high" : okCount > 0 ? "bg-risk-low" : "bg-muted"
+          }`}
+        />
+        <span>
+          Источники:{" "}
+          <span className={`tabular font-medium ${toneClass}`}>
+            {okCount}/{sources.length}
+          </span>{" "}
+          ок
+        </span>
+        <span aria-hidden="true" className="text-[10px]">
+          ▾
+        </span>
+      </summary>
+
+      <div
+        aria-label="Статус источников анонсов"
+        className="absolute right-0 z-30 mt-1.5 w-80 max-w-[90vw] rounded-md border border-line-strong bg-surface p-2 shadow-popover"
+      >
+        <ul className="divide-y divide-line text-[11px]">
           {sources.map((source) => (
-            <li key={source.source_name} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="font-medium text-foreground">{source.source_name}</span>
-              <span className="text-muted">
-                {UPCOMING_SOURCE_KIND_LABELS[source.source_kind] ?? source.source_kind}
-              </span>
-              <span className={sourceStatusClass(source.status)}>
-                {UPCOMING_SOURCE_STATUS_LABELS[source.status] ?? source.status}
-              </span>
-              <span className="tabular text-muted">
-                {source.last_run_at
-                  ? `прогон ${formatDateTime(source.last_run_at)}`
-                  : "прогонов не было"}
-              </span>
-              <span className="tabular text-muted">анонсов: {source.records_processed}</span>
+            <li key={source.source_name} className="flex flex-col gap-0.5 py-1.5 first:pt-0 last:pb-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium text-foreground">
+                  {syncSourceLabel(source.source_name)}
+                </span>
+                <span className={`shrink-0 ${sourceStatusClass(source.status)}`}>
+                  {UPCOMING_SOURCE_STATUS_LABELS[source.status] ?? source.status}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 text-muted">
+                <span>{UPCOMING_SOURCE_KIND_LABELS[source.source_kind] ?? source.source_kind}</span>
+                <span className="tabular">
+                  {source.last_run_at ? formatDateTime(source.last_run_at) : "без прогонов"}
+                </span>
+                <span className="tabular">анонсов: {source.records_processed}</span>
+              </div>
               {source.error_message ? (
                 <span className="break-words text-risk-high">{source.error_message}</span>
               ) : null}
             </li>
           ))}
         </ul>
-      ) : null}
-    </div>
+      </div>
+    </details>
   );
 }
 
-/** Обратный отсчёт; меньше суток — заметный акцентный бейдж срочности. */
-function CountdownBadge({ countdown }: { countdown: UpcomingCountdown }) {
-  return (
-    <span
-      title={
-        countdown.urgent
-          ? "До конца или начала сбора меньше 24 часов"
-          : "Остаток времени по данным backend"
-      }
-      className={`tabular ${SMALL_BADGE} ${
-        countdown.urgent
-          ? "bg-risk-medium-bg font-semibold text-risk-medium ring-risk-medium/40"
-          : "bg-surface-muted text-foreground ring-line"
-      }`}
-    >
-      {countdown.label}
-    </span>
-  );
-}
-
-/** Доступность выпуска: `qualified_only` из API, «не указано» — без бейджа. */
-function QualBadge({ qualifiedOnly }: { qualifiedOnly: boolean | null | undefined }) {
-  if (qualifiedOnly === null || qualifiedOnly === undefined) {
-    return null;
+function CountdownCell({ item }: { item: UpcomingItem }) {
+  const countdown: UpcomingCountdown | null = upcomingCountdown(item);
+  if (countdown) {
+    return (
+      <span
+        title={
+          countdown.urgent
+            ? "До конца или начала сбора меньше 24 часов"
+            : "Остаток времени до события"
+        }
+        className={`tabular inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] ${
+          countdown.urgent
+            ? "bg-risk-medium-bg font-medium text-risk-medium ring-1 ring-inset ring-risk-medium/35"
+            : "bg-surface-muted text-foreground/90 ring-1 ring-inset ring-line"
+        }`}
+      >
+        {countdown.label}
+      </span>
+    );
   }
-  return qualifiedOnly ? (
-    <span
-      title="Выпуск доступен только квалифицированным инвесторам"
-      className={`${SMALL_BADGE} bg-surface-muted text-foreground ring-line`}
-    >
-      Только квал
-    </span>
-  ) : (
-    <span
-      title="Выпуск доступен неквалифицированным инвесторам"
-      className={`${SMALL_BADGE} bg-risk-low-bg text-risk-low ring-risk-low/30`}
-    >
-      Неквалам
-    </span>
-  );
-}
-
-/** Метка сохранённого ИИ-аудита отчётности эмитента (`issuer_audits`). */
-function AuditBadge() {
+  if (item.published_at) {
+    return (
+      <span className="tabular whitespace-nowrap text-[11px] text-muted" title="Дата публикации анонса">
+        {formatDateTime(item.published_at).split(",")[0]}
+      </span>
+    );
+  }
   return (
-    <span
-      title="По эмитенту сохранён ИИ-аудит отчётности — откройте карточку эмитента"
-      className={`${SMALL_BADGE} bg-surface-muted text-accent ring-accent/30`}
-    >
-      Есть аудит
+    <span className="text-[11px] text-muted" title="Сроки сбора пока не объявлены">
+      —
     </span>
   );
 }
 
-/** Карточка ленты: обратный отсчёт, риск-контекст эмитента, параметры и источники. */
-function UpcomingCard({ item }: { item: UpcomingItem }) {
-  const issuer = item.issuer;
-  const inn = issuer.issuer_inn ?? null;
-  const issuerName = issuer.issuer_name ?? null;
-  const issuerLabel = issuerName ?? (inn ? `ИНН ${inn}` : null);
-  const oisName = item.ois_name ?? (item.ois_slug ? oisSlugLabel(item.ois_slug) : null);
-  const countdown = upcomingCountdown(item);
-  const rateLabel =
-    item.rate_text ??
-    (item.expected_rate_pct ? formatPercent(item.expected_rate_pct) : null) ??
-    (item.coupon_rate ? formatPercent(item.coupon_rate) : null);
-  const volumeLabel = item.volume_rub ? formatMoneyCompact(item.volume_rub) : null;
-  const hasPriceParams = Boolean(rateLabel || volumeLabel);
-  const couponKind =
-    item.coupon_type && item.coupon_type !== "unknown"
-      ? (ANNOUNCEMENT_COUPON_KIND_LABELS[item.coupon_type] ?? item.coupon_type)
-      : null;
-  const links = item.announcement_links ?? [];
-  const showOis = item.source_kind === "ois" || oisName !== null;
-  const issuerHref = inn ? `/issuers/${encodeURIComponent(inn)}` : null;
-
-  return (
-    <article className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface p-3.5 transition-colors hover:border-accent/40 hover:bg-surface-muted/30">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {countdown ? <CountdownBadge countdown={countdown} /> : null}
-        {showOis ? (
-          <OisBadge name={oisName ?? "ОИС"} />
-        ) : (
-          <span className={`${SMALL_BADGE} bg-surface-muted font-medium text-foreground ring-line`}>
-            {UPCOMING_SOURCE_KIND_LABELS[item.source_kind] ?? item.source_kind}
-          </span>
-        )}
-        {couponKind ? (
-          <span className={`${SMALL_BADGE} bg-surface-muted text-muted ring-line`}>{couponKind}</span>
-        ) : null}
-        <QualBadge qualifiedOnly={item.qualified_only} />
-        {!countdown && item.published_at ? (
-          <span className="tabular text-[11px] text-muted">
-            анонс от {formatDateTime(item.published_at)}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex min-w-0 flex-col gap-1">
-        {item.issue_id !== null && item.issue_id !== undefined ? (
-          <Link
-            href={`/issues/${item.issue_id}`}
-            title="Открыть карточку выпуска"
-            className="text-sm font-semibold break-words text-foreground hover:text-accent"
-          >
-            {item.title}
-          </Link>
-        ) : (
-          <h3 className="text-sm font-semibold break-words text-foreground">{item.title}</h3>
-        )}
-        {issuerLabel ? (
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            {issuerHref ? (
-              <Link
-                href={issuerHref}
-                title="Карточка эмитента: финансы, рейтинги, аудит отчётности"
-                className="text-xs font-medium text-accent hover:underline"
-              >
-                {issuerLabel}
-              </Link>
-            ) : (
-              <span className="text-xs text-muted">{issuerLabel}</span>
-            )}
-            {inn && issuerName ? (
-              <span className="tabular text-[11px] text-muted">ИНН {inn}</span>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <RatingBadge rating={issuer.credit_rating} />
-          {issuer.risk_level ? <RiskBadge level={issuer.risk_level} /> : null}
-          {issuer.risk_score !== null && issuer.risk_score !== undefined ? (
-            <span
-              className="tabular text-[11px] text-muted"
-              title="Суммарный вес причин риска эмитента"
-            >
-              балл {issuer.risk_score}
-            </span>
-          ) : null}
-          {issuer.moex_bond_gspread_bps !== null &&
-          issuer.moex_bond_gspread_bps !== undefined ? (
-            <span
-              className="tabular text-[11px] text-foreground"
-              title="Медианный G-spread облигаций эмитента к ОФЗ (MOEX), б.п."
-            >
-              G-spread {formatBpsValue(issuer.moex_bond_gspread_bps)}
-            </span>
-          ) : null}
-          {issuer.has_cached_audit ? <AuditBadge /> : null}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs">
-        {hasPriceParams ? (
-          <>
-            <span className="text-muted">
-              Ставка{" "}
-              <span className="tabular font-medium text-foreground">{rateLabel ?? "—"}</span>
-            </span>
-            <span className="text-muted">
-              Объём{" "}
-              <span className="tabular font-medium text-foreground">{volumeLabel ?? "—"}</span>
-            </span>
-          </>
-        ) : (
-          <span className="text-muted">Условия до выхода PDF</span>
-        )}
-        {item.maturity_date ? (
-          <span className="text-muted">
-            Погашение{" "}
-            <span className="tabular font-medium text-foreground">
-              {formatDate(item.maturity_date)}
-            </span>
-          </span>
-        ) : null}
-        {item.term_days ? (
-          <span className="text-muted">
-            Срок <span className="tabular font-medium text-foreground">{item.term_days} дн</span>
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[11px] text-muted">
-        {item.source_url ? (
-          <a
-            href={item.source_url}
-            target="_blank"
-            rel="noreferrer"
-            title={item.source_url}
-            className="max-w-full truncate text-accent hover:underline"
-          >
-            {item.source_kind === "ois"
-              ? `Каталог ${oisShortLabel(oisName)}`
-              : `Источник ${item.source_name}`}{" "}
-            ↗
-          </a>
-        ) : (
-          <span>{item.source_name}</span>
-        )}
-        {links.length > 0 ? (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span>Ранние анонсы:</span>
-            {links.map((link, index) =>
-              link.source_url ? (
-                <a
-                  key={`${link.source_name}-${index}`}
-                  href={link.source_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={`${link.source_name} · ${
-                    ANNOUNCEMENT_STAGE_LABELS[link.stage] ?? link.stage
-                  }${link.published_at ? ` · ${formatDateTime(link.published_at)}` : ""}`}
-                  className="text-accent hover:underline"
-                >
-                  {link.source_name}
-                </a>
-              ) : (
-                <span key={`${link.source_name}-${index}`}>{link.source_name}</span>
-              ),
-            )}
-          </span>
-        ) : null}
-        {issuerHref ? (
-          <Link
-            href={issuerHref}
-            title="Карточка эмитента: финансы, рейтинги, аудит отчётности"
-            className="ml-auto font-medium text-accent hover:underline"
-          >
-            Досье эмитента →
-          </Link>
-        ) : null}
-      </div>
-    </article>
-  );
-}
-
-/** Ключ карточки ленты: выпуск ОИС и ранний анонс не пересекаются по `external_id`. */
-function cardKey(item: UpcomingItem): string {
+function rowKey(item: UpcomingItem): string {
   return [
     item.stage,
     item.source_kind,
@@ -480,33 +211,324 @@ function cardKey(item: UpcomingItem): string {
   ].join("-");
 }
 
-/** Группа ленты по срочности: заголовок стадии + сетка карточек. */
-function UpcomingGroup({ title, items }: { title: string; items: UpcomingItem[] }) {
+function UpcomingRow({ item }: { item: UpcomingItem }) {
+  const issuer = item.issuer;
+  const inn = issuer.issuer_inn ?? null;
+  const issuerName = issuer.issuer_name ?? null;
+  const issuerLabel = issuerName ?? (inn ? `ИНН ${inn}` : null);
+  const issuerHref = inn ? `/issuers/${encodeURIComponent(inn)}` : null;
+  const oisName = item.ois_name ?? (item.ois_slug ? oisSlugLabel(item.ois_slug) : null);
+  const showOis = item.source_kind === "ois" || oisName !== null;
+
+  const rateLabel =
+    item.rate_text ??
+    (item.expected_rate_pct ? formatPercent(item.expected_rate_pct) : null) ??
+    (item.coupon_rate ? formatPercent(item.coupon_rate) : null);
+  const couponKind =
+    item.coupon_type && item.coupon_type !== "unknown"
+      ? (ANNOUNCEMENT_COUPON_KIND_LABELS[item.coupon_type] ?? null)
+      : null;
+  const volumeLabel = item.volume_rub ? formatMoneyCompact(item.volume_rub) : null;
+  const links = item.announcement_links ?? [];
+  const hasRatingOrRisk = Boolean(issuer.credit_rating || issuer.risk_level);
+
+  return (
+    <tr className="transition-colors hover:bg-surface-hover/50">
+      <td className="w-[116px] whitespace-nowrap px-2.5 py-2 align-middle">
+        <CountdownCell item={item} />
+      </td>
+
+      <td className="max-w-[300px] min-w-[200px] px-2.5 py-2 align-middle">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          {item.issue_id !== null && item.issue_id !== undefined ? (
+            <Link
+              href={`/issues/${item.issue_id}`}
+              title={item.title}
+              className="truncate text-xs font-medium text-foreground hover:text-accent"
+            >
+              {item.title}
+            </Link>
+          ) : (
+            <span className="truncate text-xs font-medium text-foreground" title={item.title}>
+              {item.title}
+            </span>
+          )}
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
+            {issuerLabel ? (
+              issuerHref ? (
+                <Link
+                  href={issuerHref}
+                  className="truncate hover:text-accent hover:underline"
+                  title={inn ? `${issuerLabel} · ИНН ${inn}` : issuerLabel}
+                >
+                  {issuerLabel}
+                </Link>
+              ) : (
+                <span className="truncate">{issuerLabel}</span>
+              )
+            ) : (
+              <span title="Эмитент пока не сопоставлен">эмитент не указан</span>
+            )}
+            {item.external_id ? (
+              <span className="hidden shrink-0 font-mono text-[10px] text-muted/80 sm:inline">
+                {item.external_id}
+              </span>
+            ) : null}
+            {item.qualified_only === false ? (
+              <span
+                className="shrink-0 rounded bg-risk-low-bg px-1 text-[10px] text-risk-low"
+                title="Доступно неквалифицированным инвесторам"
+              >
+                НК
+              </span>
+            ) : item.qualified_only === true ? (
+              <span
+                className="shrink-0 rounded bg-surface-muted px-1 text-[10px] text-muted"
+                title="Только квалифицированным инвесторам"
+              >
+                КВ
+              </span>
+            ) : null}
+            {issuer.has_cached_audit ? (
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                title="По эмитенту есть сохранённый ИИ-аудит отчётности"
+              />
+            ) : null}
+          </div>
+        </div>
+      </td>
+
+      <td className="whitespace-nowrap px-2.5 py-2 align-middle text-[11px]">
+        {showOis ? (
+          <OisBadge name={oisName ?? "ОИС"} />
+        ) : (
+          <span className="text-muted">
+            {UPCOMING_SOURCE_KIND_LABELS[item.source_kind] ?? item.source_kind}
+          </span>
+        )}
+      </td>
+
+      <td className="whitespace-nowrap px-2.5 py-2 align-middle">
+        {hasRatingOrRisk ? (
+          <div className="flex items-center gap-1">
+            {issuer.credit_rating ? <RatingBadge rating={issuer.credit_rating} /> : null}
+            {issuer.risk_level ? <RiskBadge level={issuer.risk_level} compact /> : null}
+          </div>
+        ) : (
+          <span className="text-xs text-muted" title="Эмитент не сопоставлен или без оценки риска">
+            —
+          </span>
+        )}
+      </td>
+
+      <td className="whitespace-nowrap px-2.5 py-2 text-right align-middle">
+        {rateLabel ? (
+          <div className="flex flex-col items-end">
+            <span className="tabular text-xs font-medium text-foreground">{rateLabel}</span>
+            {couponKind ? <span className="text-[10px] text-muted">{couponKind}</span> : null}
+          </div>
+        ) : (
+          <span className="text-xs text-muted" title="Условия ставки ещё не раскрыты до выхода PDF">
+            —
+          </span>
+        )}
+      </td>
+
+      <td className="whitespace-nowrap px-2.5 py-2 text-right align-middle">
+        {volumeLabel ? (
+          <span className="tabular text-xs text-foreground">{volumeLabel}</span>
+        ) : (
+          <span className="text-xs text-muted" title="Объём выпуска не объявлен">
+            —
+          </span>
+        )}
+      </td>
+
+      <td className="hidden whitespace-nowrap px-2.5 py-2 text-right align-middle lg:table-cell">
+        {item.maturity_date ? (
+          <div className="flex flex-col items-end">
+            <span className="tabular text-xs text-foreground">
+              {formatDate(item.maturity_date)}
+            </span>
+            {item.term_days ? (
+              <span className="tabular text-[10px] text-muted">{item.term_days} дн</span>
+            ) : null}
+          </div>
+        ) : item.term_days ? (
+          <span className="tabular text-xs text-muted">{item.term_days} дн</span>
+        ) : (
+          <span className="text-xs text-muted" title="Дата погашения не указана">
+            —
+          </span>
+        )}
+      </td>
+
+      <td className="hidden whitespace-nowrap px-2.5 py-2 text-right align-middle xl:table-cell">
+        {issuer.moex_bond_gspread_bps !== null && issuer.moex_bond_gspread_bps !== undefined ? (
+          <span
+            className="tabular text-xs text-foreground"
+            title="Медианный G-spread облигаций эмитента к ОФЗ (MOEX)"
+          >
+            {formatBpsValue(issuer.moex_bond_gspread_bps)}
+          </span>
+        ) : (
+          <span className="text-xs text-muted" title="Нет торгуемых облигаций эмитента на Мосбирже">
+            —
+          </span>
+        )}
+      </td>
+
+      <td className="whitespace-nowrap px-2.5 py-2 text-right align-middle text-[11px]">
+        <div className="flex items-center justify-end gap-2">
+          {item.source_url ? (
+            <a
+              href={item.source_url}
+              target="_blank"
+              rel="noreferrer"
+              title={item.source_url}
+              className="text-accent hover:underline"
+            >
+              {item.source_kind === "ois" ? "ОИС ↗" : "Источник ↗"}
+            </a>
+          ) : null}
+          {links.length > 0 && links[0].source_url ? (
+            <a
+              href={links[0].source_url}
+              target="_blank"
+              rel="noreferrer"
+              title={links
+                .map(
+                  (link) =>
+                    `${link.source_name} · ${ANNOUNCEMENT_STAGE_LABELS[link.stage] ?? link.stage}`,
+                )
+                .join("\n")}
+              className="text-muted hover:text-accent hover:underline"
+            >
+              Анонс{links.length > 1 ? ` (${links.length})` : ""}
+            </a>
+          ) : null}
+          {!item.source_url && !(links.length > 0 && links[0].source_url) && issuerHref ? (
+            <Link
+              href={issuerHref}
+              title="Открыть карточку эмитента"
+              className="text-muted hover:text-accent hover:underline"
+            >
+              Эмитент →
+            </Link>
+          ) : null}
+          {!item.source_url && !(links.length > 0 && links[0].source_url) && !issuerHref ? (
+            <span className="text-muted" title="Внешние ссылки отсутствуют">
+              —
+            </span>
+          ) : null}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function UpcomingGroupTable({
+  stage,
+  title,
+  items,
+}: {
+  stage: string;
+  title: string;
+  items: UpcomingItem[];
+}) {
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_GROUP_LIMIT);
+
   if (items.length === 0) {
     return null;
   }
+
+  const visibleItems = items.slice(0, visibleLimit);
+  const remaining = items.length - visibleItems.length;
+
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <div className="flex items-baseline gap-2">
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">{title}</h2>
-        <span className="tabular text-xs text-muted">{items.length}</span>
+    <section aria-label={title} data-stage-group={stage} className="panel">
+      <div className="sticky top-12 z-10 flex items-center justify-between border-b border-line bg-surface-muted px-3 py-1.5">
+        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-foreground">
+          {title}
+        </h2>
+        <span className="tabular text-[11px] text-muted">{items.length}</span>
       </div>
-      <div className="grid gap-3 lg:grid-cols-2">
-        {items.map((item) => (
-          <UpcomingCard key={cardKey(item)} item={item} />
-        ))}
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] text-xs">
+          <thead>
+            <tr className="border-b border-line bg-surface-muted/35 text-left text-[11px] uppercase tracking-wide text-muted">
+              <th className="px-2.5 py-1.5 font-medium">Срок</th>
+              <th className="px-2.5 py-1.5 font-medium">Выпуск / Эмитент</th>
+              <th className="px-2.5 py-1.5 font-medium">Площадка</th>
+              <th className="px-2.5 py-1.5 font-medium">Рейтинг / Риск</th>
+              <th className="px-2.5 py-1.5 text-right font-medium">Ставка</th>
+              <th className="px-2.5 py-1.5 text-right font-medium">Объём</th>
+              <th className="hidden px-2.5 py-1.5 text-right font-medium lg:table-cell">
+                Погашение
+              </th>
+              <th className="hidden px-2.5 py-1.5 text-right font-medium xl:table-cell">
+                G-spread
+              </th>
+              <th className="px-2.5 py-1.5 text-right font-medium">Ссылки</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {visibleItems.map((item) => (
+              <UpcomingRow key={rowKey(item)} item={item} />
+            ))}
+          </tbody>
+        </table>
       </div>
+
+      {remaining > 0 ? (
+        <div className="flex items-center justify-between border-t border-line bg-surface-muted/25 px-3 py-2 text-xs">
+          <span className="tabular text-[11px] text-muted">
+            Показано {visibleItems.length} из {items.length}
+          </span>
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((prev) => prev + GROUP_LOAD_STEP)}
+            className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-accent hover:text-accent"
+          >
+            Показать ещё {Math.min(GROUP_LOAD_STEP, remaining)}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-/**
- * Клиентский радар скорых размещений: счётчики стадий, фильтры, лента по
- * группам срочности и кнопка ручного обновления (`POST /api/v1/upcoming/sync`).
- *
- * Первичная выдача приходит из SSR (`initialData`), дальше фильтры работают
- * через TanStack Query — как в скринере.
- */
+function buildStageOptions(counts: UpcomingCounts | null): SegmentedOption<UpcomingStageFilter>[] {
+  return [
+    {
+      value: "all",
+      label: "Все",
+      count: counts?.total,
+      title: "Все стадии: сбор, объявленные старты и ранние анонсы",
+    },
+    {
+      value: "open_book",
+      label: "Идёт сбор",
+      count: counts?.open_book,
+      title: "Сбор заявок уже идёт",
+    },
+    {
+      value: "scheduled",
+      label: "Скоро старт",
+      count: counts?.scheduled,
+      title: "Дата начала сбора объявлена и ещё впереди",
+    },
+    {
+      value: "early_announcement",
+      label: "Ранние анонсы",
+      count: counts?.early_announcement,
+      title: "Ранние анонсы без подтверждённых сроков",
+    },
+  ];
+}
+
 export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }) {
   const queryClient = useQueryClient();
   const [stage, setStage] = useState<UpcomingStageFilter>("all");
@@ -539,7 +561,6 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
     placeholderData: keepPreviousData,
   });
 
-  // Ручной рефреш радара: после успеха перечитываем и ленту, и бейдж в шапке.
   const syncMutation = useMutation({
     mutationFn: () => syncUpcoming(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["upcoming"] }),
@@ -550,6 +571,8 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
   const sourcesStatus = data?.sources_status ?? [];
   const hasFilters =
     stage !== "all" || sourceKind !== "all" || Boolean(ois) || onlyNonQual || Boolean(search);
+
+  const stageOptions = useMemo(() => buildStageOptions(counts), [counts]);
 
   const groups = useMemo(() => {
     const result: { stage: string; title: string; items: UpcomingItem[] }[] = STAGE_GROUPS.map(
@@ -593,46 +616,43 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
   const syncPending = syncMutation.isPending;
 
   return (
-    <section className="flex min-w-0 flex-col gap-5 overflow-x-hidden">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-          Скорые размещения
-        </h1>
-        <p className="max-w-3xl text-sm text-muted">
-          Радар будущих выпусков ЦФА: открытые книги заявок, объявленные старты и ранние анонсы
-          из Telegram и RSS. Подтверждённые выпуски ОИС приходят с условиями и риск-контекстом
-          эмитента (рейтинг, риск-скор, G-spread облигаций Мосбиржи), ранние анонсы — с честной
-          пометкой, что параметры ещё не подтверждены. Все расчёты выполняются на backend в
-          Decimal.
+    <section className="flex min-w-0 flex-col gap-4 overflow-x-hidden">
+      <div className="flex flex-col gap-0.5">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">Скорые размещения</h1>
+        <p className="text-xs text-muted">
+          Открытые книги, объявленные старты и ранние анонсы ЦФА из ОИС, Telegram, RSS и веб /
+          Cbonds — с рейтингом, риском и G-spread эмитента.
         </p>
       </div>
 
-      {/* Счётчики стадий, статус источников и ручное обновление радара */}
-      <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 shadow-panel">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {counts ? (
-            <StageCounters
-              counts={counts}
-              stage={stage}
-              onSelect={(value) => setStage(value === stage ? "all" : value)}
-            />
-          ) : (
-            <span className="text-xs text-muted">Счётчики стадий недоступны.</span>
-          )}
-          <div className="flex items-center gap-3 text-xs text-muted">
-            {isFetching ? <span aria-hidden="true">обновляю…</span> : null}
+      <div className="panel flex flex-col gap-2.5 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <SegmentedControl
+            options={stageOptions}
+            value={stage}
+            onChange={setStage}
+            ariaLabel="Стадия размещения"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isFetching ? (
+              <span className="text-[11px] text-muted" aria-hidden="true">
+                обновляю…
+              </span>
+            ) : null}
+            <SourceStatusPopover sources={sourcesStatus} />
             <button
               type="button"
               onClick={() => syncMutation.mutate()}
               disabled={syncPending}
               aria-busy={syncPending}
-              title="Пересобрать анонсы из Telegram-каналов и RSS-лент (без LLM, секунды)"
-              className="flex h-9 items-center gap-2 rounded-md border border-accent bg-accent px-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Пересобрать анонсы из Telegram, RSS и веб-источников"
+              className="inline-flex items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
             >
               {syncPending ? (
                 <span
                   aria-hidden="true"
-                  className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                  className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent"
                 />
               ) : null}
               {syncPending ? "Обновляю…" : "Обновить радар"}
@@ -640,100 +660,20 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
           </div>
         </div>
 
-        <SourceStatusList sources={sourcesStatus} />
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-2.5">
+          <SegmentedControl
+            options={SOURCE_KIND_OPTIONS}
+            value={sourceKind}
+            onChange={setSourceKind}
+            ariaLabel="Источник анонсов"
+            size="xs"
+          />
 
-        {syncMutation.isSuccess ? (
-          <p
-            role="status"
-            className="rounded-md border border-risk-low/30 bg-risk-low-bg px-3 py-2 text-xs text-risk-low"
-          >
-            {syncSummary(syncMutation.data)}
-          </p>
-        ) : null}
-
-        {syncMutation.isError ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-risk-high/40 bg-risk-high-bg px-3 py-2 text-xs text-risk-high"
-          >
-            <span>Радар не обновлён: {syncErrorMessage(syncMutation.error)}</span>
-            <button
-              type="button"
-              onClick={() => syncMutation.mutate()}
-              disabled={syncPending}
-              className="rounded border border-risk-high/40 bg-surface px-2 py-1 font-medium text-risk-high transition-colors hover:border-risk-high disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Повторить
-            </button>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface p-4 shadow-panel">
-        <div className="flex flex-col gap-1 text-xs text-muted">
-          Стадия
-          <div
-            role="group"
-            aria-label="Стадия размещения"
-            className="flex h-9 items-center gap-0.5 rounded-md border border-line p-0.5"
-          >
-            {STAGE_OPTIONS.map((option) => {
-              const active = stage === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setStage(option.value)}
-                  aria-pressed={active}
-                  title={option.hint}
-                  className={`h-8 whitespace-nowrap rounded px-2 text-xs transition-colors ${
-                    active
-                      ? "bg-surface-muted font-semibold text-foreground ring-1 ring-inset ring-accent"
-                      : "text-muted hover:text-accent"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1 text-xs text-muted">
-          Источник
-          <div
-            role="group"
-            aria-label="Источник анонсов"
-            className="flex h-9 items-center gap-0.5 rounded-md border border-line p-0.5"
-          >
-            {SOURCE_KIND_OPTIONS.map((option) => {
-              const active = sourceKind === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setSourceKind(option.value)}
-                  aria-pressed={active}
-                  title={option.hint}
-                  className={`h-8 whitespace-nowrap rounded px-2 text-xs transition-colors ${
-                    active
-                      ? "bg-surface-muted font-semibold text-foreground ring-1 ring-inset ring-accent"
-                      : "text-muted hover:text-accent"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Площадка ОИС
           <select
+            aria-label="Площадка ОИС"
             value={ois}
             onChange={(event) => setOis(event.target.value)}
-            className="h-9 w-40 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent"
+            className="h-8 w-36 rounded border border-line bg-background px-2 text-xs text-foreground outline-none focus:border-accent"
           >
             <option value="">Все площадки</option>
             {oisOptions.map((option) => (
@@ -742,44 +682,68 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
               </option>
             ))}
           </select>
-        </label>
 
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Поиск
           <input
             type="search"
+            aria-label="Поиск по радару"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Эмитент, название или ИНН"
-            className="h-9 w-64 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent"
+            className="h-8 w-56 rounded border border-line bg-background px-2.5 text-xs text-foreground outline-none focus:border-accent"
           />
-        </label>
 
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={onlyNonQual}
-            onChange={(event) => setOnlyNonQual(event.target.checked)}
-            className="h-4 w-4 rounded border-line accent-[var(--accent)]"
-          />
-          Доступно неквалам
-        </label>
+          <label className="flex h-8 cursor-pointer items-center gap-1.5 text-xs text-muted hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={onlyNonQual}
+              onChange={(event) => setOnlyNonQual(event.target.checked)}
+              className="h-3.5 w-3.5 rounded border-line accent-[var(--accent)]"
+            />
+            Неквалам
+          </label>
 
-        {hasFilters ? (
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="h-9 rounded-md border border-line px-3 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
+          {hasFilters ? (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="ml-auto h-8 rounded border border-line px-2.5 text-xs text-muted transition-colors hover:border-accent hover:text-accent"
+            >
+              Сбросить
+            </button>
+          ) : null}
+        </div>
+
+        {syncMutation.isSuccess ? (
+          <p
+            role="status"
+            className="border-t border-line border-l-2 border-l-risk-low bg-risk-low-bg/30 px-3 py-1.5 text-xs text-risk-low"
           >
-            Сбросить
-          </button>
+            {syncSummary(syncMutation.data)}
+          </p>
+        ) : null}
+
+        {syncMutation.isError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-line border-l-2 border-l-risk-high bg-risk-high-bg/40 px-3 py-1.5 text-xs text-risk-high"
+          >
+            <span>Радар не обновлён: {syncErrorMessage(syncMutation.error)}</span>
+            <button
+              type="button"
+              onClick={() => syncMutation.mutate()}
+              disabled={syncPending}
+              className="rounded border border-risk-high/40 bg-surface px-2 py-0.5 text-[11px] font-medium text-risk-high transition-colors hover:border-risk-high disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Повторить
+            </button>
+          </div>
         ) : null}
       </div>
 
       {isError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high"
+          className="panel flex flex-wrap items-center justify-between gap-2 border-l-2 border-l-risk-high bg-risk-high-bg/40 px-3.5 py-2.5 text-xs text-risk-high"
         >
           <span>
             Не удалось загрузить ленту радара:{" "}
@@ -796,7 +760,7 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
       ) : null}
 
       {items.length === 0 && !isError ? (
-        <div className="rounded-xl border border-dashed border-line bg-surface px-4 py-8 text-center text-sm text-muted">
+        <div className="panel px-4 py-8 text-center text-xs text-muted">
           {isFetching
             ? "Загружаем ленту радара…"
             : hasFilters
@@ -804,27 +768,28 @@ export function UpcomingRadar({ initialData }: { initialData: UpcomingResponse }
               : "Сейчас нет открытых книг, объявленных стартов или ранних анонсов."}
         </div>
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           {groups.map((group) => (
-            <UpcomingGroup key={group.stage} title={group.title} items={group.items} />
+            <UpcomingGroupTable
+              key={group.stage}
+              stage={group.stage}
+              title={group.title}
+              items={group.items}
+            />
           ))}
         </div>
       )}
 
       {data ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[11px] text-muted">
           <span>
-            Лента собрана на backend <span className="tabular">{formatDateTime(data.generated_at)}</span>{" "}
+            Лента обновлена <span className="tabular">{formatDateTime(data.generated_at)}</span>{" "}
             (МСК) · показано <span className="tabular">{items.length}</span> из{" "}
             <span className="tabular">{data.counts.total}</span>
           </span>
-          <span>
-            Счётчики стадий считаются по фильтрованной выборке; параметры выпусков без PDF не
-            досчитываются.
-          </span>
+          <span>Параметры выпусков без опубликованного PDF не досчитываются.</span>
         </div>
       ) : null}
     </section>
   );
 }
-

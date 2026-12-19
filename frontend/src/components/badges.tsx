@@ -32,6 +32,8 @@ import {
   metricsSkipReasonHint,
   metricsSkipReasonLabel,
   oisShortLabel,
+  riskDataStatusHint,
+  riskDataStatusLabel,
   toNumber,
 } from "@/lib/format";
 
@@ -44,10 +46,10 @@ const RISK_STYLES: Record<RiskLevel, string> = {
 export function RiskBadge({ level, compact = false }: { level: RiskLevel; compact?: boolean }) {
   return (
     <span
-      className={`inline-flex whitespace-nowrap items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${RISK_STYLES[level]}`}
+      className={`inline-flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${RISK_STYLES[level]}`}
       title={`Уровень риска: ${RISK_LEVEL_LABELS[level].toLowerCase()}`}
     >
-      <span aria-hidden="true">●</span>
+      <span aria-hidden="true" className="text-[9px] leading-none">●</span>
       {compact ? RISK_LEVEL_LABELS[level].slice(0, 1) : RISK_LEVEL_LABELS[level]}
     </span>
   );
@@ -141,17 +143,9 @@ export function SeverityBadge({ severity }: { severity: RiskSeverity | null | un
   );
 }
 
-const COUPON_STYLES: Record<CouponType, string> = {
-  fixed: "bg-surface-muted text-foreground ring-line",
-  floater: "bg-surface-muted text-foreground ring-line",
-  discount: "bg-surface-muted text-foreground ring-line",
-};
-
 export function CouponBadge({ type }: { type: CouponType }) {
   return (
-    <span
-      className={`inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${COUPON_STYLES[type]}`}
-    >
+    <span className="inline-flex whitespace-nowrap items-center text-[11px] font-normal text-muted">
       {COUPON_TYPE_LABELS[type]}
     </span>
   );
@@ -275,7 +269,7 @@ export function OisBadge({ name }: { name: string | null | undefined }) {
   const label = oisShortLabel(name);
   return (
     <span
-      className="inline-flex items-center whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground ring-1 ring-inset ring-line"
+      className="inline-flex items-center whitespace-nowrap text-[11px] text-muted"
       title={name ?? undefined}
     >
       {label}
@@ -285,8 +279,8 @@ export function OisBadge({ name }: { name: string | null | undefined }) {
 
 /**
  * Подсветка премии к доходности облигации эмитента на Мосбирже.
- * Положительная премия — зелёный, критическая — красный, отсутствие
- * бенчмарка — нейтральный.
+ * Положительная премия — зелёный текст, критическая — красный, отсутствие
+ * бенчмарка — чистый «—» с подсказкой в `title`.
  */
 export function PremiumBadge({
   spreadBps,
@@ -297,22 +291,29 @@ export function PremiumBadge({
 }) {
   const spread = toNumber(spreadBps);
   if (spread === null || premiumClass == null) {
-    return <span className="text-xs text-muted">нет бенчмарка</span>;
+    return (
+      <span
+        className="tabular text-xs text-muted"
+        title="У эмитента нет торгуемых облигаций на Мосбирже для сравнения"
+      >
+        —
+      </span>
+    );
   }
 
   const palette =
     premiumClass === "critical_premium"
-      ? "bg-risk-high-bg text-risk-high ring-risk-high/30"
+      ? "text-risk-high font-medium"
       : premiumClass === "negative_premium"
-        ? "bg-risk-medium-bg text-risk-medium ring-risk-medium/30"
+        ? "text-risk-medium font-medium"
         : premiumClass === "high_premium"
-          ? "bg-risk-low-bg text-risk-low ring-risk-low/40 font-semibold"
-          : "bg-risk-low-bg text-risk-low ring-risk-low/20";
+          ? "text-risk-low font-semibold"
+          : "text-risk-low font-medium";
 
   const sign = spread > 0 ? "+" : "";
   return (
     <span
-      className={`inline-flex whitespace-nowrap items-center gap-1 rounded px-1.5 py-0.5 text-xs ring-1 ring-inset ${palette}`}
+      className={`tabular inline-flex whitespace-nowrap items-center text-xs ${palette}`}
       title={PREMIUM_LABELS[premiumClass]}
     >
       {sign}
@@ -446,6 +447,24 @@ export function KeyRateSourceBadge({
       title={keyRateSourceHint(source)}
     >
       {keyRateSourceLabel(source)}
+    </span>
+  );
+}
+
+export function RiskDataStatusBadge({
+  status,
+}: {
+  status: string | null | undefined;
+}) {
+  if (!status || status === "assessed") {
+    return null;
+  }
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-muted ring-1 ring-inset ring-line"
+      title={riskDataStatusHint(status)}
+    >
+      {riskDataStatusLabel(status)}
     </span>
   );
 }

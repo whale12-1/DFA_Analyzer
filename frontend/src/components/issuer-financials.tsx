@@ -2,11 +2,11 @@
  * Финансовые блоки карточки эмитента: коэффициенты последнего раскрытого года
  * (`financial_ratios`) и таблица годовой бухотчётности ГИР БО (`financials[]`).
  *
- * Все значения приходят из API строками (Decimal → string). UI только форматирует
- * и раскрашивает: отсутствующее значение (`null`) показывается как `—`, никогда
- * не подменяется нулём или `0%`.
+ * Все значения приходят из API строками. Отсутствующее значение (`null`)
+ * показывается как `—` с подсказкой и никогда не подменяется нулём.
  */
 
+import { InlineEmpty, SectionHeader } from "@/components/ui";
 import type { IssuerFinancialItem, IssuerFinancialRatios } from "@/lib/api";
 import {
   financialSourceLabel,
@@ -19,30 +19,34 @@ import {
   toNumber,
 } from "@/lib/format";
 
-function Kpi({
+function RatioCell({
   label,
   value,
   hint,
   toneClassName,
+  valueTitle,
 }: {
   label: string;
   value: string;
   hint?: string;
   toneClassName?: string;
+  valueTitle?: string;
 }) {
   return (
-    <div className="rounded-md bg-surface-muted p-3">
-      <div className="text-xs text-muted">{label}</div>
-      <div className={`tabular text-base font-semibold ${toneClassName ?? "text-foreground"}`}>
+    <div className="min-w-0 bg-surface px-3.5 py-2.5">
+      <div className="truncate text-[11px] uppercase tracking-wide text-muted">{label}</div>
+      <div
+        className={`tabular mt-0.5 text-base font-semibold ${toneClassName ?? "text-foreground"}`}
+        title={valueTitle}
+      >
         {value}
       </div>
-      {hint ? <div className="text-[11px] text-muted">{hint}</div> : null}
+      {hint ? <div className="truncate text-[11px] text-muted">{hint}</div> : null}
     </div>
   );
 }
 
-/** Динамика год к году: цвет и стрелка — только визуализация знака из API. */
-function Yoy({ label, value }: { label: string; value: string | null | undefined }) {
+function YoyCell({ label, value }: { label: string; value: string | null | undefined }) {
   const parsed = toNumber(value);
   const tone =
     parsed === null || parsed === 0
@@ -53,9 +57,12 @@ function Yoy({ label, value }: { label: string; value: string | null | undefined
   const arrow = parsed === null || parsed === 0 ? "" : parsed > 0 ? "↑ " : "↓ ";
 
   return (
-    <div className="rounded-md bg-surface-muted p-3">
-      <div className="text-xs text-muted">{label}</div>
-      <div className={`tabular text-base font-semibold ${tone}`}>
+    <div className="min-w-0 px-3.5 py-2.5">
+      <div className="truncate text-[11px] uppercase tracking-wide text-muted">{label}</div>
+      <div
+        className={`tabular mt-0.5 text-base font-semibold ${tone}`}
+        title={parsed === null ? "Недостаточно данных за предыдущий год для расчёта динамики" : undefined}
+      >
         {arrow}
         {formatPercent(value, true)}
       </div>
@@ -65,31 +72,31 @@ function Yoy({ label, value }: { label: string; value: string | null | undefined
 
 export function FinancialRatiosGrid({
   ratios,
+  hasBankMetrics = false,
+  issuerKind,
 }: {
   ratios: IssuerFinancialRatios | null | undefined;
+  hasBankMetrics?: boolean;
+  issuerKind?: string | null;
 }) {
+  const isBankWithCbr = issuerKind === "bank" || hasBankMetrics;
+
   if (!ratios) {
     return (
-      <section
-        aria-label="Ключевые финансовые показатели"
-        className="flex flex-col gap-2 rounded-xl border border-line bg-surface shadow-panel p-4"
-      >
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-          Ключевые финансовые показатели
-        </h2>
-        <p className="rounded-md border border-dashed border-line bg-surface-muted px-4 py-6 text-sm text-muted">
-          Коэффициенты не рассчитаны: годовая бухгалтерская отчётность в ГИР БО не
-          опубликована или не раскрывается для этого типа эмитента (например, кредитные
-          организации сдают отчётность по форме Банка России). Отсутствие БФО само по себе
-          не является риском — смотрите факторы риска выше.
-        </p>
+      <section aria-label="Ключевые финансовые показатели" className="flex flex-col gap-2">
+        <SectionHeader title="Ключевые финансовые показатели" />
+        <div className="panel px-3.5 py-1">
+          <InlineEmpty>
+            {isBankWithCbr
+              ? "Кредитная организация сдаёт отчётность по форме Банка России — корпоративные коэффициенты ГИР БО не применимы (см. блок ЦБ РФ выше)."
+              : "Коэффициенты не рассчитаны: годовая бухгалтерская отчётность в ГИР БО не опубликована или не раскрывается для этого типа эмитента."}
+          </InlineEmpty>
+        </div>
       </section>
     );
   }
 
   const period = ratios.year ? `за ${ratios.year} год` : "последний раскрытый год";
-
-  // Подсветка покрытия процентов: < 1.0x — стресс, < 1.5x — предупреждение.
   const coverage = toNumber(ratios.interest_coverage);
   const coverageTone =
     coverage === null
@@ -101,116 +108,180 @@ export function FinancialRatiosGrid({
           : "text-foreground";
 
   return (
-    <section
-      aria-label="Ключевые финансовые показатели"
-      className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-          Ключевые финансовые показатели
-        </h2>
-        <span className="text-xs text-muted">
-          {period} · раскрытых лет в базе: {ratios.years_available}
-        </span>
-      </div>
+    <section aria-label="Ключевые финансовые показатели" className="flex flex-col gap-2">
+      <SectionHeader
+        title="Ключевые финансовые показатели"
+        meta={
+          <span className="tabular">
+            {period} · лет в базе: {ratios.years_available}
+          </span>
+        }
+      />
 
-      {ratios.negative_equity ? (
-        <p className="rounded-md border border-risk-high/40 bg-risk-high-bg px-3 py-2 text-sm font-medium text-risk-high">
-          Отрицательный капитал: собственный капитал по последнему раскрытому году меньше
-          или равен нулю — коэффициенты долга к капиталу не интерпретируются.
+      <div className="panel overflow-hidden">
+        {ratios.negative_equity ? (
+          <p className="border-b border-line border-l-2 border-l-risk-high bg-risk-high-bg/60 px-3.5 py-2 text-xs font-medium text-risk-high">
+            Отрицательный капитал: собственный капитал за последний год меньше или равен нулю —
+            коэффициенты долга к капиталу не интерпретируются.
+          </p>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-4">
+          <RatioCell
+            label="Долг / капитал"
+            value={formatRatio(ratios.debt_to_equity)}
+            valueTitle={ratios.debt_to_equity == null ? "Строка отчётности не раскрыта или капитал ≤ 0" : undefined}
+          />
+          <RatioCell
+            label="Долг / выручка"
+            value={formatRatio(ratios.debt_to_revenue)}
+            valueTitle={ratios.debt_to_revenue == null ? "Строка отчётности не раскрыта" : undefined}
+          />
+          <RatioCell
+            label="Покрытие деньгами"
+            value={formatRatio(ratios.cash_to_short_term_debt)}
+            valueTitle={ratios.cash_to_short_term_debt == null ? "Нет данных по краткосрочному долгу или деньгам" : undefined}
+          />
+          <RatioCell
+            label="Доля краткоср. долга"
+            value={formatShare(ratios.short_term_debt_share)}
+            valueTitle={ratios.short_term_debt_share == null ? "Структура долга не раскрыта" : undefined}
+          />
+          <RatioCell
+            label="Покрытие процентов"
+            value={formatCoverage(ratios.interest_coverage)}
+            hint="EBIT / проценты к уплате"
+            toneClassName={coverageTone}
+            valueTitle={ratios.interest_coverage == null ? "Проценты к уплате или EBIT не раскрыты" : undefined}
+          />
+          <RatioCell
+            label="Дебиторка / выручка"
+            value={formatShare(ratios.receivables_to_revenue)}
+            hint="расчёты с покупателями"
+            valueTitle={ratios.receivables_to_revenue == null ? "Строка дебиторской задолженности не раскрыта" : undefined}
+          />
+          <RatioCell
+            label="Чистая рентабельность"
+            value={formatPercent(ratios.net_margin_percent)}
+            valueTitle={ratios.net_margin_percent == null ? "Прибыль или выручка не раскрыты" : undefined}
+          />
+          <div className="hidden bg-surface sm:block" aria-hidden="true" />
+        </div>
+
+        <div className="grid grid-cols-1 divide-y divide-line border-t border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <YoyCell label="Динамика выручки г/г" value={ratios.revenue_yoy_percent} />
+          <YoyCell label="Динамика чистой прибыли г/г" value={ratios.net_profit_yoy_percent} />
+          <YoyCell label="Динамика дебиторки г/г" value={ratios.receivables_yoy_percent} />
+        </div>
+
+        <p className="border-t border-line bg-surface-muted/25 px-3.5 py-2 text-[11px] text-muted">
+          Дебиторская задолженность — расчёты с покупателями (оборачиваемость), а не кредитный долг.
+          Покрытие процентов ниже 1,5x — предупреждение, ниже 1,0x — стресс. Прочерк «—» означает,
+          что строка не раскрыта в отчётности.
         </p>
-      ) : null}
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        <Kpi label="Долг / капитал" value={formatRatio(ratios.debt_to_equity)} />
-        <Kpi label="Долг / выручка" value={formatRatio(ratios.debt_to_revenue)} />
-        <Kpi label="Покрытие деньгами" value={formatRatio(ratios.cash_to_short_term_debt)} />
-        <Kpi label="Доля краткосрочного долга" value={formatShare(ratios.short_term_debt_share)} />
-        <Kpi
-          label="Покрытие процентов"
-          value={formatCoverage(ratios.interest_coverage)}
-          hint="EBIT / проценты к уплате"
-          toneClassName={coverageTone}
-        />
-        <Kpi
-          label="Дебиторка / выручка"
-          value={formatShare(ratios.receivables_to_revenue)}
-          hint="расчёты с покупателями"
-        />
-        <Kpi label="Чистая рентабельность" value={formatPercent(ratios.net_margin_percent)} />
       </div>
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Yoy label="Динамика выручки, год к году" value={ratios.revenue_yoy_percent} />
-        <Yoy label="Динамика чистой прибыли, год к году" value={ratios.net_profit_yoy_percent} />
-        <Yoy label="Динамика дебиторки, год к году" value={ratios.receivables_yoy_percent} />
-      </div>
-
-      <p className="text-xs text-muted">
-        Дебиторская задолженность — расчёты с покупателями (оборачиваемость), а не кредитный
-        долг. Покрытие процентов ниже 1.5x — предупреждение, ниже 1.0x — стресс. Все
-        коэффициенты считаются на backend в <code>Decimal</code> по последнему раскрытому году
-        ГИР БО; <code>—</code> означает, что строка отчётности не раскрыта.
-      </p>
     </section>
   );
 }
 
-export function FinancialsTable({ items }: { items: IssuerFinancialItem[] }) {
+export function FinancialsTable({
+  items,
+  hasBankMetrics = false,
+  issuerKind,
+}: {
+  items: IssuerFinancialItem[];
+  hasBankMetrics?: boolean;
+  issuerKind?: string | null;
+}) {
+  const isBankWithCbr = issuerKind === "bank" || hasBankMetrics;
+
   return (
     <section
       aria-label="Годовая бухгалтерская отчётность (ГИР БО)"
       className="flex flex-col gap-2"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-          Годовая бухгалтерская отчётность (ГИР БО)
-        </h2>
-        <span className="text-xs text-muted">отчётных лет: {items.length}</span>
-      </div>
+      <SectionHeader
+        title="Годовая бухгалтерская отчётность (ГИР БО)"
+        meta={<span className="tabular">отчётных лет: {items.length}</span>}
+      />
 
       {items.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-line bg-surface px-4 py-6 text-sm text-muted">
-          Отчётность не загружена: для этого эмитента в ГИР БО нет опубликованной БФО, либо
-          синхронизация ещё не выполнялась (
-          <code className="font-mono">./scripts/dev.ps1 sync-issuers</code>).
-        </p>
+        <div className="panel px-3.5 py-1">
+          <InlineEmpty>
+            {isBankWithCbr
+              ? "Бухгалтерская отчётность ГИР БО не применяется к банкам — формы 123, 806 и 807 приведены в блоке Банка России выше."
+              : "Годовая бухгалтерская отчётность в ГИР БО не опубликована или ещё не загружена."}
+          </InlineEmpty>
+        </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-panel">
-          <table className="w-full min-w-[980px] text-sm">
-            <thead className="bg-surface-muted">
-              <tr className="text-left text-xs text-muted uppercase">
-                <th className="px-3 py-2 font-semibold">Год</th>
-                <th className="px-3 py-2 text-right font-semibold">Выручка</th>
-                <th className="px-3 py-2 text-right font-semibold">Чистая прибыль</th>
-                <th className="px-3 py-2 text-right font-semibold">Совокупный долг</th>
-                <th className="px-3 py-2 text-right font-semibold">Собственный капитал</th>
-                <th className="px-3 py-2 text-right font-semibold">Денежные средства</th>
-                <th className="px-3 py-2 text-right font-semibold">Активы</th>
-                <th className="px-3 py-2 font-semibold">Источник</th>
-                <th className="px-3 py-2 font-semibold">Обновлено</th>
+        <div className="panel overflow-x-auto">
+          <table className="w-full min-w-[880px] text-xs">
+            <thead className="bg-surface-muted/70">
+              <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
+                <th className="px-3 py-2 font-medium">Год</th>
+                <th className="px-3 py-2 text-right font-medium">Выручка</th>
+                <th className="px-3 py-2 text-right font-medium">Чистая прибыль</th>
+                <th className="px-3 py-2 text-right font-medium">Совокупный долг</th>
+                <th className="px-3 py-2 text-right font-medium">Капитал</th>
+                <th className="px-3 py-2 text-right font-medium">Деньги</th>
+                <th className="px-3 py-2 text-right font-medium">Активы</th>
+                <th className="px-3 py-2 font-medium">Источник</th>
+                <th className="px-3 py-2 text-right font-medium">Обновлено</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-line">
               {items.map((item) => (
-                <tr key={item.year} className="border-t border-line align-top transition-colors duration-150 hover:bg-surface-muted/40">
-                  <td className="tabular px-3 py-2 font-semibold">{item.year}</td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.revenue)}</td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.net_profit)}</td>
+                <tr
+                  key={item.year}
+                  className="align-top transition-colors hover:bg-surface-hover/50"
+                >
+                  <td className="tabular px-3 py-2 font-semibold text-foreground">{item.year}</td>
+                  <td
+                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    title={item.revenue == null ? "Строка не раскрыта в БФО" : undefined}
+                  >
+                    {formatMoney(item.revenue)}
+                  </td>
+                  <td
+                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    title={item.net_profit == null ? "Строка не раскрыта в БФО" : undefined}
+                  >
+                    {formatMoney(item.net_profit)}
+                  </td>
                   <td className="px-3 py-2 text-right">
-                    <div className="tabular whitespace-nowrap">{formatMoney(item.total_debt)}</div>
+                    <div
+                      className="tabular whitespace-nowrap text-foreground"
+                      title={item.total_debt == null ? "Строка не раскрыта в БФО" : undefined}
+                    >
+                      {formatMoney(item.total_debt)}
+                    </div>
                     <div className="tabular whitespace-nowrap text-[11px] text-muted">
                       кратк. {formatMoney(item.short_term_debt)} · долгоср.{" "}
                       {formatMoney(item.long_term_debt)}
                     </div>
                   </td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.equity)}</td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.cash)}</td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-right">{formatMoney(item.total_assets)}</td>
-                  <td className="px-3 py-2 text-xs text-muted">
+                  <td
+                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    title={item.equity == null ? "Строка не раскрыта в БФО" : undefined}
+                  >
+                    {formatMoney(item.equity)}
+                  </td>
+                  <td
+                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    title={item.cash == null ? "Строка не раскрыта в БФО" : undefined}
+                  >
+                    {formatMoney(item.cash)}
+                  </td>
+                  <td
+                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    title={item.total_assets == null ? "Строка не раскрыта в БФО" : undefined}
+                  >
+                    {formatMoney(item.total_assets)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-muted">
                     {financialSourceLabel(item.source)}
                   </td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-xs text-muted">
+                  <td className="tabular whitespace-nowrap px-3 py-2 text-right text-muted">
                     {formatDateTime(item.fetched_at)}
                   </td>
                 </tr>

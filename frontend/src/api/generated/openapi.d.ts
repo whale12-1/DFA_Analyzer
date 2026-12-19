@@ -462,7 +462,7 @@ export interface components {
          *     недоступный документ под ошибку парсера.
          * @enum {string}
          */
-        DocumentUnavailableReason: "empty_url" | "expired_atomyze_stream" | "cfarf_flipbook" | "unsupported_extension" | "sber_unavailable" | "tokeon_no_pdf" | "empty_archive" | "html_response" | "not_a_document" | "scanned_document" | "legacy_doc_format";
+        DocumentUnavailableReason: "empty_url" | "expired_atomyze_stream" | "cfarf_flipbook" | "unsupported_extension" | "sber_unavailable" | "tokeon_no_pdf" | "empty_archive" | "html_response" | "not_a_document" | "http_forbidden" | "scanned_document" | "legacy_doc_format";
         /**
          * DossierAuditItem
          * @description Сохранённый ИИ-аудит отчётности эмитента.
@@ -880,6 +880,11 @@ export interface components {
              */
             issuer_rating?: string | null;
             risk_level: components["schemas"]["RiskLevel"] | null;
+            /**
+             * Risk Data Status
+             * @description Достаточность данных о риске: assessed / data_insufficient / unknown / missing_inn / missing_metrics
+             */
+            risk_data_status?: string | null;
             coupon_type: components["schemas"]["CouponType"] | null;
             /** Nominal */
             nominal: string | null;
@@ -1022,6 +1027,11 @@ export interface components {
             issuer_rating?: string | null;
             /** @description Уровень риска эмитента; null — эмитент ещё не связан по ИНН */
             risk_level?: components["schemas"]["RiskLevel"] | null;
+            /**
+             * Risk Data Status
+             * @description Достаточность данных о риске: assessed / data_insufficient / unknown / missing_inn / missing_metrics
+             */
+            risk_data_status?: string | null;
             /** @description Тип купона; null — параметры только в PDF решения */
             coupon_type?: components["schemas"]["CouponType"] | null;
             /**
@@ -1777,6 +1787,74 @@ export interface components {
             fetched_at: string;
         };
         /**
+         * IssuerBankMetricsSchema
+         * @description Срез банковской отчётности и нормативов ЦБ РФ (ф.123 / 806 / 807).
+         */
+        IssuerBankMetricsSchema: {
+            /**
+             * Report Date
+             * Format: date
+             * @description Отчётная дата среза ЦБ РФ
+             */
+            report_date: string;
+            /**
+             * Reg Number
+             * @description Регистрационный номер КО в Банке России
+             */
+            reg_number: number;
+            /**
+             * Capital F123
+             * @description Капитал (форма 123), ₽
+             */
+            capital_f123?: string | null;
+            /**
+             * Total Assets F806
+             * @description Всего активов (форма 806), ₽
+             */
+            total_assets_f806?: string | null;
+            /**
+             * Total Liabilities F806
+             * @description Всего обязательств (форма 806), ₽
+             */
+            total_liabilities_f806?: string | null;
+            /**
+             * Equity F806
+             * @description Источники собственных средств (форма 806), ₽
+             */
+            equity_f806?: string | null;
+            /**
+             * Net Profit F807
+             * @description Прибыль (убыток) за период (форма 807), ₽
+             */
+            net_profit_f807?: string | null;
+            /**
+             * N1 0
+             * @description Норматив достаточности капитала Н1.0, %
+             */
+            n1_0?: string | null;
+            /**
+             * N1 1
+             * @description Норматив базового капитала Н1.1, %
+             */
+            n1_1?: string | null;
+            /**
+             * N1 2
+             * @description Норматив основного капитала Н1.2, %
+             */
+            n1_2?: string | null;
+            /**
+             * Source
+             * @description Источник данных: cbr_soap
+             * @default cbr_soap
+             */
+            source: string;
+            /**
+             * Fetched At
+             * @description Момент загрузки (UTC)
+             */
+            fetched_at?: string | null;
+        };
+        /**
          * IssuerCardResponse
          * @description Полная карточка эмитента.
          */
@@ -1811,6 +1889,20 @@ export interface components {
             best_rating?: string | null;
             /** @description Уровень риска из БД (результат пайплайна) */
             risk_level: components["schemas"]["RiskLevel"];
+            /** @description Тип эмитента: bank / spv / leasing / corporate */
+            issuer_kind?: components["schemas"]["IssuerKind"] | null;
+            /**
+             * Risk Data Status
+             * @description Достаточность данных о риске: assessed / data_insufficient / unknown
+             */
+            risk_data_status?: string | null;
+            /**
+             * Bank Metrics
+             * @description Срезы банковской отчётности и нормативов ЦБ РФ (от новых к старым)
+             */
+            bank_metrics?: components["schemas"]["IssuerBankMetricsSchema"][];
+            /** @description Последний снимок арбитражных дел и банкротных сигналов Федресурса */
+            litigation_snapshot?: components["schemas"]["IssuerLitigationSnapshotSchema"] | null;
             /**
              * Risk Factors
              * @description Структурированные факторы риска: code, severity, title, detail
@@ -2121,6 +2213,107 @@ export interface components {
             years_available: number;
         };
         /**
+         * IssuerKind
+         * @description Тип эмитента для выбора применимых порогов скоринга.
+         * @enum {string}
+         */
+        IssuerKind: "bank" | "spv" | "leasing" | "corporate";
+        /**
+         * IssuerLitigationSnapshotSchema
+         * @description Снимок арбитражных исков (ответчик) и банкротных сигналов Федресурса.
+         */
+        IssuerLitigationSnapshotSchema: {
+            /**
+             * As Of Date
+             * Format: date
+             * @description Дата среза агрегатов (МСК)
+             */
+            as_of_date: string;
+            /**
+             * Fetched At
+             * Format: date-time
+             * @description Момент получения данных (UTC)
+             */
+            fetched_at: string;
+            /**
+             * Source
+             * @description Источник: fedresurs / checko / merged
+             */
+            source: string;
+            /**
+             * Def Count 90D
+             * @description Дел (ответчик) за 90 дней
+             */
+            def_count_90d?: number | null;
+            /**
+             * Def Sum 90D
+             * @description Сумма исков (ответчик) за 90 дн., ₽
+             */
+            def_sum_90d?: string | null;
+            /**
+             * Def Count 180D
+             * @description Дел (ответчик) за 180 дней
+             */
+            def_count_180d?: number | null;
+            /**
+             * Def Sum 180D
+             * @description Сумма исков за 180 дн., ₽
+             */
+            def_sum_180d?: string | null;
+            /**
+             * Def Count Prev 365D
+             * @description Базовая линия: дел за 365 дн.
+             */
+            def_count_prev_365d?: number | null;
+            /**
+             * Def Sum Prev 365D
+             * @description Базовая линия: сумма за 365 дн., ₽
+             */
+            def_sum_prev_365d?: string | null;
+            /**
+             * Def Active Count
+             * @description Активные незавершённые дела
+             */
+            def_active_count?: number | null;
+            /**
+             * Def Active Sum
+             * @description Сумма активных исков, ₽
+             */
+            def_active_sum?: string | null;
+            /**
+             * Material Threshold Used
+             * @description Порог существенности одного иска (для банков), ₽
+             */
+            material_threshold_used?: string | null;
+            /**
+             * Bankruptcy Cases Active
+             * @description Активные банкротные дела (тип Б)
+             */
+            bankruptcy_cases_active?: number | null;
+            /**
+             * Fedresurs Status Code
+             * @description Код статуса юрлица в Федресурсе / ЕГРЮЛ
+             */
+            fedresurs_status_code?: string | null;
+            /**
+             * Fedresurs Is Bankrupt
+             * @description В процедуре банкротства / признан банкротом
+             * @default false
+             */
+            fedresurs_is_bankrupt: boolean;
+            /**
+             * Fedresurs Debtor Intentions 90D
+             * @description Уведомлений кредиторов о намерении банкротить за 90 дн.
+             * @default 0
+             */
+            fedresurs_debtor_intentions_90d: number;
+            /**
+             * Fedresurs Last Debtor Intention Date
+             * @description Дата последнего намерения кредитора против эмитента
+             */
+            fedresurs_last_debtor_intention_date?: string | null;
+        };
+        /**
          * IssuerOption
          * @description Элемент справочника эмитентов для фильтров.
          */
@@ -2312,6 +2505,30 @@ export interface components {
              * @default 0
              */
             needs_review_count: number;
+            /**
+             * Awaiting Document Count
+             * @description Реально ждут скачивания документа (нет документа и нет терминальной причины)
+             * @default 0
+             */
+            awaiting_document_count: number;
+            /**
+             * Parser Gap Count
+             * @description Документ уже скачан, но парсер не извлёк все обязательные поля
+             * @default 0
+             */
+            parser_gap_count: number;
+            /**
+             * Non Debt Count
+             * @description Документ скачан: недолговые/гибридные инструменты без классического XIRR
+             * @default 0
+             */
+            non_debt_count: number;
+            /**
+             * Document Unavailable Count
+             * @description Документ недоступен (empty_url, WAF 403, протухшая ссылка, пустой архив)
+             * @default 0
+             */
+            document_unavailable_count: number;
             /** @description Последний запуск разбора PDF «Решений о выпуске» */
             last_pdf_extraction?: components["schemas"]["SyncRunSchema"] | null;
             /** @description Последняя синхронизация официальной БФО ФНС (ГИР БО) */
@@ -2332,6 +2549,18 @@ export interface components {
              * @default 0
              */
             issuers_with_ratings_count: number;
+            /**
+             * Issuers With Bank Metrics Count
+             * @description Сколько банков имеют загруженные нормативы ЦБ РФ
+             * @default 0
+             */
+            issuers_with_bank_metrics_count: number;
+            /**
+             * Issuers With Litigation Count
+             * @description Сколько эмитентов имеют снимок арбитража / Федресурса
+             * @default 0
+             */
+            issuers_with_litigation_count: number;
             /**
              * Generated At
              * Format: date-time
@@ -3005,7 +3234,7 @@ export interface operations {
                 /** @description true (по умолчанию) — только действующие выпуски: дата погашения не в прошлом; false — вместе с погашенными. Игнорируется, если задан `lifecycle` */
                 only_active?: boolean;
                 /** @description Поле сортировки */
-                sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "placement_date" | "maturity_date" | "risk_level";
+                sort_by?: "gross_xirr" | "net_xirr_13" | "spread_to_ofz_bps" | "spread_to_moex_bps" | "placement_date" | "maturity_date" | "risk_level" | "issuer_name" | "title";
                 /** @description Направление сортировки */
                 sort_dir?: "asc" | "desc";
                 /** @description Размер страницы */

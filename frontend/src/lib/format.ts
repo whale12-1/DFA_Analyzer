@@ -103,10 +103,26 @@ export function formatShare(value: string | null | undefined): string {
 export function formatBps(value: string | null | undefined): string {
   const parsed = toNumber(value);
   if (parsed === null) {
-    return "нет бенчмарка";
+    return "—";
   }
   const sign = parsed > 0 ? "+" : "";
   return `${sign}${moneyFormatter.format(parsed)} б.п.`;
+}
+
+/** Склонение существительных в русском языке: `pluralizeRu(1, "сноска", "сноски", "сносок")`. */
+export function pluralizeRu(count: number, one: string, few: string, many: string): string {
+  const abs = Math.abs(Math.trunc(count)) % 100;
+  const mod10 = abs % 10;
+  if (abs >= 11 && abs <= 19) {
+    return many;
+  }
+  if (mod10 === 1) {
+    return one;
+  }
+  if (mod10 >= 2 && mod10 <= 4) {
+    return few;
+  }
+  return many;
 }
 
 /** Базисные пункты для рыночного G-spread: `null` → аккуратный прочерк, не ноль. */
@@ -257,6 +273,11 @@ export const LIQUIDITY_LABELS: Record<string, string> = {
 
 export const SYNC_SOURCE_LABELS: Record<string, string> = {
   cbr: "Ключевая ставка ЦБ",
+  cbr_banks: "Нормативы банков (ЦБ РФ)",
+  arbitration: "Арбитраж и Федресурс",
+  fedresurs: "Федресурс (банкротства)",
+  checko: "Арбитраж (Checko)",
+  upcoming_radar: "Радар размещений",
   moex: "MOEX ISS (облигации, ОФЗ)",
   metrics: "Пересчёт метрик",
   ois_tokeon: "ОИС Токеон",
@@ -285,7 +306,36 @@ export const SYNC_SOURCE_LABELS: Record<string, string> = {
   ratings_raexpert: "Рейтинги Эксперт РА",
   "tg:cfa_rf": "Telegram cfa_rf",
   "web:cbonds": "Веб / Cbonds",
+  "rss:cbr.ru": "RSS ЦБ РФ",
+  "rss:cbr.ru/RssNews": "RSS ЦБ РФ (новости)",
+  "rss:cbr.ru/eventrss": "RSS ЦБ РФ (события)",
+  "rss:interfax.ru": "RSS Интерфакс",
+  "rss:interfax.ru/rss": "RSS Интерфакс (лента)",
 };
+
+/** Человекочитаемое имя источника синхронизации (без сырых слагов). */
+export function syncSourceLabel(source: string | null | undefined): string {
+  if (!source) {
+    return "—";
+  }
+  const known = SYNC_SOURCE_LABELS[source];
+  if (known) {
+    return known;
+  }
+  if (source.startsWith("ois_")) {
+    return `ОИС ${oisSlugLabel(source.slice(4))}`;
+  }
+  if (source.startsWith("tg:")) {
+    return `Telegram ${source.slice(3)}`;
+  }
+  if (source.startsWith("rss:")) {
+    return `RSS ${source.slice(4)}`;
+  }
+  if (source.startsWith("web:")) {
+    return `Веб ${source.slice(4)}`;
+  }
+  return source;
+}
 
 export const EXTRACTION_STATUS_LABELS: Record<string, string> = {
   complete: "параметры разобраны",
@@ -329,14 +379,14 @@ export function metricsSkipReasonLabel(reason: string | null | undefined): strin
   if (!reason) {
     return "—";
   }
-  return METRICS_SKIP_REASON_LABELS[reason as MetricsSkipReason] ?? reason;
+  return METRICS_SKIP_REASON_LABELS[reason as MetricsSkipReason] ?? "Не рассчитано";
 }
 
 export function metricsSkipReasonHint(reason: string | null | undefined): string | undefined {
   if (!reason) {
     return undefined;
   }
-  return METRICS_SKIP_REASON_HINTS[reason as MetricsSkipReason] ?? reason;
+  return METRICS_SKIP_REASON_HINTS[reason as MetricsSkipReason] ?? "Метрика не рассчитана.";
 }
 
 /** Причины недоступности текста «Решения о выпуске» (`DocumentUnavailableReason` из API). */
@@ -350,6 +400,7 @@ export const DOCUMENT_UNAVAILABLE_REASON_LABELS: Record<DocumentUnavailableReaso
   empty_archive: "Пустой архив",
   html_response: "Веб-страница вместо PDF",
   not_a_document: "Файл не документ",
+  http_forbidden: "Доступ ограничен (403)",
   scanned_document: "Скан без текста",
   legacy_doc_format: "Устаревший .doc",
 };
@@ -364,6 +415,7 @@ export const DOCUMENT_UNAVAILABLE_REASON_HINTS: Record<DocumentUnavailableReason
   empty_archive: "Архив с документом пуст или не содержит читаемых файлов.",
   html_response: "По ссылке документа сервер вернул HTML-страницу вместо PDF.",
   not_a_document: "Загруженный файл не является PDF/DOCX-документом.",
+  http_forbidden: "Сервер ОИС ограничил автоматический доступ к документу (HTTP 403 / WAF).",
   scanned_document: "PDF представляет собой скан без текстового слоя (требуется OCR).",
   legacy_doc_format: "Документ опубликован в устаревшем бинарном формате .doc (Word 97–2003).",
 };
@@ -372,14 +424,118 @@ export function documentUnavailableReasonLabel(reason: string | null | undefined
   if (!reason) {
     return "—";
   }
-  return DOCUMENT_UNAVAILABLE_REASON_LABELS[reason as DocumentUnavailableReason] ?? reason;
+  return DOCUMENT_UNAVAILABLE_REASON_LABELS[reason as DocumentUnavailableReason] ?? "Недоступен";
 }
 
 export function documentUnavailableReasonHint(reason: string | null | undefined): string | undefined {
   if (!reason) {
     return undefined;
   }
-  return DOCUMENT_UNAVAILABLE_REASON_HINTS[reason as DocumentUnavailableReason] ?? reason;
+  return (
+    DOCUMENT_UNAVAILABLE_REASON_HINTS[reason as DocumentUnavailableReason] ??
+    "Документ решения о выпуске недоступен."
+  );
+}
+
+/** Статусы достаточности данных о риске (`risk_data_status` из API). */
+export const RISK_DATA_STATUS_LABELS: Record<string, string> = {
+  assessed: "Оценка подтверждена",
+  data_insufficient: "Недостаточно данных",
+  unknown: "Нет оценки",
+  missing_inn: "Нет ИНН эмитента",
+  missing_metrics: "Нет расчёта XIRR",
+};
+
+export const RISK_DATA_STATUS_HINTS: Record<string, string> = {
+  assessed: "Риск эмитента оценён на основе содержательных факторов (БФО, ЦБ РФ, рейтинги или суды).",
+  data_insufficient: "Эмитент связан, но доступных факторов недостаточно для полноценной оценки.",
+  unknown: "Эмитент ещё не прошёл расчёт риск-скоринга.",
+  missing_inn: "У выпуска отсутствует ИНН эмитента в источнике.",
+  missing_metrics: "Доходность выпуска не рассчитана.",
+};
+
+export function riskDataStatusLabel(status: string | null | undefined): string {
+  if (!status) {
+    return "—";
+  }
+  return RISK_DATA_STATUS_LABELS[status] ?? "Уточняется";
+}
+
+export function riskDataStatusHint(status: string | null | undefined): string | undefined {
+  if (!status) {
+    return undefined;
+  }
+  return RISK_DATA_STATUS_HINTS[status];
+}
+
+/** Человекочитаемые подписи кодов замечаний валидатора PDF (`extraction_notes[].code`). */
+export const EXTRACTION_NOTE_LABELS: Record<string, string> = {
+  terms_complete: "Условия согласованы",
+  scanned_document: "Скан без текстового слоя",
+  invalid_inn: "Некорректная контрольная сумма ИНН",
+  invalid_ogrn: "Некорректная контрольная сумма ОГРН",
+  volume_mismatch: "Расхождение объёма выпуска",
+  coupon_rate_out_of_range: "Ставка купона вне диапазона",
+  coupon_rate_mismatch: "Ставка противоречит графику выплат",
+  placement_price_out_of_range: "Цена размещения вне диапазона",
+  nominal_redemption_mismatch: "Несоответствие номинала и погашения",
+  dates_order: "Ошибка порядка дат",
+  coupon_dates_out_of_range: "Даты купонов вне срока",
+  quantity_out_of_range: "Некорректное количество ЦФА",
+  missing_nominal: "Не найден номинал",
+  missing_placement_date: "Не найдена дата размещения",
+  missing_maturity_date: "Не найдена дата погашения",
+  missing_discount_price: "Не найдена цена дисконтного выпуска",
+  missing_coupon_rate: "Не найдена ставка купона",
+  missing_schedule: "Не найден график выплат",
+  missing_coupon_type: "Не определён тип купона",
+  legacy_doc_format: "Устаревший формат .doc",
+};
+
+export function extractionNoteLabel(code: string | null | undefined): string {
+  if (!code) {
+    return "Замечание проверки";
+  }
+  return EXTRACTION_NOTE_LABELS[code] ?? "Проверка данных";
+}
+
+/** Причины недоступности Монте-Карло симуляции. */
+export const SIMULATION_UNAVAILABLE_LABELS: Record<string, string> = {
+  extraction_incomplete: "Параметры неполны",
+  maturity_date_missing: "Нет даты погашения",
+  issue_matured: "Выпуск погашен",
+  promised_yield_missing: "Нет расчётного XIRR",
+  invalid_promised_yield: "Некорректная доходность",
+  invalid_nominal: "Некорректный номинал",
+  invalid_simulation_input: "Некорректные параметры",
+  key_rate_unavailable: "Нет ключевой ставки ЦБ",
+  non_debt_instrument: "Недолговой инструмент",
+};
+
+export function simulationUnavailableLabel(code: string | null | undefined): string {
+  if (!code) {
+    return "Симуляция недоступна";
+  }
+  return SIMULATION_UNAVAILABLE_LABELS[code] ?? "Симуляция недоступна";
+}
+
+/** Коды статусов юрлица в Федресурсе / ЕГРЮЛ. */
+export const FEDRESURS_STATUS_LABELS: Record<string, string> = {
+  "101": "Действующее",
+  "111": "В процессе ликвидации",
+  "112": "Решение о ликвидации",
+  "113": "Наблюдение (банкротство)",
+  "114": "Внешнее управление / конкурсное производство",
+  "115": "Реорганизация",
+  "117": "Признано банкротом / конкурсное производство",
+  "203": "Исключение из ЕГРЮЛ / банкротство",
+};
+
+export function fedresursStatusLabel(code: string | null | undefined): string {
+  if (!code) {
+    return "—";
+  }
+  return FEDRESURS_STATUS_LABELS[code] ?? `Код ${code}`;
 }
 
 /** Экономический тип инструмента ЦФА (`InstrumentKind` из API). */
@@ -724,7 +880,7 @@ export function couponDescription(item: {
   floater_spread?: string | null;
 }): string {
   if (!item.coupon_type) {
-    return "параметры в PDF решения";
+    return "—";
   }
   if (item.coupon_type === "discount") {
     return "дисконт к номиналу";

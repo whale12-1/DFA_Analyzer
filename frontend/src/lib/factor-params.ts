@@ -58,6 +58,32 @@ const PARAM_LABELS: Record<string, string> = {
   previous_maturity_date: "погашение",
   kind: "тип эмитента",
   reason: "основание",
+  report_date: "отчётная дата",
+  n1_0: "Н1.0",
+  n1_1: "Н1.1",
+  n1_2: "Н1.2",
+  capital_f123: "капитал (ф.123)",
+  total_assets_f806: "активы (ф.806)",
+  net_profit_f807: "прибыль (ф.807)",
+  def_count_90d: "иски 90 дн.",
+  def_sum_90d: "сумма 90 дн.",
+  def_count_180d: "иски 180 дн.",
+  def_sum_180d: "сумма 180 дн.",
+  def_active_count: "активные дела",
+  def_active_sum: "активная сумма",
+  active_sum: "активная сумма",
+  sum_90d: "сумма 90 дн.",
+  count_90d: "дел 90 дн.",
+  accel_90d: "ускорение 90 дн.",
+  capital: "капитал",
+  cases: "банкротные дела",
+  bankruptcy_cases_active: "банкротные дела",
+  fedresurs_debtor_intentions_90d: "намерения 90 дн.",
+  intentions_90d: "намерения 90 дн.",
+  age_days: "давность",
+  date: "дата",
+  status_code: "код статуса",
+  material_threshold_used: "порог существенности",
 };
 
 /** Число из значения параметра (строка Decimal или number), иначе `null`. */
@@ -115,14 +141,29 @@ function formatParamValue(key: string, raw: unknown): string | null {
   if (key.endsWith("_percent")) {
     return formatPercent(String(raw));
   }
-  if (key.endsWith("_rub")) {
+  if (key === "n1_0" || key === "n1_1" || key === "n1_2") {
+    return formatPercent(String(raw));
+  }
+  if (
+    key === "capital_f123" ||
+    key === "total_assets_f806" ||
+    key === "net_profit_f807" ||
+    key === "capital" ||
+    key === "active_sum" ||
+    key === "sum_90d" ||
+    key === "def_sum_90d" ||
+    key === "def_sum_180d" ||
+    key === "def_active_sum" ||
+    key === "material_threshold_used" ||
+    key.endsWith("_rub")
+  ) {
     return formatMoneyCompact(String(raw));
   }
   if (key === "equity_share" || key === "revenue_share") {
     const parsed = numeric(raw);
     return parsed === null ? null : formatPercent(String(parsed * 100));
   }
-  if (key === "gap_days" || key === "window_days") {
+  if (key === "gap_days" || key === "window_days" || key === "age_days") {
     const parsed = numeric(raw);
     return parsed === null ? null : `${NUMBER_FORMATTER.format(parsed)} дн.`;
   }
@@ -182,7 +223,11 @@ export function formatFactorParams(
     if (value === null || value === "") {
       continue;
     }
-    chips.push({ key, label: PARAM_LABELS[key] ?? key.replaceAll("_", " "), value });
+    const label = PARAM_LABELS[key];
+    if (!label) {
+      continue;
+    }
+    chips.push({ key, label, value });
   }
   return chips;
 }

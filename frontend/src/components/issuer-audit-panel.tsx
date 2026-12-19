@@ -1,29 +1,16 @@
 "use client";
 
 /**
- * Блок «ИИ-аудит отчётности эмитента» карточки эмитента (этап 5.3, загрузка
- * PDF-отчёта — этап 7.4).
+ * Блок «ИИ-аудит отчётности эмитента» карточки эмитента.
  *
- * При открытии делает **только `GET /issuers/{id}/audit`** — мгновенное чтение
- * кэша `issuer_audits` без запуска Ollama. Генерация (`POST …/audit/generate`)
- * выполняется по явному действию: локальная модель `qwen2.5:14b` работает
- * 1–4 минуты (запас backend — `OLLAMA_TIMEOUT_SEC=420 с`), поэтому клиентского
- * таймаута нет, а интерфейс честно пишет «обычно 1–4 минуты».
- *
- * Зона «Отчёт для аудита (PDF)» отправляет файл РСБУ/МСФО в
- * `POST /api/v1/issuers/{id}/audit/upload` (`multipart/form-data`): backend
- * сохраняет документ в Raw/FileStorage и возвращает свежий кэш (`is_stale`),
- * не вызывая модель. Запуск/обновление аудита по прикреплённому отчёту —
- * отдельная кнопка, поэтому загрузка никогда не запускает многоминутную
- * генерацию неожиданно.
- *
- * Каждый красный флаг содержит цитату и пометку её сверки на backend
- * (`quote_verified`): «Цитата подтверждена» / «Неточное совпадение». Строка
- * источников показывает загруженные отчёты и статус доступности e-disclosure.
+ * При открытии делает только `GET /issuers/{id}/audit` — чтение кэша без
+ * запуска Ollama. Генерация выполняется строго по явному действию пользователя
+ * и без клиентского таймаута.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ChangeEvent } from "react";
+import { SectionHeader } from "@/components/ui";
 import {
   ApiError,
   IssuerAuditUnavailableError,
@@ -55,10 +42,10 @@ const AUDIT_RISK_STYLES: Record<AuditRiskLevel, string> = {
 };
 
 const PRIMARY_BUTTON =
-  "rounded border border-accent bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded border border-accent bg-accent px-2.5 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
 
 const SECONDARY_BUTTON =
-  "rounded border border-line bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50";
 
 const DISCLOSURE_REASON_LABELS: Record<string, string> = {
   javascript_challenge: "JS-челлендж",
@@ -68,31 +55,31 @@ const DISCLOSURE_REASON_LABELS: Record<string, string> = {
   http_error: "HTTP-ошибка",
 };
 
-/** Уровень риска аудита: цвет и подпись строго по `risk_level` из API. */
 export function AuditRiskBadge({ level }: { level: AuditRiskLevel }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${AUDIT_RISK_STYLES[level]}`}
+      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${AUDIT_RISK_STYLES[level]}`}
       title={`Уровень риска по аудиту отчётности: ${AUDIT_RISK_LABELS[level].toLowerCase()}`}
     >
-      <span aria-hidden="true">●</span>
+      <span aria-hidden="true" className="text-[9px]">
+        ●
+      </span>
       {AUDIT_RISK_LABELS[level]}
     </span>
   );
 }
 
-/** Пометка сверки цитаты: `quote_verified` на backend. */
 export function QuoteVerificationBadge({ verified }: { verified: boolean }) {
   return verified ? (
     <span
-      className="inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset bg-risk-low-bg text-risk-low ring-risk-low/30"
-      title="Цитата найдена в переданных фрагментах отчёта (сверка на backend)"
+      className="inline-flex whitespace-nowrap items-center rounded bg-risk-low-bg px-1.5 py-0.5 text-[11px] font-medium text-risk-low ring-1 ring-inset ring-risk-low/30"
+      title="Цитата найдена в переданных фрагментах отчёта"
     >
       Цитата подтверждена
     </span>
   ) : (
     <span
-      className="inline-flex whitespace-nowrap items-center rounded px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset bg-risk-medium-bg text-risk-medium ring-risk-medium/30"
+      className="inline-flex whitespace-nowrap items-center rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] font-medium text-risk-medium ring-1 ring-inset ring-risk-medium/30"
       title="Цитата не найдена дословно — проверьте формулировку по документу"
     >
       Неточное совпадение
@@ -102,11 +89,9 @@ export function QuoteVerificationBadge({ verified }: { verified: boolean }) {
 
 function errorMessage(error: unknown): string {
   if (error instanceof IssuerAuditUnavailableError) {
-    // Понятное пользователю сообщение приходит с бэкенда (без CLI-команд и кодов).
     return error.message;
   }
   if (error instanceof IssuerAuditUploadError) {
-    // 400/415/422 загрузки: текст уже человекочитаемый (пустой файл, не PDF, лимит).
     return error.message;
   }
   if (error instanceof ApiError) {
@@ -124,7 +109,6 @@ function errorMessage(error: unknown): string {
   return "Не удалось связаться с API.";
 }
 
-/** Время генерации из миллисекунд API: `146,2 с`. */
 function generationSeconds(generationMs: number): string {
   return `${new Intl.NumberFormat("ru-RU", {
     minimumFractionDigits: 1,
@@ -141,7 +125,7 @@ function disclosureText(disclosure: IssuerDisclosureStatusItem | null | undefine
   }
   if (disclosure.available === false) {
     const reason = disclosure.reason
-      ? (DISCLOSURE_REASON_LABELS[disclosure.reason] ?? disclosure.reason)
+      ? (DISCLOSURE_REASON_LABELS[disclosure.reason] ?? "нет доступа")
       : "нет доступа";
     return `e-disclosure недоступен: ${reason}; аудит по выписке ГИР БО`;
   }
@@ -165,8 +149,26 @@ function fragmentsText(fragments: IssuerAuditFragmentItem[] | undefined): string
     return null;
   }
   return fragments
-    .map((fragment) => `${fragment.title}${fragment.pages.length > 0 ? ` (стр. ${fragment.pages.join(", ")})` : ""}`)
+    .map(
+      (fragment) =>
+        `${fragment.title}${fragment.pages.length > 0 ? ` (стр. ${fragment.pages.join(", ")})` : ""}`,
+    )
     .join("; ");
+}
+
+function isAuditOlderThanBfo(
+  auditGeneratedAt: string | null | undefined,
+  latestFinancialFetchedAt: string | null | undefined,
+): boolean {
+  if (!auditGeneratedAt || !latestFinancialFetchedAt) {
+    return false;
+  }
+  const auditMs = Date.parse(auditGeneratedAt);
+  const bfoMs = Date.parse(latestFinancialFetchedAt);
+  if (!Number.isFinite(auditMs) || !Number.isFinite(bfoMs)) {
+    return false;
+  }
+  return auditMs < bfoMs;
 }
 
 function SourcesStrip({
@@ -181,15 +183,15 @@ function SourcesStrip({
   const disclosureLine = disclosureText(disclosure);
   const fragmentsLine = fragmentsText(fragments);
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-line bg-surface-muted/50 px-3 py-2 text-xs text-muted">
+    <div className="flex flex-col gap-1 border-t border-line bg-surface-muted/30 px-3.5 py-2.5 text-[11px] text-muted">
       <p>
-        <span className="font-semibold text-foreground">Источники:</span>{" "}
+        <span className="font-medium text-foreground">Источники:</span>{" "}
         <span className="break-words">{sourcesText(sources)}</span>
       </p>
       {disclosureLine ? <p className="break-words">{disclosureLine}</p> : null}
       {fragmentsLine ? (
         <p className="break-words">
-          <span className="font-semibold text-foreground">В контексте модели:</span> {fragmentsLine}
+          <span className="font-medium text-foreground">В контексте модели:</span> {fragmentsLine}
         </p>
       ) : null}
     </div>
@@ -198,20 +200,26 @@ function SourcesStrip({
 
 function AuditFlag({ flag }: { flag: IssuerAuditFlagItem }) {
   const section = flag.source_section
-    ? (AUDIT_SECTION_LABELS[flag.source_section] ?? flag.source_section)
+    ? (AUDIT_SECTION_LABELS[flag.source_section] ?? "Раздел отчёта")
     : null;
   return (
-    <li className="rounded-md border border-line bg-surface p-3">
+    <li className="px-3.5 py-2.5">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <span className="text-sm font-medium text-foreground">{flag.text}</span>
+        <span className="min-w-0 text-xs font-medium text-foreground">{flag.text}</span>
         <QuoteVerificationBadge verified={flag.quote_verified} />
       </div>
       {flag.quote ? (
-        <blockquote className="mt-2 border-l-2 border-line pl-3 text-sm italic text-muted">
+        <blockquote
+          className={`mt-1.5 border-l-2 pl-3 text-xs leading-relaxed italic ${
+            flag.quote_verified
+              ? "border-l-risk-low/60 text-foreground/85"
+              : "border-l-risk-medium/60 text-muted"
+          }`}
+        >
           «{flag.quote}»
         </blockquote>
       ) : null}
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted">
         {section ? <span>{section}</span> : null}
         {flag.page !== null && flag.page !== undefined ? (
           <span className="tabular">стр. {flag.page}</span>
@@ -228,15 +236,15 @@ function NoteList({ title, items }: { title: string; items: string[] | undefined
     return null;
   }
   return (
-    <div className="flex flex-col gap-1.5">
-      <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>
-      <ul className="flex flex-col gap-1.5 text-sm">
+    <div className="flex flex-col gap-1.5 px-3.5 py-3">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">{title}</h3>
+      <ul className="flex flex-col gap-1 text-xs leading-relaxed">
         {list.map((item, index) => (
           <li key={`${title}-${index}`} className="flex items-start gap-2">
-            <span aria-hidden="true" className="mt-0.5 shrink-0 text-muted">
-              •
+            <span aria-hidden="true" className="shrink-0 text-muted">
+              ·
             </span>
-            <span className="break-words">{item}</span>
+            <span className="break-words text-foreground/95">{item}</span>
           </li>
         ))}
       </ul>
@@ -247,11 +255,13 @@ function NoteList({ title, items }: { title: string; items: string[] | undefined
 function AuditBody({
   data,
   report,
+  latestFinancialFetchedAt,
   busy,
   onGenerate,
 }: {
   data: IssuerAuditResponse;
   report: IssuerAuditDetails;
+  latestFinancialFetchedAt: string | null | undefined;
   busy: boolean;
   onGenerate: (options: GenerateIssuerAuditOptions) => void;
 }) {
@@ -260,29 +270,45 @@ function AuditBody({
   const cacheLabel = data.cached ? "Из кэша" : "Сгенерировано сейчас";
   const generationTime = report.generation_ms > 0 ? generationSeconds(report.generation_ms) : null;
   const flags = report.red_flags ?? [];
+  const hasNotes =
+    (report.audit_opinion_notes?.length ?? 0) > 0 ||
+    (report.related_party_notes?.length ?? 0) > 0 ||
+    (report.contingent_liabilities_notes?.length ?? 0) > 0;
+  const bfoNewerThanAudit = isAuditOlderThanBfo(report.generated_at, latestFinancialFetchedAt);
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
         <AuditRiskBadge level={report.risk_level} />
-        <span className="rounded bg-surface-muted px-2 py-0.5 text-[11px] text-muted ring-1 ring-inset ring-line">
+        <span className="text-[11px] text-muted">
           {data.status === "ready" ? "Аудит готов" : "Нет аудита"} · {cacheLabel}
         </span>
         {data.is_stale ? (
-          <span className="rounded bg-risk-medium-bg px-2 py-0.5 text-[11px] font-medium text-risk-medium ring-1 ring-inset ring-risk-medium/30">
-            Аудит устарел: документ обновился
+          <span className="rounded bg-risk-medium-bg px-1.5 py-0.5 text-[11px] font-medium text-risk-medium ring-1 ring-inset ring-risk-medium/30">
+            Документ обновился
           </span>
         ) : null}
       </div>
 
+      {bfoNewerThanAudit ? (
+        <div
+          role="status"
+          className="border-b border-line border-l-2 border-l-accent bg-surface-muted/40 px-3.5 py-2 text-xs text-muted"
+        >
+          Аудит выполнен ранее последнего обновления БФО (отчётность обновлена{" "}
+          <span className="tabular text-foreground">{formatDateTime(latestFinancialFetchedAt)}</span>
+          ).
+        </div>
+      ) : null}
+
       {data.is_stale ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-risk-medium/40 bg-risk-medium-bg px-3 py-2 text-xs text-risk-medium">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line border-l-2 border-l-risk-medium bg-risk-medium-bg/35 px-3.5 py-2 text-xs text-risk-medium">
           <span>Сохранённый аудит построен по другому документу — перегенерируйте.</span>
           <button
             type="button"
             disabled={busy}
             onClick={() => onGenerate({ force: true, useLlm: true })}
-            className="rounded border border-risk-medium/50 bg-surface px-2 py-1 font-medium text-risk-medium transition-colors hover:border-risk-medium disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded border border-risk-medium/50 bg-surface px-2 py-1 text-xs font-medium text-risk-medium transition-colors hover:border-risk-medium disabled:cursor-not-allowed disabled:opacity-50"
           >
             Обновить аудит
           </button>
@@ -290,32 +316,40 @@ function AuditBody({
       ) : null}
 
       {report.source === "fallback" ? (
-        <div className="flex flex-col gap-2 rounded-md border border-accent/30 bg-surface-muted px-3 py-2 text-xs">
-          <p className="font-medium text-foreground">
-            Алгоритмический аудит без LLM — в кэш он не сохраняется.
-          </p>
-          {data.fallback_reason ? <p className="text-muted">Причина: {data.fallback_reason}</p> : null}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-muted/40 px-3.5 py-2.5 text-xs">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-foreground">
+              Алгоритмический аудит без LLM — в кэш он не сохраняется.
+            </p>
+            {data.fallback_reason ? (
+              <p className="mt-0.5 text-muted">Причина: {data.fallback_reason}</p>
+            ) : null}
+          </div>
           <button
             type="button"
             disabled={busy}
             onClick={() => onGenerate({ force: true, useLlm: true })}
-            className={`self-start ${SECONDARY_BUTTON}`}
+            className={SECONDARY_BUTTON}
           >
             Сгенерировать через LLM
           </button>
         </div>
       ) : null}
 
-      <p className="text-sm leading-relaxed text-foreground">{report.summary}</p>
+      <p className="px-3.5 py-3 text-sm leading-relaxed text-foreground">{report.summary}</p>
 
-      <div className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
-          Красные флаги ({flags.length})
-        </h3>
+      <div className="border-t border-line">
+        <div className="px-3.5 pt-2.5 pb-1.5">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+            Красные флаги ({flags.length})
+          </h3>
+        </div>
         {flags.length === 0 ? (
-          <p className="text-sm text-muted">Красных флагов по переданным разделам не выявлено.</p>
+          <p className="px-3.5 pb-3 text-xs text-muted">
+            Красных флагов по переданным разделам не выявлено.
+          </p>
         ) : (
-          <ul aria-label="Красные флаги аудита" className="flex flex-col gap-2">
+          <ul aria-label="Красные флаги аудита" className="divide-y divide-line border-t border-line">
             {flags.map((flag, index) => (
               <AuditFlag key={`${flag.text}-${index}`} flag={flag} />
             ))}
@@ -323,25 +357,28 @@ function AuditBody({
         )}
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <NoteList title="Аудиторское заключение" items={report.audit_opinion_notes} />
-        <NoteList title="Связанные стороны" items={report.related_party_notes} />
-        <NoteList
-          title="Поручительства и обязательства"
-          items={report.contingent_liabilities_notes}
-        />
-      </div>
+      {hasNotes ? (
+        <div className="grid grid-cols-1 divide-y divide-line border-t border-line lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+          <NoteList title="Аудиторское заключение" items={report.audit_opinion_notes} />
+          <NoteList title="Связанные стороны" items={report.related_party_notes} />
+          <NoteList
+            title="Поручительства и обязательства"
+            items={report.contingent_liabilities_notes}
+          />
+        </div>
+      ) : null}
 
       <SourcesStrip sources={data.sources} disclosure={data.disclosure} fragments={report.fragments} />
 
-      <div className="flex flex-wrap items-end justify-between gap-2 border-t border-line pt-2 text-xs text-muted">
-        <div className="flex flex-col gap-0.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3.5 py-2.5 text-[11px] text-muted">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span>
-            Источник: <span className="font-medium text-foreground">{sourceLabel}</span> · {cacheLabel}
+            Источник: <span className="font-medium text-foreground">{sourceLabel}</span> ·{" "}
+            {cacheLabel}
           </span>
           <span className="tabular">
-            {generationTime ? `генерация ${generationTime} · ` : ""}
-            сформирован {formatDateTime(report.generated_at)}
+            {generationTime ? `· генерация ${generationTime} ` : ""}· сформирован{" "}
+            {formatDateTime(report.generated_at)}
           </span>
         </div>
         <button
@@ -354,24 +391,14 @@ function AuditBody({
         </button>
       </div>
 
-      <p className="text-[11px] text-muted">{data.disclaimer}</p>
+      <p className="border-t border-line px-3.5 py-2 text-[11px] text-muted">{data.disclaimer}</p>
     </div>
   );
 }
 
-/** Предел размера PDF на backend (`services/audit.py::MAX_REPORT_BYTES`). */
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 
-/**
- * Зона загрузки PDF-отчёта (РСБУ/МСФО) в блоке ИИ-аудита.
- *
- * Файл уходит в `POST /api/v1/issuers/{id}/audit/upload` (`multipart/form-data`);
- * модель при загрузке **не вызывается** — документ сохраняется в Raw/FileStorage,
- * а состояние кэша аудита возвращается свежим. Запуск/обновление аудита по
- * прикреплённому отчёту — отдельная кнопка (локальная модель, 1–4 минуты).
- * Проверка типа/размера дублирует backend, чтобы не гонять заведомо битый файл.
- */
-function UploadReportSection({
+function UploadReportToolbar({
   issuerId,
   latest,
   hasReport,
@@ -396,7 +423,6 @@ function UploadReportSection({
 
   const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
-    // Сброс значения: повторный выбор того же файла снова вызовет onChange.
     event.target.value = "";
     if (!file) {
       return;
@@ -419,18 +445,26 @@ function UploadReportSection({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-line bg-surface-muted/60 px-3 py-2.5">
+    <div className="flex flex-col gap-1.5 border-b border-line bg-surface-muted/35 px-3.5 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h3 className="text-[11px] font-semibold tracking-wider text-foreground uppercase">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-foreground">
             Отчёт для аудита (PDF)
           </h3>
-          <p className="text-[11px] text-muted">
-            РСБУ/МСФО, до 25 МБ. Документ сохраняется на backend, модель запускается отдельным
-            действием.
-          </p>
+          {latest ? (
+            <span className="min-w-0 truncate text-muted" title={latest.name}>
+              Прикреплённый отчёт:{" "}
+              <span className="font-medium text-foreground">{latest.name}</span>{" "}
+              <span className="tabular text-[11px]">
+                · {AUDIT_SOURCE_KIND_LABELS[latest.kind] ?? latest.kind} · {latest.period_key}
+              </span>
+            </span>
+          ) : (
+            <span className="text-muted">PDF отчёта ещё не прикреплён (РСБУ/МСФО, до 25 МБ)</span>
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <input
             ref={inputRef}
             id={`audit-report-upload-${issuerId}`}
@@ -464,31 +498,14 @@ function UploadReportSection({
         </div>
       </div>
 
-      {latest ? (
-        <p className="min-w-0 truncate text-xs text-muted" title={latest.name}>
-          Прикреплённый отчёт:{" "}
-          <span className="font-medium text-foreground">{latest.name}</span>{" "}
-          <span className="tabular">
-            · {AUDIT_SOURCE_KIND_LABELS[latest.kind] ?? latest.kind} · период {latest.period_key}
-          </span>
-        </p>
-      ) : (
-        <p className="text-xs text-muted">
-          PDF отчёта ещё не прикреплён — загрузите РСБУ/МСФО или запустите аудит по выписке ГИР БО.
-        </p>
-      )}
-
       {uploading ? (
-        <p role="status" className="text-xs text-muted">
+        <p role="status" className="text-[11px] text-muted">
           Загружаю PDF и сохраняю документ…
         </p>
       ) : null}
 
       {shownError ? (
-        <p
-          role="alert"
-          className="rounded border border-risk-high/40 bg-risk-high-bg px-2 py-1 text-xs text-risk-high"
-        >
+        <p role="alert" className="text-xs text-risk-high">
           {shownError}
         </p>
       ) : null}
@@ -496,8 +513,13 @@ function UploadReportSection({
   );
 }
 
-/** Клиентский блок ИИ-аудита: чтение кэша + явная генерация. */
-export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
+export function IssuerAuditPanel({
+  issuerId,
+  latestFinancialFetchedAt = null,
+}: {
+  issuerId: number;
+  latestFinancialFetchedAt?: string | null;
+}) {
   const queryClient = useQueryClient();
   const queryKey = ["issuer-audit", issuerId] as const;
 
@@ -513,8 +535,6 @@ export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
     },
   });
 
-  // Загрузка PDF-отчёта: backend сохраняет документ и возвращает свежий кэш аудита
-  // (модель при загрузке не вызывается — генерацию запускает отдельная кнопка).
   const uploadMutation = useMutation({
     mutationFn: (file: File) => uploadIssuerAuditReport(issuerId, file),
     onSuccess: (payload) => {
@@ -532,74 +552,68 @@ export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
   const latestSource = data?.sources && data.sources.length > 0 ? data.sources[0] : null;
 
   return (
-    <section
-      aria-label="ИИ-аудит отчётности эмитента"
-      className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 shadow-panel"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[11px] font-semibold tracking-wider text-muted uppercase">
-          ИИ-аудит отчётности эмитента
-        </h2>
-        <span className="text-xs text-muted">
-          разделы: аудит, непрерывность, кредиты, связанные стороны, поручительства
-        </span>
-      </div>
-
-      <UploadReportSection
-        issuerId={issuerId}
-        latest={latestSource}
-        hasReport={hasReport}
-        busy={busy}
-        uploading={uploading}
-        error={uploadMutation.isError ? errorMessage(uploadMutation.error) : null}
-        onFile={(file) => uploadMutation.mutate(file)}
-        onGenerate={() => generate({ force: true, useLlm: true })}
+    <section aria-label="ИИ-аудит отчётности эмитента" className="flex flex-col gap-2">
+      <SectionHeader
+        title="ИИ-аудит отчётности эмитента"
+        meta="аудиторское заключение, непрерывность, кредиты, связанные стороны, поручительства"
       />
 
-      {isLoading ? (
-        <p className="rounded-md border border-dashed border-line bg-surface-muted px-3 py-4 text-sm text-muted">
-          Загружаем сохранённый аудит…
-        </p>
-      ) : null}
+      <div className="panel overflow-hidden">
+        <UploadReportToolbar
+          issuerId={issuerId}
+          latest={latestSource}
+          hasReport={hasReport}
+          busy={busy}
+          uploading={uploading}
+          error={uploadMutation.isError ? errorMessage(uploadMutation.error) : null}
+          onFile={(file) => uploadMutation.mutate(file)}
+          onGenerate={() => generate({ force: true, useLlm: true })}
+        />
 
-      {isError ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded-md border border-risk-high/40 bg-risk-high-bg px-3 py-2 text-sm text-risk-high"
-        >
-          <span>Не удалось загрузить аудит: {errorMessage(error)}</span>
-          <span className="text-xs opacity-80">Остальная карточка эмитента работает.</span>
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            className={`self-start ${SECONDARY_BUTTON}`}
+        {isLoading ? (
+          <p className="px-3.5 py-4 text-xs text-muted">Загружаем сохранённый аудит…</p>
+        ) : null}
+
+        {isError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-line border-l-2 border-l-risk-high bg-risk-high-bg/50 px-3.5 py-2.5 text-xs text-risk-high"
           >
-            Повторить
-          </button>
-        </div>
-      ) : null}
+            <span>
+              Не удалось загрузить аудит: {errorMessage(error)}. Остальная карточка эмитента
+              работает.
+            </span>
+            <button type="button" onClick={() => void refetch()} className={SECONDARY_BUTTON}>
+              Повторить
+            </button>
+          </div>
+        ) : null}
 
-      {mutation.isError ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded-md border border-risk-high/40 bg-risk-high-bg px-3 py-2 text-sm text-risk-high"
-        >
-          <span>Аудит не построен: {errorMessage(mutation.error)}</span>
-          <span className="text-xs opacity-80">Остальная карточка эмитента работает.</span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => mutation.mutate(mutation.variables ?? {})}
-            className={`self-start ${SECONDARY_BUTTON}`}
+        {mutation.isError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-line border-l-2 border-l-risk-high bg-risk-high-bg/50 px-3.5 py-2.5 text-xs text-risk-high"
           >
-            Повторить
-          </button>
-        </div>
-      ) : null}
+            <span>
+              Аудит не построен: {errorMessage(mutation.error)}. Остальная карточка эмитента
+              работает.
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => mutation.mutate(mutation.variables ?? {})}
+              className={SECONDARY_BUTTON}
+            >
+              Повторить
+            </button>
+          </div>
+        ) : null}
 
-      {busy ? (
-        <div className="flex flex-col gap-1 rounded-md border border-line bg-surface-muted px-3 py-3" role="status">
-          <div className="flex items-center gap-2 text-sm text-muted">
+        {busy ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-muted/40 px-3.5 py-2.5 text-xs text-muted"
+          >
             <span
               aria-hidden="true"
               className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent"
@@ -610,44 +624,47 @@ export function IssuerAuditPanel({ issuerId }: { issuerId: number }) {
                 : "Готовлю алгоритмический аудит без LLM…"}
             </span>
           </div>
-          {llmPending ? (
-            <span className="pl-5 text-[11px] text-muted">
-              Не закрывайте блок: запрос выполняется без клиентского таймаута.
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+        ) : null}
 
-      {hasReport && data && report ? (
-        <AuditBody data={data} report={report} busy={busy} onGenerate={generate} />
-      ) : missing ? (
-        <div className="flex flex-col gap-2 rounded-md border border-dashed border-line bg-surface-muted px-3 py-4">
-          <p className="text-sm text-foreground">
-            Аудит отчётности ещё не строился. Модель анализирует аудиторское заключение,
-            непрерывность деятельности, кредиты и ковенанты, связанные стороны и
-            поручительства; цитаты сверяются с текстом отчёта.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => generate({ useLlm: true })}
-              className={PRIMARY_BUTTON}
-            >
-              Запустить аудит
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => generate({ useLlm: false })}
-              className={SECONDARY_BUTTON}
-            >
-              Быстрый разбор без LLM
-            </button>
+        {hasReport && data && report ? (
+          <AuditBody
+            data={data}
+            report={report}
+            latestFinancialFetchedAt={latestFinancialFetchedAt}
+            busy={busy}
+            onGenerate={generate}
+          />
+        ) : missing ? (
+          <div className="flex flex-col gap-2.5 px-3.5 py-3.5">
+            <p className="text-xs leading-relaxed text-muted">
+              Аудит отчётности ещё не строился. Модель анализирует заключение, непрерывность
+              деятельности, кредиты и ковенанты, связанные стороны и поручительства; цитаты сверяются
+              с текстом отчёта.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => generate({ useLlm: true })}
+                className={PRIMARY_BUTTON}
+              >
+                Запустить аудит
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => generate({ useLlm: false })}
+                className={SECONDARY_BUTTON}
+              >
+                Быстрый разбор без LLM
+              </button>
+            </div>
+            <p className="text-[11px] text-muted">
+              Локальная модель анализирует отчёт, обычно 1–4 минуты.
+            </p>
           </div>
-          <p className="text-xs text-muted">Локальная модель анализирует отчёт, обычно 1–4 минуты.</p>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </section>
   );
 }

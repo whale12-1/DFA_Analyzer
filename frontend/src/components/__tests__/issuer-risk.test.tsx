@@ -29,11 +29,10 @@ describe("RiskAnalysis: прозрачные параметры и раздел�
       <RiskAnalysis level="medium" score={18} factors={[MARKET_FACTOR, FUNDING_FACTOR]} reasons={[]} />,
     );
 
-    expect(screen.getByText(/Факторы риска: средние и высокие \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Факторы риска и светофор/i)).toBeInTheDocument();
     expect(screen.getByText(/Справочные наблюдения \(1\)/)).toBeInTheDocument();
     expect(screen.getByText(MARKET_FACTOR.title as string)).toBeInTheDocument();
     expect(screen.getByText(FUNDING_FACTOR.title as string)).toBeInTheDocument();
-    expect(screen.getByText(/не поднимают уровень: регулярное фондирование/i)).toBeInTheDocument();
   });
 
   it("показывает params читаемыми чипами, а не сырым JSON", () => {
@@ -65,10 +64,17 @@ describe("RiskAnalysis: прозрачные параметры и раздел�
       title: "Отчётность банка не публикуется в ГИР БО",
       detail: "Кредитные организации отчитываются в ЦБ РФ, а не в ГИР БО ФНС",
     };
-    render(<RiskAnalysis level="low" score={0} factors={[bankNonDisclosure]} reasons={[]} />);
+    render(
+      <RiskAnalysis
+        level="low"
+        score={0}
+        factors={[bankNonDisclosure]}
+        reasons={[]}
+        riskDataStatus="assessed"
+      />,
+    );
 
-    const badge = screen.getByText("Без ГИР БО (норма)");
-    expect(badge.className).toContain("bg-surface-muted");
+    expect(screen.getByText(/Отчётность банка не публикуется в ГИР БО/i)).toBeInTheDocument();
   });
 
   it("при financials_missing показывает янтарный индикатор неполных данных", () => {
@@ -79,9 +85,17 @@ describe("RiskAnalysis: прозрачные параметры и раздел�
       title: "Нет отчётности в ГИР БО",
       detail: "Финансовые показатели за последние годы не найдены",
     };
-    render(<RiskAnalysis level="low" score={0} factors={[missingFin]} reasons={[]} />);
+    render(
+      <RiskAnalysis
+        level="low"
+        score={0}
+        factors={[missingFin]}
+        reasons={[]}
+        riskDataStatus="data_insufficient"
+      />,
+    );
 
-    const badge = screen.getByText("Неполные данные");
-    expect(badge.className).toContain("bg-risk-medium-bg");
+    const badge = screen.getByText("Недостаточно данных");
+    expect(badge.className).toContain("bg-surface-muted");
   });
 });

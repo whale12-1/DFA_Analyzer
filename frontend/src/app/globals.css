@@ -1,21 +1,23 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
-   Дизайн-токены DFA Analyzer — «собранный финтех-терминал».
+   Дизайн-токены DFA Analyzer — плоский финтех-терминал (Linear / TradingView).
 
-   Глубокая графитовая палитра, тонкие hairline-границы и спокойный
-   бирюзово-изумрудный акцент. Цвет используется только для смысловых
-   акцентов: уровень риска, премия к облигациям, срочность сборов заявок.
+   Глубокая графитовая палитра, hairline-границы вместо тяжёлых теней и
+   спокойный бирюзово-изумрудный акцент. Цвет зарезервирован для смысла:
+   уровень риска, премия к облигациям, срочность сборов заявок, банкротства.
+   Без backdrop-blur на скроллящихся списках.
    --------------------------------------------------------------------------- */
 :root {
   color-scheme: dark;
 
   --background: #080d12;
-  --surface: #0e161e;
-  --surface-muted: #141f2a;
+  --surface: #0c131a;
+  --surface-muted: #111a24;
+  --surface-hover: #14202c;
   --foreground: #e8f0f7;
-  --muted-foreground: #8ea0b3;
-  --border: rgb(255 255 255 / 0.08);
+  --muted-foreground: #8fa2b6;
+  --border: rgb(255 255 255 / 0.07);
   --border-strong: rgb(255 255 255 / 0.14);
   --accent: #2fa391;
   --risk-low: #4cc79a;
@@ -26,13 +28,16 @@
   --risk-high-bg: #2c1719;
   --premium-positive: #4cc79a;
   --premium-critical: #e1797b;
-  --panel-shadow: 0 1px 0 0 rgb(255 255 255 / 0.03), 0 10px 24px -18px rgb(0 0 0 / 0.7);
+  --panel-shadow: none;
+  --popover-shadow: 0 14px 34px -12px rgb(0 0 0 / 0.85);
+  --font-mono-stack: "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
   --color-surface-muted: var(--surface-muted);
+  --color-surface-hover: var(--surface-hover);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted-foreground);
   --color-line: var(--border);
@@ -47,6 +52,8 @@
   --color-premium-positive: var(--premium-positive);
   --color-premium-critical: var(--premium-critical);
   --shadow-panel: var(--panel-shadow);
+  --shadow-popover: var(--popover-shadow);
+  --font-mono: var(--font-mono-stack);
 }
 
 html {
@@ -54,9 +61,7 @@ html {
 }
 
 body {
-  background:
-    radial-gradient(900px 420px at 50% -180px, rgb(47 163 145 / 0.07), transparent 70%),
-    var(--background);
+  background: var(--background);
   color: var(--foreground);
   font-family:
     "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Noto Sans",
@@ -130,32 +135,57 @@ body {
 
 input::placeholder {
   color: var(--muted-foreground);
-  opacity: 0.75;
+  opacity: 0.72;
 }
 
-/* Табличные числа выравниваются по правому краю и не «пляшут» при сортировке */
+/* Табличные числа выравниваются и не «пляшут» при сортировке */
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
-/*
- * Поверхность панели: тонкая граница, мягкая тень и чуть более светлая
- * подложка, чтобы блоки читались как отдельные плоскости терминала.
- */
+/* Плоская поверхность панели с hairline-границей */
 .panel {
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: var(--panel-shadow);
 }
 
 .panel-interactive {
   transition:
-    border-color 150ms ease,
-    background-color 150ms ease;
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .panel-interactive:hover {
-  border-color: color-mix(in oklab, var(--accent) 45%, var(--border));
-  background: color-mix(in oklab, var(--surface) 88%, var(--surface-muted));
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--border));
+  background: var(--surface-hover);
+}
+
+/* Горизонтальная лента KPI без «плиточного супа» */
+.kpi-strip {
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.data-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--border);
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+.data-row:last-child {
+  border-bottom: 0;
+}
+
+/* Плотная заливка заголовка таблицы без backdrop-blur */
+.sticky-thead {
+  position: sticky;
+  top: 3rem;
+  z-index: 10;
+  background: var(--surface-muted);
 }

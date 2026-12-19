@@ -1,24 +1,23 @@
 /**
  * Блок «Рыночный G-spread облигаций (MOEX)» карточки эмитента.
  *
- * Медианный G-spread торгуемых биржевых облигаций эмитента к интерполированной
- * кривой ОФЗ — рыночный барометр риска, рассчитанный на backend
- * (`issuers.moex_bond_gspread_bps`). Компонент только раскрашивает значение по
- * порогам: `< 600 б.п.` — нейтрально, `600–999` — предупреждение,
- * `≥ 1000` — стресс. Отсутствие данных (`null`) — аккуратный прочерк, не ноль.
+ * Медианный G-spread торгуемых биржевых облигаций эмитента к кривой ОФЗ.
+ * Пороги подсветки: `< 600 б.п.` — нейтрально, `600–999` — предупреждение,
+ * `≥ 1 000` — стресс.
  */
 
 import { OfzClampedBadge } from "@/components/badges";
+import { SectionHeader } from "@/components/ui";
 import type { DossierFactItem } from "@/lib/api";
 import { formatBpsValue, formatDateTime, toNumber } from "@/lib/format";
 
 type Tone = "neutral" | "warning" | "stress" | "empty";
 
-const TONE_BOX: Record<Tone, string> = {
-  neutral: "border-line bg-surface-muted/40",
-  warning: "border-risk-medium/40 bg-risk-medium-bg/40",
-  stress: "border-risk-high/40 bg-risk-high-bg/40",
-  empty: "border-dashed border-line bg-surface-muted/30",
+const TONE_BORDER: Record<Tone, string> = {
+  neutral: "border-l-line-strong",
+  warning: "border-l-risk-medium bg-risk-medium-bg/20",
+  stress: "border-l-risk-high bg-risk-high-bg/20",
+  empty: "border-l-line",
 };
 
 const TONE_VALUE: Record<Tone, string> = {
@@ -28,7 +27,6 @@ const TONE_VALUE: Record<Tone, string> = {
   empty: "text-muted",
 };
 
-/** Порог подсветки рыночного G-spread по значению в базисных пунктах. */
 export function gspreadTone(value: string | null | undefined): Tone {
   const parsed = toNumber(value);
   if (parsed === null) {
@@ -54,7 +52,6 @@ export function MoexGspreadPanel({
   bondCount: number | null | undefined;
   clamped?: boolean | null;
   updatedAt: string | null | undefined;
-  /** Наблюдаемые факты досье: выбросы спреда и низколиквидные бумаги. */
   facts?: DossierFactItem[];
 }) {
   const tone = gspreadTone(gspreadBps);
@@ -63,74 +60,72 @@ export function MoexGspreadPanel({
   const illiquid = (facts ?? []).filter((fact) => fact.code === "moex_bond_low_liquidity");
 
   return (
-    <section
-      aria-label="Рыночный G-spread облигаций (MOEX)"
-      className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold tracking-wide text-muted uppercase">
-          Рыночный G-spread облигаций (MOEX)
-        </h2>
-        <span className="text-xs text-muted">
-          {hasValue && bondCount !== null && bondCount !== undefined
-            ? `медиана по ${bondCount} торгуемым облигациям`
-            : "сопоставимых торгуемых облигаций нет"}
-        </span>
-      </div>
+    <section aria-label="Рыночный G-spread облигаций (MOEX)" className="flex flex-col gap-2">
+      <SectionHeader
+        title="Рыночный G-spread облигаций (MOEX)"
+        meta={
+          <span className="tabular">
+            {hasValue && bondCount !== null && bondCount !== undefined
+              ? `медиана по ${bondCount} торг. облигациям`
+              : "сопоставимых облигаций нет"}
+          </span>
+        }
+      />
 
-      <div className={`flex flex-wrap items-end justify-between gap-3 rounded-md border p-3 ${TONE_BOX[tone]}`}>
-        <div className="flex flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted">G-spread к кривой ОФЗ</span>
-            <OfzClampedBadge clamped={clamped} />
+      <div className="panel overflow-hidden">
+        <div
+          className={`flex flex-wrap items-end justify-between gap-3 border-l-2 px-3.5 py-3 ${TONE_BORDER[tone]}`}
+        >
+          <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] uppercase tracking-wide text-muted">
+                G-spread к кривой ОФЗ
+              </span>
+              <OfzClampedBadge clamped={clamped} />
+            </div>
+            <span
+              className={`tabular text-2xl font-semibold leading-tight ${TONE_VALUE[tone]}`}
+              title={
+                hasValue
+                  ? "Медианный G-spread торгуемых биржевых облигаций эмитента к ОФЗ"
+                  : "У эмитента нет торгуемых облигаций на Мосбирже для расчёта спреда"
+              }
+            >
+              {formatBpsValue(gspreadBps)}
+            </span>
           </div>
-          <span className={`tabular text-2xl font-semibold ${TONE_VALUE[tone]}`}>
-            {formatBpsValue(gspreadBps)}
-          </span>
+          <div className="flex flex-col items-end gap-0.5 text-[11px] text-muted">
+            <span className="tabular">обновлено {formatDateTime(updatedAt)}</span>
+            <span>пороги: 600 / 1 000 б.п.</span>
+          </div>
         </div>
-        <div className="flex flex-col items-end gap-0.5 text-xs text-muted">
-          <span>обновлено {formatDateTime(updatedAt)}</span>
-          <span>порог: 600 / 1000 б.п.</span>
-        </div>
+
+        {outliers.length > 0 || illiquid.length > 0 ? (
+          <ul className="flex flex-col gap-1 border-t border-line px-3.5 py-2.5 text-[11px]">
+            {outliers.map((fact) => (
+              <li key={`out-${fact.code}-${fact.detail}`} className="flex gap-1.5 text-risk-medium">
+                <span aria-hidden="true">▲</span>
+                <span>
+                  <span className="font-medium">выброс спреда:</span> {fact.detail}
+                </span>
+              </li>
+            ))}
+            {illiquid.map((fact) => (
+              <li key={`ill-${fact.code}-${fact.detail}`} className="flex gap-1.5 text-muted">
+                <span aria-hidden="true">·</span>
+                <span>
+                  <span className="font-medium">малоликвидная бумага:</span> {fact.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        <p className="border-t border-line bg-surface-muted/25 px-3.5 py-2 text-[11px] text-muted">
+          Медианный спред биржевых облигаций эмитента к ОФЗ: до 600 б.п. — нейтрально, 600–999 б.п. —
+          предупреждение, от 1 000 б.п. — стресс.
+        </p>
       </div>
-
-      {facts !== undefined && (outliers.length > 0 || illiquid.length > 0) ? (
-        <div className="flex flex-col gap-1 rounded-md border border-dashed border-line bg-surface-muted/30 p-2.5 text-[11px]">
-          <span className="font-semibold tracking-wide text-muted uppercase">
-            Из чего сложилась медиана
-          </span>
-          {outliers.length > 0 ? (
-            <ul className="flex flex-col gap-0.5">
-              {outliers.map((fact) => (
-                <li key={`${fact.code}-${fact.detail}`} className="flex gap-1.5 text-risk-medium">
-                  <span aria-hidden="true">▲</span>
-                  <span>
-                    <span className="font-medium">выброс спреда:</span> {fact.detail}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {illiquid.length > 0 ? (
-            <ul className="flex flex-col gap-0.5">
-              {illiquid.map((fact) => (
-                <li key={`${fact.code}-${fact.detail}`} className="flex gap-1.5 text-muted">
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    <span className="font-medium">малоликвидная бумага:</span> {fact.detail}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-
-      <p className="text-xs text-muted">
-        Медианный спред биржевых облигаций эмитента к ОФЗ. {"<"} 600 б.п. — нейтрально,
-        600–999 б.п. — предупреждение, ≥ 1000 б.п. — стресс. Значение и состав медианы
-        считаются на backend; UI только подсвечивает порог и объясняет выбросы.
-      </p>
     </section>
   );
 }

@@ -220,15 +220,14 @@ describe("UpcomingRadar: лента скорых размещений", () => {
 
     // Риск-контекст из БД.
     expect(screen.getByText("AAA(RU)")).toBeInTheDocument();
-    expect(screen.getByText(/G-spread \+120 б\.п\./)).toBeInTheDocument();
-    expect(screen.getByText("Есть аудит")).toBeInTheDocument();
+    expect(screen.getByText(/\+120 б\.п\./)).toBeInTheDocument();
+    expect(screen.getByTitle("По эмитенту есть сохранённый ИИ-аудит отчётности")).toBeInTheDocument();
     expect(screen.getByTitle("Уровень риска: низкий")).toBeInTheDocument();
-    expect(screen.getByText("балл 0")).toBeInTheDocument();
 
-    // Параметры: ставка текстом, ставка из анонса и честная подпись без PDF.
+    // Параметры: ставка текстом, ставка из анонса и честный прочерк без PDF.
     expect(screen.getByText("КС + 3%")).toBeInTheDocument();
     expect(screen.getByText("19,50%")).toBeInTheDocument();
-    expect(screen.getByText("Условия до выхода PDF")).toBeInTheDocument();
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
 
     // Ссылки на эмитента, выпуск и источники.
     expect(screen.getByRole("link", { name: "ПАО Сбербанк" })).toHaveAttribute(
@@ -239,35 +238,31 @@ describe("UpcomingRadar: лента скорых размещений", () => {
       "href",
       "/issues/403",
     );
-    expect(screen.getByRole("link", { name: /Каталог Сбер/i })).toHaveAttribute(
+    expect(screen.getAllByRole("link", { name: /ОИС/i })[0]).toHaveAttribute(
       "href",
       "https://sber.example/issues/1",
     );
-    expect(screen.getByRole("link", { name: "tg:cfa_rf" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /^Анонс/i })).toHaveAttribute(
       "href",
       "https://t.me/cfa_rf/1234",
     );
-    expect(screen.getByRole("link", { name: /Источник tg:cfa_rf/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Эмитент/i })).toHaveAttribute(
       "href",
-      "https://t.me/cfa_rf/99",
+      "/issuers/7710140679",
     );
-    expect(screen.getAllByRole("link", { name: "Досье эмитента →" })).toHaveLength(2);
   });
 
   it("показывает счётчики стадий и раскрывает статус источников с ошибкой", () => {
     renderRadar();
 
-    const counters = screen.getByRole("group", { name: "Счётчики по стадиям" });
-    expect(within(counters).getByRole("button", { name: "Идёт сбор 1" })).toBeInTheDocument();
-    expect(within(counters).getByRole("button", { name: "Скоро старт 1" })).toBeInTheDocument();
-    expect(within(counters).getByRole("button", { name: "Ранние анонсы 1" })).toBeInTheDocument();
+    const counters = screen.getByRole("group", { name: "Стадия размещения" });
+    expect(within(counters).getByRole("button", { name: /Идёт сбор\s*1/ })).toBeInTheDocument();
+    expect(within(counters).getByRole("button", { name: /Скоро старт\s*1/ })).toBeInTheDocument();
+    expect(within(counters).getByRole("button", { name: /Ранние анонсы\s*1/ })).toBeInTheDocument();
 
-    // Backend отдаёт статус прогона `success` — он тоже считается доступностью.
-    const sourcesButton = screen.getByRole("button", {
-      name: /Источники анонсов: 1 из 2 доступны/,
-    });
-    expect(screen.getByText(/Не отвечают: rss:cbr\.ru\/RssNews/)).toBeInTheDocument();
-    fireEvent.click(sourcesButton);
+    // Компактный поповер источников (<details>).
+    const summary = screen.getByText(/Источники:/i);
+    fireEvent.click(summary);
     expect(screen.getByText("HTTP 503")).toBeInTheDocument();
     expect(screen.getByText("доступен")).toBeInTheDocument();
     expect(screen.getByText("ошибка")).toBeInTheDocument();
@@ -277,7 +272,7 @@ describe("UpcomingRadar: лента скорых размещений", () => {
     renderRadar();
 
     const stageGroup = screen.getByRole("group", { name: "Стадия размещения" });
-    fireEvent.click(within(stageGroup).getByRole("button", { name: "Идёт сбор" }));
+    fireEvent.click(within(stageGroup).getByRole("button", { name: /Идёт сбор/ }));
     await waitFor(() => {
       expect(allCalls().some((query) => query.stage === "open_book")).toBe(true);
     });
@@ -290,14 +285,14 @@ describe("UpcomingRadar: лента скорых размещений", () => {
       ).toBe(true);
     });
 
-    fireEvent.click(screen.getByLabelText("Доступно неквалам"));
+    fireEvent.click(screen.getByLabelText("Неквалам"));
     await waitFor(() => {
       expect(
         allCalls().some((query) => query.onlyNonQual === true && query.sourceKind === "telegram"),
       ).toBe(true);
     });
 
-    fireEvent.change(screen.getByLabelText("Поиск"), { target: { value: "сбер" } });
+    fireEvent.change(screen.getByLabelText("Поиск по радару"), { target: { value: "сбер" } });
     await waitFor(() => {
       expect(
         allCalls().some(
@@ -372,7 +367,7 @@ describe("UpcomingRadar: лента скорых размещений", () => {
     // Короткий бейдж новой площадки Газпромбанка (и в карточке, и в фильтре ОИС).
     expect(screen.getAllByText("ГПБ").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole("option", { name: "ГПБ" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Источник web:cbonds/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Источник|Cbonds|Веб/i })).toHaveAttribute(
       "href",
       "https://cbonds.ru/event/1",
     );
@@ -389,7 +384,7 @@ describe("UpcomingRadar: лента скорых размещений", () => {
 
     await waitFor(() => expect(syncUpcoming).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Радар обновлён: анонсов 1, новых 1, обновлено 0, проверено публикаций 5",
+      "Радар обновлён: анонсов 1, новых 1, обновлено 0, проверено 5",
     );
     await waitFor(() => {
       expect(vi.mocked(fetchUpcoming).mock.calls.length).toBeGreaterThan(callsBefore);
@@ -405,7 +400,7 @@ describe("UpcomingRadar: лента скорых размещений", () => {
     fireEvent.click(screen.getByRole("button", { name: "Обновить радар" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/сбор анонсов отключён настройками радара/i);
+    expect(alert).toHaveTextContent(/временно отключён настройками сервера/i);
     expect(alert).not.toHaveTextContent(/завершился с кодом/);
   });
 });

@@ -24,11 +24,11 @@ export function isNavActive(pathname: string | null, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** Единый стиль пункта навигации: активный — приподнятая плашка, иначе спокойный текст. */
+/** Единый компактный стиль пункта навигации для шапки высотой 48px. */
 export function navLinkClass(active: boolean): string {
-  return `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm transition-colors ${
+  return `flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-[13px] leading-5 transition-colors ${
     active
-      ? "bg-surface-muted font-medium text-foreground ring-1 ring-inset ring-line"
+      ? "bg-surface-muted font-medium text-foreground ring-1 ring-inset ring-line-strong"
       : "text-muted hover:bg-surface-muted/70 hover:text-foreground"
   }`;
 }

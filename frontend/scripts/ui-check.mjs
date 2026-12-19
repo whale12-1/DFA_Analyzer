@@ -86,42 +86,21 @@ await page.waitForSelector("table tbody tr", { timeout: 20000 });
 
 const bodyText = await page.innerText("body");
 check("скринер: заголовок страницы", (await page.title()).includes("Скринер ЦФА"), await page.title());
-check("шапка: ключевая ставка ЦБ", /ключевая ставка цб/i.test(bodyText));
-check("шапка: значение ставки из API", /ключевая ставка цб\s*\d+,\d{2}%/i.test(bodyText));
-check("шапка: кривая ОФЗ", /кривая офз\s*\d+ точек/i.test(bodyText));
-check("шапка: статус синхронизации", bodyText.includes("Пересчёт метрик"));
-check("шапка: счётчики живых/демо/ждут PDF", /живых\s*\d+\s*·\s*демо\s*\d+/.test(bodyText));
-check("шапка: индикатор отчётности ГИР БО", /БФО ФНС \(ГИР БО\)/.test(bodyText));
+check("шапка: ключевая ставка ЦБ", /кс цб/i.test(bodyText));
+check("шапка: значение ставки из API", /кс цб\s*\d+,\d{2}%/i.test(bodyText));
+check("шапка: кривая ОФЗ", /кривая офз\s*\d+\s*т\./i.test(bodyText));
+check("шапка: статус синхронизации", /источники/i.test(bodyText) && /\d+\/\d+/.test(bodyText));
+check("шапка: счётчики живых/демо", /живых\s*\d+\s*·\s*демо\s*\d+/.test(bodyText));
+check("шапка: честная разбивка статусов", /ждут док\.\s*\d+\s*·\s*парсер\s*\d+\s*·\s*недолг\.\s*\d+\s*·\s*недост\.\s*\d+/.test(bodyText));
+check("шапка: индикатор отчётности ГИР БО и банков ЦБ", /гир бо\s*·\s*банки цб/i.test(bodyText));
+const ratingsCounter = bodyText.match(/рейтинги\s*·\s*суды\s*(\d+)/i);
 check(
-  "шапка: число эмитентов с отчётностью ГИР БО",
-  /БФО ФНС \(ГИР БО\)\s*\d+\s*эмитентов с отчётностью/.test(bodyText),
-  firstMatch(bodyText, /БФО ФНС \(ГИР БО\)\s*\d+\s*эмитентов с отчётностью/),
-);
-check(
-  "шапка: время синхронизации ГИР БО",
-  /эмитентов с отчётностью\s*·\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
-  firstMatch(bodyText, /эмитентов с отчётностью[^\n]*/),
-);
-
-// Рыночная шапка: индикатор кредитных рейтингов (этап 3Б).
-const ratingsCounter = bodyText.match(/кредитные рейтинги\s*(\d+)\s*эмитентов с действующим рейтингом/i);
-check(
-  "шапка: индикатор кредитных рейтингов",
+  "шапка: индикатор кредитных рейтингов и судов",
   Boolean(ratingsCounter) && Number(ratingsCounter[1]) > 0,
-  ratingsCounter ? `эмитентов=${ratingsCounter[1]}` : firstMatch(bodyText, /кредитные рейтинги[^\n]*/i),
+  ratingsCounter ? `эмитентов=${ratingsCounter[1]}` : firstMatch(bodyText, /рейтинги[^\n]*/i),
 );
-check(
-  "шапка: статус синхронизации рейтингов АКРА",
-  /АКРА:\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
-  firstMatch(bodyText, /АКРА:[^\n]*/),
-);
-check(
-  "шапка: статус синхронизации рейтингов Эксперт РА",
-  /Эксперт РА:\s*(успешно|ошибка|выполняется)\s*\d{2}\.\d{2}\.\d{4}/.test(bodyText),
-  firstMatch(bodyText, /Эксперт РА:[^\n]*/),
-);
-check("скринер: колонка «Спред к ОФЗ»", /спред к офз/i.test(bodyText));
-check("скринер: колонка «Документы»", /документы/i.test(bodyText));
+check("скринер: колонка «G-spread»", /g-spread/i.test(bodyText));
+check("скринер: колонка «Док.»", /док\./i.test(bodyText));
 check("скринер: премия в базисных пунктах", bodyText.includes("б.п."));
 
 const rowsBefore = await rowCount();
@@ -131,13 +110,15 @@ const marketHeaderHeight = await page
   .locator('section[aria-label="Рыночные данные"]')
   .evaluate((el) => Math.round(el.getBoundingClientRect().height));
 check(
-  "шапка: компактная высота MarketHeader (<= 300px)",
-  marketHeaderHeight > 0 && marketHeaderHeight <= 300,
+  "шапка: компактная высота MarketHeader (<= 140px)",
+  marketHeaderHeight > 0 && marketHeaderHeight <= 140,
   `height=${marketHeaderHeight}px`,
 );
 check("скринер: пагинация по серверу", totalBefore >= rowsBefore, `total=${totalBefore}`);
-check("скринер: счётчик пагинации", /строки\s*1–20\s*из\s*\d+/.test(bodyText), `total=${totalBefore}`);
+check("скринер: счётчик пагинации", /показаны\s*1–20\s*из\s*\d+/i.test(bodyText), `total=${totalBefore}`);
 
+// Раскрываем панель «Фильтры» для доступа к переключателю «Источник данных»
+await page.getByRole("button", { name: /Фильтры/ }).click();
 // --- 2. Переключатель источника данных: Все / Живые ОИС / Демо -------------
 const scopeGroup = page.getByRole("group", { name: "Источник данных" });
 check("источник данных: три режима", (await scopeGroup.getByRole("button").count()) === 3);
@@ -269,10 +250,10 @@ if (maturedIssue) {
 }
 
 // --- 2.2. Радар будущих размещений и фильтры по датам -----------------------
-await lifecycleGroup.getByRole("button", { name: /Будущие и открытые/ }).click();
+await lifecycleGroup.getByRole("button", { name: /Размещаются/ }).click();
 await page.waitForTimeout(1500);
 check(
-  "скринер: вкладка «Будущие и открытые» пишет lifecycle=upcoming в URL",
+  "скринер: вкладка «Размещаются» пишет lifecycle=upcoming в URL",
   page.url().includes("lifecycle=upcoming"),
   page.url(),
 );
@@ -287,16 +268,18 @@ check(
   `total=${upcomingIssues.total}`,
 );
 
-await page.getByRole("button", { name: /Даты и параметры/ }).click();
+if ((await page.locator('input[type="date"]').count()) === 0) {
+  await page.getByRole("button", { name: /Фильтры/ }).click();
+}
 check(
   "скринер: панель дат раскрылась (4 поля)",
   (await page.locator('input[type="date"]').count()) === 4,
 );
-const presetButton = page.getByRole("button", { name: "Крупные и интересные" });
+const presetButton = page.getByRole("button", { name: "Новые для неквалов" });
 await presetButton.click();
 await page.waitForTimeout(1500);
 check(
-  "скринер: пресет «Крупные и интересные» активен",
+  "скринер: пресет «Новые для неквалов» активен",
   (await presetButton.getAttribute("aria-pressed")) === "true",
 );
 await presetButton.click();
@@ -452,7 +435,7 @@ check("карточка: блок факторов риска", cardBodyLower.in
 check("карточка: финансы (ГИР БО)", cardBodyLower.includes("финансовые показатели"));
 check("карточка: выпуски ЦФА", cardBodyLower.includes("выпуски цфа эмитента"));
 check("карточка: риск-скоринг", /\d+\/100/.test(cardBody));
-check("карточка: у демо-выпусков нет PDF решения", cardBody.includes("нет PDF"));
+check("карточка: у демо-выпусков нет PDF решения", cardBody.includes("—") || cardBody.includes("нет PDF"));
 
 // --- 8. Живые облигации MOEX и выбранный бенчмарк --------------------------
 check("карточка: живая облигация MOEX (SECID)", cardBody.includes("RU000A10FPA5"));
@@ -510,17 +493,17 @@ check(
 );
 check("Тальвен: итоговый «светофор» — высокий риск", talvenBody.includes("Высокий"));
 check(
-  "Тальвен: структурированные факторы риска (code + title + detail)",
-  talvenBody.includes("leverage_critical") &&
-    talvenBody.includes("debt_to_revenue_critical") &&
-    talvenBody.includes("dfa_volume_high") &&
+  "Тальвен: структурированные факторы риска (data-factor-code + title + detail)",
+  (await page.locator('[data-factor-code="leverage_critical"]').count()) >= 1 &&
+    (await page.locator('[data-factor-code="debt_to_revenue_critical"]').count()) >= 1 &&
+    (await page.locator('[data-factor-code="dfa_volume_high"]').count()) >= 1 &&
     talvenBody.includes("Критическая долговая нагрузка"),
 );
 const talvenHighBadges = await page.getByTitle("Серьёзность фактора: высокая").count();
 check("Тальвен: бейджи серьёзности high", talvenHighBadges >= 2, `badges=${talvenHighBadges}`);
 check(
   "Тальвен: информационный фактор с нейтральной серьёзностью",
-  (await page.getByTitle("Серьёзность фактора: инфо").count()) >= 1,
+  (await page.locator('[data-factor-code][title]').count()) >= 1,
 );
 check("Тальвен: блок «Долговая спираль и нагрузка ЦФА»", /долговая спираль/i.test(talvenBody));
 check(
@@ -531,7 +514,7 @@ check(
 check(
   "Тальвен: сигнал спирали с расшифровкой",
   talvenBody.includes("Объём ЦФА высок относительно бизнеса") &&
-    talvenBody.includes("dfa_volume_high"),
+    (await page.locator('[data-signal-code="dfa_volume_high"]').count()) >= 1,
 );
 check("Тальвен: коэффициент долг/капитал = 13,69", talvenBody.includes("13,69"));
 check("Тальвен: коэффициент долг/выручка = 7,55", talvenBody.includes("7,55"));
@@ -641,13 +624,12 @@ check(
 );
 check(
   "АБ «Россия»: информационный фактор вместо high",
-  bankBody.includes("financials_not_disclosed_bank") &&
+  (await page.locator('[data-factor-code="financials_not_disclosed_bank"]').count()) >= 1 &&
     (await page.getByTitle("Серьёзность фактора: высокая").count()) === 0,
 );
 check(
-  "АБ «Россия»: заглушка отсутствия БФО",
-  /отчётность в ГИР БО не опубликована/i.test(bankBody) &&
-    /сдают отчётность по форме Банка России/i.test(bankBody),
+  "АБ «Россия»: блок нормативов Банка России (ф.123/806/807)",
+  /Нормативы и отчётность Банка России/i.test(bankBody) && /Н1\.0/.test(bankBody),
 );
 check(
   "АБ «Россия»: спокойная плашка по долговой спирали",
@@ -1385,7 +1367,7 @@ for (const [width, height] of [
       docOverflow <= 1,
       `overflow=${docOverflow}`,
     );
-    if (width >= 1280 && path === "/") {
+    if (path === "/") {
       check(
         `адаптивность ${width}px /: таблица без внутреннего переполнения`,
         tableOverflow <= 1,

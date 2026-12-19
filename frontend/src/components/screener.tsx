@@ -2,8 +2,10 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type OnChangeFn, type SortingState } from "@tanstack/react-table";
-import { useDeferredValue, useMemo, useState } from "react";
+import Link from "next/link";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { IssuesTable } from "@/components/issues-table";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui";
 import {
   SCREENER_PAGE_SIZE,
   fetchIssues,
@@ -17,159 +19,376 @@ import {
   type SortField,
   type SortOrder,
 } from "@/lib/api";
-import { COUPON_TYPE_LABELS, RISK_LEVEL_LABELS, oisShortLabel } from "@/lib/format";
+import { COUPON_TYPE_LABELS, RISK_LEVEL_LABELS, oisShortLabel, pluralizeRu } from "@/lib/format";
 
 const selectClass =
-  "h-9 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent";
+  "h-8 rounded-md border border-line bg-background px-2 text-xs text-foreground outline-none transition-colors focus:border-accent";
 
 const dateInputClass =
-  "h-9 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent";
+  "h-8 w-full rounded-md border border-line bg-background px-2 text-xs text-foreground outline-none transition-colors focus:border-accent";
 
 /** Размер страницы: сортировка и пагинация выполняются на сервере. */
 const PAGE_SIZE = SCREENER_PAGE_SIZE;
 
-/** Переключатель источника данных: всё / живые ОИС / демо-seed. */
-const DATA_SCOPE_OPTIONS: { value: DataScope; label: string; hint: string }[] = [
-  { value: "all", label: "Все", hint: "Живые выпуски ОИС и демонстрационные данные" },
-  { value: "live", label: "Живые ОИС", hint: "Только выпуски из живых коннекторов ОИС" },
-  { value: "demo", label: "Демо", hint: "Только демонстрационные данные seed" },
-];
+const intFormatter = new Intl.NumberFormat("ru-RU");
 
-/**
- * Сегментированный переключатель жизненного цикла. `upcoming` — это «радар»
- * будущих и открытых размещений (счётчик подтягивается отдельным запросом).
- */
-const LIFECYCLE_OPTIONS: { value: Lifecycle; label: string; hint: string }[] = [
-  {
-    value: "upcoming",
-    label: "Будущие и открытые",
-    hint: "Радар: выпуски, которые ещё размещаются или откроются",
-  },
-  { value: "active", label: "Действующие", hint: "Размещены и ещё не погашены" },
-  { value: "matured", label: "Погашенные", hint: "Срок погашения уже прошёл" },
-  { value: "all", label: "Все", hint: "Без отсечения по жизненному циклу" },
+function formatCount(value: number): string {
+  return intFormatter.format(value);
+}
+
+/** Переключатель источника данных: всё / живые ОИС / демо-данные. */
+const DATA_SCOPE_OPTIONS: readonly SegmentedOption<DataScope>[] = [
+  { value: "all", label: "Все", title: "Живые выпуски ОИС и демонстрационные данные" },
+  { value: "live", label: "Живые ОИС", title: "Только выпуски из живых коннекторов ОИС" },
+  { value: "demo", label: "Демо", title: "Только демонстрационные данные" },
 ];
 
 /** Соответствие колонок таблицы полям сортировки API. */
 const SORT_FIELD_BY_COLUMN: Record<string, SortField> = {
+  issuer_name: "issuer_name",
+  title: "title",
   yield_net_percent: "net_xirr_13",
   spread_to_benchmark_bps: "spread_to_moex_bps",
   spread_to_ofz_bps: "spread_to_ofz_bps",
   placement_date: "placement_date",
   maturity_date: "maturity_date",
+  risk_level: "risk_level",
 };
+
+const COLUMN_BY_SORT_FIELD: Record<SortField, string> = {
+  issuer_name: "issuer_name",
+  title: "title",
+  gross_xirr: "yield_net_percent",
+  net_xirr_13: "yield_net_percent",
+  spread_to_moex_bps: "spread_to_benchmark_bps",
+  spread_to_ofz_bps: "spread_to_ofz_bps",
+  placement_date: "placement_date",
+  maturity_date: "maturity_date",
+  risk_level: "risk_level",
+};
+
+const LIFECYCLES: readonly Lifecycle[] = ["upcoming", "active", "matured", "all"];
+const DATA_SCOPES: readonly DataScope[] = ["all", "live", "demo"];
+const COUPON_TYPES: readonly CouponType[] = ["fixed", "floater", "discount"];
+const RISK_LEVELS: readonly RiskLevel[] = ["low", "medium", "high"];
+const SORT_FIELDS: readonly SortField[] = [
+  "gross_xirr",
+  "net_xirr_13",
+  "spread_to_ofz_bps",
+  "spread_to_moex_bps",
+  "placement_date",
+  "maturity_date",
+  "risk_level",
+  "issuer_name",
+  "title",
+];
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const DEFAULT_SORTING: SortingState = [{ id: "yield_net_percent", desc: true }];
 
+export interface ScreenerInitialState {
+  lifecycle: Lifecycle;
+  dataScope: DataScope;
+  search: string;
+  oisName: string;
+  couponType: CouponType | "";
+  riskLevel: RiskLevel | "";
+  availableToNonQualified: boolean;
+  placementFrom: string;
+  placementTo: string;
+  maturityFrom: string;
+  maturityTo: string;
+  sortBy: SortField;
+  sortDir: SortOrder;
+  offset: number;
+}
+
+function parseClientState(searchString: string): ScreenerInitialState {
+  const params = new URLSearchParams(searchString);
+  const rawLifecycle = params.get("lifecycle");
+  const lifecycle: Lifecycle = LIFECYCLES.includes(rawLifecycle as Lifecycle)
+    ? (rawLifecycle as Lifecycle)
+    : params.get("only_active") === "false"
+      ? "all"
+      : "active";
+
+  const rawScope = params.get("data_scope");
+  const dataScope: DataScope = DATA_SCOPES.includes(rawScope as DataScope)
+    ? (rawScope as DataScope)
+    : "all";
+
+  const rawCoupon = params.get("coupon_type");
+  const couponType: CouponType | "" = COUPON_TYPES.includes(rawCoupon as CouponType)
+    ? (rawCoupon as CouponType)
+    : "";
+
+  const rawRisk = params.get("risk_level");
+  const riskLevel: RiskLevel | "" = RISK_LEVELS.includes(rawRisk as RiskLevel)
+    ? (rawRisk as RiskLevel)
+    : "";
+
+  const nonQualParam = params.get("non_qual") ?? params.get("available_to_non_qualified");
+  const availableToNonQualified = nonQualParam === "true" || nonQualParam === "1";
+
+  const rawSortBy = params.get("sort_by");
+  const sortBy: SortField = SORT_FIELDS.includes(rawSortBy as SortField)
+    ? (rawSortBy as SortField)
+    : "net_xirr_13";
+
+  const sortDir: SortOrder = params.get("sort_dir") === "asc" ? "asc" : "desc";
+
+  const rawOffset = Number(params.get("offset") ?? "0");
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+
+  const pickDate = (key: string): string => {
+    const val = params.get(key) ?? "";
+    return ISO_DATE_RE.test(val) ? val : "";
+  };
+
+  return {
+    lifecycle,
+    dataScope,
+    search: params.get("search") ?? "",
+    oisName: params.get("ois_name") ?? "",
+    couponType,
+    riskLevel,
+    availableToNonQualified,
+    placementFrom: pickDate("placement_from"),
+    placementTo: pickDate("placement_to"),
+    maturityFrom: pickDate("maturity_from"),
+    maturityTo: pickDate("maturity_to"),
+    sortBy,
+    sortDir,
+    offset,
+  };
+}
+
+function buildUrlSearch(state: ScreenerInitialState): string {
+  const params = new URLSearchParams();
+  if (state.lifecycle !== "active") {
+    params.set("lifecycle", state.lifecycle);
+  }
+  if (state.dataScope !== "all") {
+    params.set("data_scope", state.dataScope);
+  }
+  const trimmedSearch = state.search.trim();
+  if (trimmedSearch) {
+    params.set("search", trimmedSearch);
+  }
+  if (state.oisName) {
+    params.set("ois_name", state.oisName);
+  }
+  if (state.couponType) {
+    params.set("coupon_type", state.couponType);
+  }
+  if (state.riskLevel) {
+    params.set("risk_level", state.riskLevel);
+  }
+  if (state.availableToNonQualified) {
+    params.set("non_qual", "true");
+  }
+  if (state.placementFrom) {
+    params.set("placement_from", state.placementFrom);
+  }
+  if (state.placementTo) {
+    params.set("placement_to", state.placementTo);
+  }
+  if (state.maturityFrom) {
+    params.set("maturity_from", state.maturityFrom);
+  }
+  if (state.maturityTo) {
+    params.set("maturity_to", state.maturityTo);
+  }
+  if (state.sortBy !== "net_xirr_13") {
+    params.set("sort_by", state.sortBy);
+  }
+  if (state.sortDir !== "desc") {
+    params.set("sort_dir", state.sortDir);
+  }
+  if (state.offset > 0) {
+    params.set("offset", String(state.offset));
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+function sortingFromApi(sortBy: SortField, sortDir: SortOrder): SortingState {
+  return [{ id: COLUMN_BY_SORT_FIELD[sortBy] ?? "yield_net_percent", desc: sortDir === "desc" }];
+}
+
+function isSameState(a: ScreenerInitialState, b: ScreenerInitialState): boolean {
+  return (
+    a.lifecycle === b.lifecycle &&
+    a.dataScope === b.dataScope &&
+    a.search.trim() === b.search.trim() &&
+    a.oisName === b.oisName &&
+    a.couponType === b.couponType &&
+    a.riskLevel === b.riskLevel &&
+    a.availableToNonQualified === b.availableToNonQualified &&
+    a.placementFrom === b.placementFrom &&
+    a.placementTo === b.placementTo &&
+    a.maturityFrom === b.maturityFrom &&
+    a.maturityTo === b.maturityTo &&
+    a.sortBy === b.sortBy &&
+    a.sortDir === b.sortDir &&
+    a.offset === b.offset
+  );
+}
+
 /**
- * Скринер ЦФА: фильтры, сортировка и пагинация — серверные (TanStack Query).
- * Финансовые величины приходят из API готовыми и не пересчитываются.
- *
- * Даты размещения/погашения и жизненный цикл уходят в API как `placement_from`,
- * `placement_to`, `maturity_from`, `maturity_to`, `lifecycle`. `only_active`
- * больше не используется: его роль выполняет переключатель «Действующие».
+ * Скринер ЦФА: единая плоская командная панель, полная синхронизация всех
+ * фильтров с URL (возврат «Назад» из карточки выпуска/эмитента сохраняет
+ * состояние) и серверные сортировка/пагинация.
  */
 export function Screener({
   initialData,
   filters,
   initialLifecycle = "active",
+  initialState,
 }: {
   initialData: IssueListResponse;
   filters: IssueFiltersResponse;
   /** Начальный жизненный цикл из URL `?lifecycle=` (по умолчанию «Действующие»). */
   initialLifecycle?: Lifecycle;
+  /** Полный снимок фильтров из SSR `searchParams` (для Reload и Browser Back). */
+  initialState?: ScreenerInitialState;
 }) {
-  const [oisName, setOisName] = useState("");
-  const [couponType, setCouponType] = useState<CouponType | "">("");
-  const [riskLevel, setRiskLevel] = useState<RiskLevel | "">("");
-  const [search, setSearch] = useState("");
-  const [dataScope, setDataScope] = useState<DataScope>("all");
-  const [availableToNonQualified, setAvailableToNonQualified] = useState(false);
-  const [lifecycle, setLifecycle] = useState<Lifecycle>(initialLifecycle);
-  const [placementFrom, setPlacementFrom] = useState("");
-  const [placementTo, setPlacementTo] = useState("");
-  const [maturityFrom, setMaturityFrom] = useState("");
-  const [maturityTo, setMaturityTo] = useState("");
-  const [datesOpen, setDatesOpen] = useState(false);
-  const [presetActive, setPresetActive] = useState(false);
-  const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORTING);
-  const [offset, setOffset] = useState(0);
+  const ssrSnapshot = useMemo<ScreenerInitialState>(
+    () =>
+      initialState ?? {
+        lifecycle: initialLifecycle,
+        dataScope: "all",
+        search: "",
+        oisName: "",
+        couponType: "",
+        riskLevel: "",
+        availableToNonQualified: false,
+        placementFrom: "",
+        placementTo: "",
+        maturityFrom: "",
+        maturityTo: "",
+        sortBy: "net_xirr_13",
+        sortDir: "desc",
+        offset: 0,
+      },
+    [initialLifecycle, initialState],
+  );
+
+  const [oisName, setOisName] = useState(ssrSnapshot.oisName);
+  const [couponType, setCouponType] = useState<CouponType | "">(ssrSnapshot.couponType);
+  const [riskLevel, setRiskLevel] = useState<RiskLevel | "">(ssrSnapshot.riskLevel);
+  const [search, setSearch] = useState(ssrSnapshot.search);
+  const [dataScope, setDataScope] = useState<DataScope>(ssrSnapshot.dataScope);
+  const [availableToNonQualified, setAvailableToNonQualified] = useState(
+    ssrSnapshot.availableToNonQualified,
+  );
+  const [lifecycle, setLifecycle] = useState<Lifecycle>(ssrSnapshot.lifecycle);
+  const [placementFrom, setPlacementFrom] = useState(ssrSnapshot.placementFrom);
+  const [placementTo, setPlacementTo] = useState(ssrSnapshot.placementTo);
+  const [maturityFrom, setMaturityFrom] = useState(ssrSnapshot.maturityFrom);
+  const [maturityTo, setMaturityTo] = useState(ssrSnapshot.maturityTo);
+  const [sorting, setSorting] = useState<SortingState>(() =>
+    sortingFromApi(ssrSnapshot.sortBy, ssrSnapshot.sortDir),
+  );
+  const [offset, setOffset] = useState(ssrSnapshot.offset);
+
+  const hasInitialSecondary =
+    ssrSnapshot.dataScope !== "all" ||
+    Boolean(ssrSnapshot.placementFrom) ||
+    Boolean(ssrSnapshot.placementTo) ||
+    Boolean(ssrSnapshot.maturityFrom) ||
+    Boolean(ssrSnapshot.maturityTo);
+  const [filtersOpen, setFiltersOpen] = useState(hasInitialSecondary);
+  const [presetActive, setPresetActive] = useState(
+    ssrSnapshot.lifecycle === "upcoming" &&
+      ssrSnapshot.availableToNonQualified &&
+      ssrSnapshot.sortBy === "placement_date" &&
+      ssrSnapshot.sortDir === "desc",
+  );
 
   const deferredSearch = useDeferredValue(search);
-
-  /** «Мягкое» обновление адреса без перезапроса SSR (жизненный цикл в URL). */
-  const syncLifecycleUrl = (value: Lifecycle) => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.delete("only_active");
-    if (value === "active") {
-      url.searchParams.delete("lifecycle");
-    } else {
-      url.searchParams.set("lifecycle", value);
-    }
-    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-  };
-
-  // Любое изменение фильтра возвращает на первую страницу.
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
-    setOffset(0);
-  };
-  const handleDataScopeChange = (value: DataScope) => {
-    setDataScope(value);
-    setOffset(0);
-  };
-  const handleOisChange = (value: string) => {
-    setOisName(value);
-    setOffset(0);
-  };
-  const handleCouponTypeChange = (value: CouponType | "") => {
-    setCouponType(value);
-    setOffset(0);
-  };
-  const handleRiskLevelChange = (value: RiskLevel | "") => {
-    setRiskLevel(value);
-    setOffset(0);
-  };
-  const handleNonQualifiedChange = (value: boolean) => {
-    setAvailableToNonQualified(value);
-    setOffset(0);
-  };
-  const handleLifecycleChange = (value: Lifecycle) => {
-    setLifecycle(value);
-    setPresetActive(false);
-    setOffset(0);
-    syncLifecycleUrl(value);
-  };
-
-  /**
-   * Пресет «Крупные и интересные»: будущие/открытые размещения, доступные
-   * неквалифицированным инвесторам, свежие сверху. Повторный клик снимает пресет.
-   * Отдельного фильтра по объёму в API нет — пресет честно опирается на доступность
-   * и дату размещения, а не подменяет её выдуманным порогом.
-   */
-  const applyPreset = () => {
-    if (presetActive) {
-      setPresetActive(false);
-      setLifecycle("active");
-      setAvailableToNonQualified(false);
-      setSorting(DEFAULT_SORTING);
-      setOffset(0);
-      syncLifecycleUrl("active");
-      return;
-    }
-    setPresetActive(true);
-    setLifecycle("upcoming");
-    setAvailableToNonQualified(true);
-    setSorting([{ id: "placement_date", desc: true }]);
-    setOffset(0);
-    syncLifecycleUrl("upcoming");
-  };
+  const skipFirstUrlSync = useRef(true);
 
   const sortBy = SORT_FIELD_BY_COLUMN[sorting.at(0)?.id ?? ""] ?? "net_xirr_13";
   const sortDir: SortOrder = sorting.at(0)?.desc === false ? "asc" : "desc";
+
+  // Синхронизируем ВСЕ параметры скринера с URL, сохраняя служебный history.state Next.js.
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    if (skipFirstUrlSync.current) {
+      skipFirstUrlSync.current = false;
+      return;
+    }
+    const nextSearch = buildUrlSearch({
+      lifecycle,
+      dataScope,
+      search: deferredSearch,
+      oisName,
+      couponType,
+      riskLevel,
+      availableToNonQualified,
+      placementFrom,
+      placementTo,
+      maturityFrom,
+      maturityTo,
+      sortBy,
+      sortDir,
+      offset,
+    });
+    const nextHref = `${window.location.pathname}${nextSearch}`;
+    const currentHref = `${window.location.pathname}${window.location.search}`;
+    if (nextHref !== currentHref) {
+      window.history.replaceState(window.history.state, "", nextHref);
+    }
+  }, [
+    lifecycle,
+    dataScope,
+    deferredSearch,
+    oisName,
+    couponType,
+    riskLevel,
+    availableToNonQualified,
+    placementFrom,
+    placementTo,
+    maturityFrom,
+    maturityTo,
+    sortBy,
+    sortDir,
+    offset,
+  ]);
+
+  // Реагируем на навигацию браузера «Назад / Вперёд» (popstate).
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseClientState(window.location.search);
+      setLifecycle(parsed.lifecycle);
+      setDataScope(parsed.dataScope);
+      setSearch(parsed.search);
+      setOisName(parsed.oisName);
+      setCouponType(parsed.couponType);
+      setRiskLevel(parsed.riskLevel);
+      setAvailableToNonQualified(parsed.availableToNonQualified);
+      setPlacementFrom(parsed.placementFrom);
+      setPlacementTo(parsed.placementTo);
+      setMaturityFrom(parsed.maturityFrom);
+      setMaturityTo(parsed.maturityTo);
+      setSorting(sortingFromApi(parsed.sortBy, parsed.sortDir));
+      setOffset(parsed.offset);
+      setPresetActive(
+        parsed.lifecycle === "upcoming" &&
+          parsed.availableToNonQualified &&
+          parsed.sortBy === "placement_date" &&
+          parsed.sortDir === "desc",
+      );
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const placementInverted = Boolean(placementFrom && placementTo && placementFrom > placementTo);
+  const maturityInverted = Boolean(maturityFrom && maturityTo && maturityFrom > maturityTo);
 
   const query = useMemo<IssuesQuery>(
     () => ({
@@ -180,10 +399,10 @@ export function Screener({
       dataScope,
       availableToNonQualified: availableToNonQualified ? true : undefined,
       lifecycle,
-      placementFrom: placementFrom || undefined,
-      placementTo: placementTo || undefined,
-      maturityFrom: maturityFrom || undefined,
-      maturityTo: maturityTo || undefined,
+      placementFrom: placementInverted ? undefined : placementFrom || undefined,
+      placementTo: placementInverted ? undefined : placementTo || undefined,
+      maturityFrom: maturityInverted ? undefined : maturityFrom || undefined,
+      maturityTo: maturityInverted ? undefined : maturityTo || undefined,
       sortBy,
       sortDir,
       limit: PAGE_SIZE,
@@ -199,38 +418,42 @@ export function Screener({
       lifecycle,
       placementFrom,
       placementTo,
+      placementInverted,
       maturityFrom,
       maturityTo,
+      maturityInverted,
       sortBy,
       sortDir,
       offset,
     ],
   );
 
-  const isDefaultQuery =
-    !query.oisName &&
-    !query.couponType &&
-    !query.riskLevel &&
-    !query.search &&
-    query.dataScope === "all" &&
-    query.availableToNonQualified === undefined &&
-    query.lifecycle === initialLifecycle &&
-    !query.placementFrom &&
-    !query.placementTo &&
-    !query.maturityFrom &&
-    !query.maturityTo &&
-    query.sortBy === "net_xirr_13" &&
-    query.sortDir === "desc" &&
-    offset === 0;
+  const currentSnapshot: ScreenerInitialState = {
+    lifecycle,
+    dataScope,
+    search: deferredSearch,
+    oisName,
+    couponType,
+    riskLevel,
+    availableToNonQualified,
+    placementFrom: placementInverted ? "" : placementFrom,
+    placementTo: placementInverted ? "" : placementTo,
+    maturityFrom: maturityInverted ? "" : maturityFrom,
+    maturityTo: maturityInverted ? "" : maturityTo,
+    sortBy,
+    sortDir,
+    offset,
+  };
+  const matchesSsr = isSameState(currentSnapshot, ssrSnapshot);
 
   const { data, isFetching, isError, error, refetch } = useQuery({
     queryKey: ["issues", query],
     queryFn: () => fetchIssues(query),
-    initialData: isDefaultQuery ? initialData : undefined,
+    initialData: matchesSsr ? initialData : undefined,
     placeholderData: keepPreviousData,
   });
 
-  // Счётчик для бейджа «Будущие и открытые»: один лёгкий запрос (limit=1).
+  // Счётчик для сегмента «Размещаются»: один лёгкий запрос (limit=1).
   const { data: upcomingData } = useQuery({
     queryKey: ["issues-upcoming-count", dataScope],
     queryFn: () => fetchIssues({ lifecycle: "upcoming", dataScope, limit: 1 }),
@@ -238,25 +461,71 @@ export function Screener({
   });
   const upcomingTotal = upcomingData?.total ?? null;
 
+  const lifecycleOptions = useMemo<SegmentedOption<Lifecycle>[]>(
+    () => [
+      {
+        value: "upcoming",
+        label: "Размещаются",
+        count: upcomingTotal ?? undefined,
+        title: "Выпуски, которые ещё размещаются или откроются к размещению",
+      },
+      { value: "active", label: "Действующие", title: "Размещены и ещё не погашены" },
+      { value: "matured", label: "Погашенные", title: "Срок погашения уже прошёл" },
+      { value: "all", label: "Все", title: "Без отсечения по жизненному циклу" },
+    ],
+    [upcomingTotal],
+  );
+
   const issues = data?.items ?? [];
   const total = data?.total ?? 0;
   const pageEnd = Math.min(offset + PAGE_SIZE, total);
+  const currentPage = total === 0 ? 0 : Math.floor(offset / PAGE_SIZE) + 1;
+  const totalPages = total === 0 ? 0 : Math.ceil(total / PAGE_SIZE);
   const hasPrevious = offset > 0;
   const hasNext = offset + PAGE_SIZE < total;
+
+  const hasSecondaryFilters =
+    dataScope !== "all" ||
+    Boolean(placementFrom) ||
+    Boolean(placementTo) ||
+    Boolean(maturityFrom) ||
+    Boolean(maturityTo) ||
+    presetActive;
 
   const hasFilters =
     Boolean(oisName) ||
     Boolean(couponType) ||
     Boolean(riskLevel) ||
     Boolean(search) ||
-    dataScope !== "all" ||
     availableToNonQualified ||
     lifecycle !== "active" ||
-    Boolean(placementFrom) ||
-    Boolean(placementTo) ||
-    Boolean(maturityFrom) ||
-    Boolean(maturityTo) ||
-    presetActive;
+    hasSecondaryFilters;
+
+  const handleLifecycleChange = (value: Lifecycle) => {
+    setLifecycle(value);
+    setPresetActive(false);
+    setOffset(0);
+  };
+
+  /**
+   * Быстрый пресет «Новые для неквалов»: будущие и открытые размещения,
+   * доступные неквалифицированным инвесторам, свежие сверху.
+   */
+  const applyPreset = () => {
+    if (presetActive) {
+      setPresetActive(false);
+      setLifecycle("active");
+      setAvailableToNonQualified(false);
+      setSorting(DEFAULT_SORTING);
+      setOffset(0);
+      return;
+    }
+    setPresetActive(true);
+    setLifecycle("upcoming");
+    setAvailableToNonQualified(true);
+    setSorting([{ id: "placement_date", desc: true }]);
+    setOffset(0);
+  };
 
   const resetFilters = () => {
     setOisName("");
@@ -273,11 +542,7 @@ export function Screener({
     setMaturityTo("");
     setSorting(DEFAULT_SORTING);
     setOffset(0);
-    syncLifecycleUrl("active");
   };
-
-  const hasDateFilters =
-    Boolean(placementFrom) || Boolean(placementTo) || Boolean(maturityFrom) || Boolean(maturityTo);
 
   const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
     setSorting((previous) => {
@@ -288,142 +553,58 @@ export function Screener({
   };
 
   return (
-    <section className="flex min-w-0 flex-col gap-5 overflow-x-hidden">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Скринер ЦФА</h1>
-        <p className="max-w-3xl text-sm text-muted">
-          Эффективная доходность (XIRR) и спреды считаются на backend в Decimal: до и
-          после НДФЛ, G-spread к кривой ОФЗ и премия к облигации того же эмитента на
-          Мосбирже. Радар будущих размещений, фильтры по датам размещения и погашения,
-          сортировка и пагинация выполняются в SQL.
-        </p>
+    <section className="flex min-w-0 flex-col gap-2.5">
+      {/* Компактная строка заголовка */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-2.5">
+          <h1 className="text-lg font-semibold leading-tight tracking-tight text-foreground">
+            Скринер ЦФА
+          </h1>
+          <span className="tabular text-xs text-muted">
+            {isFetching
+              ? "обновляю…"
+              : `${formatCount(total)} ${pluralizeRu(total, "выпуск", "выпуска", "выпусков")}`}
+          </span>
+        </div>
+        <Link
+          href="/upcoming"
+          className="text-xs font-medium text-accent transition-colors hover:text-foreground"
+        >
+          Радар анонсов →
+        </Link>
       </div>
 
-      {/* Объединённая панель фильтров */}
-      <div className="divide-y divide-line rounded-xl border border-line bg-surface shadow-panel">
-        {/* Жизненный цикл + быстрые действия */}
-        <div className="flex flex-wrap items-end gap-3 px-4 py-3">
-        <div className="flex flex-col gap-1 text-xs text-muted">
-          Жизненный цикл
-          <div
-            role="group"
-            aria-label="Жизненный цикл выпусков"
-            className="flex h-9 items-center gap-0.5 rounded-md border border-line p-0.5"
-          >
-            {LIFECYCLE_OPTIONS.map((option) => {
-              const active = lifecycle === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => handleLifecycleChange(option.value)}
-                  aria-pressed={active}
-                  title={option.hint}
-                  className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs transition-colors ${
-                    active
-                      ? "bg-surface-muted font-semibold text-foreground ring-1 ring-inset ring-accent"
-                      : "text-muted hover:text-accent"
-                  }`}
-                >
-                  {option.label}
-                  {option.value === "upcoming" && upcomingTotal !== null ? (
-                    <span className="tabular rounded bg-accent/10 px-1 text-[11px] font-semibold text-accent">
-                      {upcomingTotal}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {/* Единая плоская командная панель фильтров */}
+      <div className="panel">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+          <SegmentedControl
+            options={lifecycleOptions}
+            value={lifecycle}
+            onChange={handleLifecycleChange}
+            ariaLabel="Жизненный цикл выпусков"
+            size="sm"
+          />
 
-        <button
-          type="button"
-          onClick={applyPreset}
-          aria-pressed={presetActive}
-          title="Будущие и открытые размещения, доступные неквалифицированным инвесторам, свежие сверху"
-          className={`h-9 rounded-md border px-3 text-sm transition-colors ${
-            presetActive
-              ? "border-accent bg-surface-muted font-semibold text-accent"
-              : "border-line text-muted hover:border-accent hover:text-accent"
-          }`}
-        >
-          Крупные и интересные
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setDatesOpen((value) => !value)}
-          aria-expanded={datesOpen}
-          className="flex h-9 items-center gap-1 rounded-md border border-line px-3 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
-        >
-          Даты и параметры
-          <span aria-hidden="true">{datesOpen ? "▲" : "▾"}</span>
-          {hasDateFilters ? <span className="h-1.5 w-1.5 rounded-full bg-accent" /> : null}
-        </button>
-
-        <div className="ml-auto flex items-center gap-3 text-xs text-muted">
-          {hasFilters ? (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="h-9 rounded-md border border-line px-3 text-sm text-muted transition-colors hover:border-accent hover:text-accent"
-            >
-              Сбросить
-            </button>
-          ) : null}
-          <span className="tabular">{isFetching ? "обновляю…" : `всего: ${total}`}</span>
-        </div>
-        </div>
-
-        {/* Основные фильтры */}
-        <div className="flex flex-wrap items-end gap-3 px-4 py-3">
-        <div className="flex flex-col gap-1 text-xs text-muted">
-          Данные
-          <div
-            role="group"
-            aria-label="Источник данных"
-            className="flex h-9 items-center gap-0.5 rounded-md border border-line p-0.5"
-          >
-            {DATA_SCOPE_OPTIONS.map((option) => {
-              const active = dataScope === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => handleDataScopeChange(option.value)}
-                  aria-pressed={active}
-                  title={option.hint}
-                  className={`h-8 rounded px-2 text-xs transition-colors ${
-                    active
-                      ? "bg-surface-muted font-semibold text-foreground ring-1 ring-inset ring-accent"
-                      : "text-muted hover:text-accent"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Поиск
           <input
             type="search"
             value={search}
-            onChange={(event) => handleSearchChange(event.target.value)}
-            placeholder="Эмитент, название или ИНН"
-            className="h-9 w-64 rounded-md border border-line bg-surface px-2 text-sm text-foreground outline-none focus:border-accent"
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
+            aria-label="Поиск выпусков"
+            placeholder="Эмитент, тикер или ИНН"
+            className="h-8 min-w-[160px] flex-1 rounded-md border border-line bg-background px-2.5 text-xs text-foreground outline-none transition-colors focus:border-accent xl:max-w-[240px]"
           />
-        </label>
 
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          ОИС
           <select
             value={oisName}
-            onChange={(event) => handleOisChange(event.target.value)}
-            className={`${selectClass} w-40`}
+            onChange={(event) => {
+              setOisName(event.target.value);
+              setOffset(0);
+            }}
+            aria-label="Площадка ОИС"
+            className={`${selectClass} w-[132px]`}
           >
             <option value="">Все ОИС</option>
             {filters.ois_names.map((name) => (
@@ -432,123 +613,205 @@ export function Screener({
               </option>
             ))}
           </select>
-        </label>
 
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Тип купона
           <select
             value={couponType}
-            onChange={(event) => handleCouponTypeChange(event.target.value as CouponType | "")}
-            className={`${selectClass} w-40`}
+            onChange={(event) => {
+              setCouponType(event.target.value as CouponType | "");
+              setOffset(0);
+            }}
+            aria-label="Тип купона"
+            className={`${selectClass} w-[126px]`}
           >
-            <option value="">Любой</option>
+            <option value="">Любой купон</option>
             {filters.coupon_types.map((type) => (
               <option key={type} value={type}>
                 {COUPON_TYPE_LABELS[type]}
               </option>
             ))}
           </select>
-        </label>
 
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          Риск
           <select
             value={riskLevel}
-            onChange={(event) => handleRiskLevelChange(event.target.value as RiskLevel | "")}
-            className={`${selectClass} w-36`}
+            onChange={(event) => {
+              setRiskLevel(event.target.value as RiskLevel | "");
+              setOffset(0);
+            }}
+            aria-label="Уровень риска"
+            className={`${selectClass} w-[114px]`}
           >
-            <option value="">Любой</option>
+            <option value="">Любой риск</option>
             {filters.risk_levels.map((level) => (
               <option key={level} value={level}>
                 {RISK_LEVEL_LABELS[level]}
               </option>
             ))}
           </select>
-        </label>
 
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={availableToNonQualified}
-            onChange={(event) => handleNonQualifiedChange(event.target.checked)}
-            className="h-4 w-4 rounded border-line accent-[var(--accent)]"
-          />
-          Доступно неквалам
-        </label>
+          <button
+            type="button"
+            onClick={() => {
+              setAvailableToNonQualified((prev) => !prev);
+              setPresetActive(false);
+              setOffset(0);
+            }}
+            aria-pressed={availableToNonQualified}
+            title="Только выпуски, доступные неквалифицированным инвесторам"
+            className={`h-8 shrink-0 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium transition-colors ${
+              availableToNonQualified
+                ? "border-accent bg-accent/10 text-accent"
+                : "border-line bg-background text-muted hover:border-line-strong hover:text-foreground"
+            }`}
+          >
+            Неквалы
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((value) => !value)}
+            aria-expanded={filtersOpen}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-line bg-background px-2.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+          >
+            <span>Фильтры</span>
+            {hasSecondaryFilters ? (
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+            ) : null}
+            <span aria-hidden="true" className="text-[10px]">
+              {filtersOpen ? "▲" : "▾"}
+            </span>
+          </button>
+
+          {hasFilters ? (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="h-8 shrink-0 whitespace-nowrap rounded-md px-2 text-xs text-muted transition-colors hover:bg-surface-muted hover:text-foreground"
+            >
+              Сбросить
+            </button>
+          ) : null}
         </div>
+
+        {/* Раскрывающаяся панель дополнительных фильтров */}
+        {filtersOpen ? (
+          <div className="flex flex-col gap-2.5 border-t border-line bg-background/60 px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-muted">Данные</span>
+                <SegmentedControl
+                  options={DATA_SCOPE_OPTIONS}
+                  value={dataScope}
+                  onChange={(value) => {
+                    setDataScope(value);
+                    setOffset(0);
+                  }}
+                  ariaLabel="Источник данных"
+                  size="xs"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={applyPreset}
+                aria-pressed={presetActive}
+                title="Будущие и открытые размещения, доступные неквалифицированным инвесторам, свежие сверху"
+                className={`h-7 shrink-0 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                  presetActive
+                    ? "border-accent bg-accent/10 text-accent"
+                    : "border-line bg-surface text-muted hover:border-line-strong hover:text-foreground"
+                }`}
+              >
+                Новые для неквалов
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                Размещение с
+                <input
+                  type="date"
+                  value={placementFrom}
+                  onChange={(event) => {
+                    setPlacementFrom(event.target.value);
+                    setOffset(0);
+                  }}
+                  className={dateInputClass}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                Размещение по
+                <input
+                  type="date"
+                  value={placementTo}
+                  onChange={(event) => {
+                    setPlacementTo(event.target.value);
+                    setOffset(0);
+                  }}
+                  className={dateInputClass}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                Погашение с
+                <input
+                  type="date"
+                  value={maturityFrom}
+                  onChange={(event) => {
+                    setMaturityFrom(event.target.value);
+                    setOffset(0);
+                  }}
+                  className={dateInputClass}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                Погашение по
+                <input
+                  type="date"
+                  value={maturityTo}
+                  onChange={(event) => {
+                    setMaturityTo(event.target.value);
+                    setOffset(0);
+                  }}
+                  className={dateInputClass}
+                />
+              </label>
+            </div>
+
+            {placementInverted || maturityInverted ? (
+              <div
+                role="alert"
+                className="flex flex-col gap-0.5 rounded-md border border-risk-medium/40 bg-risk-medium-bg px-3 py-2 text-xs text-risk-medium"
+              >
+                {placementInverted ? (
+                  <p>
+                    Некорректный интервал размещения: дата «с» позже даты «по». Фильтр по
+                    размещению временно не применён.
+                  </p>
+                ) : null}
+                {maturityInverted ? (
+                  <p>
+                    Некорректный интервал погашения: дата «с» позже даты «по». Фильтр по погашению
+                    временно не применён.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-[11px] text-muted">
+                Даты включительно. Сортировка по колонкам работает по всей выборке.
+              </p>
+            )}
+          </div>
+        ) : null}
       </div>
 
-      {/* Сворачиваемая панель дат */}
-      {datesOpen ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface shadow-panel p-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-xs text-muted">
-              Размещение с
-              <input
-                type="date"
-                value={placementFrom}
-                max={placementTo || undefined}
-                onChange={(event) => {
-                  setPlacementFrom(event.target.value);
-                  setOffset(0);
-                }}
-                className={dateInputClass}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs text-muted">
-              Размещение по
-              <input
-                type="date"
-                value={placementTo}
-                min={placementFrom || undefined}
-                onChange={(event) => {
-                  setPlacementTo(event.target.value);
-                  setOffset(0);
-                }}
-                className={dateInputClass}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs text-muted">
-              Погашение с
-              <input
-                type="date"
-                value={maturityFrom}
-                max={maturityTo || undefined}
-                onChange={(event) => {
-                  setMaturityFrom(event.target.value);
-                  setOffset(0);
-                }}
-                className={dateInputClass}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs text-muted">
-              Погашение по
-              <input
-                type="date"
-                value={maturityTo}
-                min={maturityFrom || undefined}
-                onChange={(event) => {
-                  setMaturityTo(event.target.value);
-                  setOffset(0);
-                }}
-                className={dateInputClass}
-              />
-            </label>
-          </div>
-          <p className="text-xs text-muted">
-            Даты включительно. Сортировка по дате размещения — свежие сверху, по дате
-            погашения — ближайшие сверху (стрелки в заголовках колонок).
-          </p>
-        </div>
-      ) : null}
-
       {isError ? (
-        <div className="rounded-xl border border-risk-high/40 bg-risk-high-bg px-4 py-3 text-sm text-risk-high">
-          Не удалось загрузить выпуски: {error instanceof Error ? error.message : "неизвестная ошибка"}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-risk-high/40 bg-risk-high-bg px-3.5 py-2.5 text-xs text-risk-high">
+          <span>
+            Не удалось загрузить выпуски: {error instanceof Error ? error.message : "неизвестная ошибка"}
+          </span>
           <button
             type="button"
             onClick={() => void refetch()}
-            className="ml-3 rounded border border-risk-high/40 px-2 py-0.5 text-xs"
+            className="rounded border border-risk-high/40 px-2.5 py-1 font-medium transition-colors hover:bg-risk-high/10"
           >
             Повторить
           </button>
@@ -563,30 +826,32 @@ export function Screener({
         isFetching={isFetching}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
-        <span>
-          Сортировка и пагинация — серверные (SQL, NULLS LAST): строки{" "}
-          <span className="tabular">
-            {total === 0 ? 0 : offset + 1}–{pageEnd}
-          </span>{" "}
-          из <span className="tabular">{total}</span>.
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5 text-xs text-muted">
+        <span className="tabular">
+          Показаны {total === 0 ? 0 : formatCount(offset + 1)}–{formatCount(pageEnd)} из{" "}
+          {formatCount(total)}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
             disabled={!hasPrevious || isFetching}
-            className="h-8 rounded-md border border-line px-3 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-40"
+            aria-label="Предыдущая страница"
+            className="h-7 rounded border border-line bg-surface px-2.5 text-xs text-foreground transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-35"
           >
-            ← Назад
+            ←
           </button>
+          <span className="tabular min-w-[4rem] text-center text-xs text-foreground">
+            {currentPage} / {totalPages}
+          </span>
           <button
             type="button"
             onClick={() => setOffset(offset + PAGE_SIZE)}
             disabled={!hasNext || isFetching}
-            className="h-8 rounded-md border border-line px-3 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-40"
+            aria-label="Следующая страница"
+            className="h-7 rounded border border-line bg-surface px-2.5 text-xs text-foreground transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-35"
           >
-            Вперёд →
+            →
           </button>
         </div>
       </div>

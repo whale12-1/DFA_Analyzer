@@ -64,7 +64,7 @@ describe("Screener: радар и фильтры по датам", () => {
 
   it("переключение lifecycle отправляет lifecycle=upcoming в API", async () => {
     renderScreener();
-    fireEvent.click(screen.getByRole("button", { name: /Будущие и открытые/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Размещаются/i }));
 
     await waitFor(() => {
       expect(
@@ -73,7 +73,7 @@ describe("Screener: радар и фильтры по датам", () => {
         ),
       ).toBe(true);
     });
-    expect(screen.getByRole("button", { name: /Будущие и открытые/i })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /Размещаются/i })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -81,7 +81,7 @@ describe("Screener: радар и фильтры по датам", () => {
 
   it("даты размещения и погашения уходят в запрос как placement_* и maturity_*", async () => {
     renderScreener();
-    fireEvent.click(screen.getByRole("button", { name: /Даты и параметры/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Фильтры/i }));
 
     fireEvent.change(screen.getByLabelText(/Размещение с/i), {
       target: { value: "2026-01-01" },
@@ -109,9 +109,10 @@ describe("Screener: радар и фильтры по датам", () => {
     });
   });
 
-  it("пресет «Крупные и интересные» включает upcoming и сортировку по дате размещения", async () => {
+  it("пресет «Новые для неквалов» включает upcoming и сортировку по дате размещения", async () => {
     renderScreener();
-    const preset = screen.getByRole("button", { name: /Крупные и интересные/i });
+    fireEvent.click(screen.getByRole("button", { name: /Фильтры/i }));
+    const preset = screen.getByRole("button", { name: /Новые для неквалов/i });
     fireEvent.click(preset);
 
     await waitFor(() => {

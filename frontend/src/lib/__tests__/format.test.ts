@@ -101,7 +101,7 @@ describe("format: новые метрики и подписи", () => {
     }
     expect(metricsSkipReasonLabel(null)).toBe("—");
     expect(metricsSkipReasonLabel(undefined)).toBe("—");
-    expect(metricsSkipReasonLabel("future_reason")).toBe("future_reason");
+    expect(metricsSkipReasonLabel("future_reason")).toBe("Не рассчитано");
   });
 
   it("documentUnavailableReasonLabel: все 11 значений enum, null → — и fallback", () => {
@@ -126,7 +126,7 @@ describe("format: новые метрики и подписи", () => {
     }
     expect(documentUnavailableReasonLabel(null)).toBe("—");
     expect(documentUnavailableReasonLabel(undefined)).toBe("—");
-    expect(documentUnavailableReasonLabel("unknown_doc_reason")).toBe("unknown_doc_reason");
+    expect(documentUnavailableReasonLabel("unknown_doc_reason")).toBe("Недоступен");
   });
 
   it("instrumentKindLabel: все 6 значений enum, null → — и fallback", () => {

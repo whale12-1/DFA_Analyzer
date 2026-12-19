@@ -24,6 +24,9 @@ export type DossierIssueItem = components["schemas"]["DossierIssueItem"];
 export type DossierMoexBondItem = components["schemas"]["DossierMoexBondItem"];
 export type DossierRatingItem = components["schemas"]["DossierRatingItem"];
 export type IssuerFinancialItem = components["schemas"]["IssuerFinancialItem"];
+export type IssuerBankMetrics = components["schemas"]["IssuerBankMetricsSchema"];
+export type IssuerLitigationSnapshot = components["schemas"]["IssuerLitigationSnapshotSchema"];
+export type IssuerKind = components["schemas"]["IssuerKind"];
 /** Кредитный рейтинг одного агентства (`issuer_ratings`): код, прогноз, отзыв. */
 export type IssuerRatingItem = components["schemas"]["IssuerRatingItem"];
 /** Группа качества рейтинга на единой шкале (АКРА и Эксперт РА не переводятся). */

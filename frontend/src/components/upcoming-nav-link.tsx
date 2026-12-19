@@ -33,8 +33,8 @@ export function UpcomingNavLink() {
     badge === null
       ? undefined
       : openBook > 0
-        ? `Открытых книг: ${openBook}`
-        : `Записей радара: ${total}`;
+        ? `Открытых книг заявок: ${openBook}`
+        : `Записей в радаре: ${total}`;
 
   return (
     <Link href="/upcoming" aria-current={active ? "page" : undefined} className={navLinkClass(active)}>
@@ -42,7 +42,7 @@ export function UpcomingNavLink() {
       {badge !== null ? (
         <span
           title={hint}
-          className="tabular rounded-full bg-accent/15 px-1.5 text-[11px] font-semibold text-accent ring-1 ring-inset ring-accent/30"
+          className="tabular rounded bg-accent/15 px-1.5 text-[11px] font-semibold leading-4 text-accent ring-1 ring-inset ring-accent/30"
         >
           {badge}
         </span>

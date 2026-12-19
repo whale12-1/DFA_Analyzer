@@ -20,13 +20,13 @@ describe("MoexGspreadPanel: рыночный G-spread", () => {
       />,
     );
     expect(screen.getByText("+952 б.п.")).toBeInTheDocument();
-    expect(screen.getByText(/медиана по 3 торгуемым облигациям/i)).toBeInTheDocument();
+    expect(screen.getByText(/медиана по 3 торг\. облигациям/i)).toBeInTheDocument();
   });
 
   it("без сопоставимых облигаций показывает прочерк, не ноль", () => {
     render(<MoexGspreadPanel gspreadBps={null} bondCount={null} updatedAt={null} />);
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/сопоставимых торгуемых облигаций нет/i)).toBeInTheDocument();
+    expect(screen.getByText(/сопоставимых облигаций нет/i)).toBeInTheDocument();
   });
 
   it("объясняет медиану: выбросы спреда и малоликвидные бумаги", () => {
@@ -56,7 +56,6 @@ describe("MoexGspreadPanel: рыночный G-spread", () => {
       />,
     );
 
-    expect(screen.getByText(/Из чего сложилась медиана/i)).toBeInTheDocument();
     expect(screen.getByText(/выброс спреда:/i)).toBeInTheDocument();
     expect(screen.getByText(/SYS01: G-spread 1200/i)).toBeInTheDocument();
     expect(screen.getByText(/малоликвидная бумага:/i)).toBeInTheDocument();
