@@ -66,7 +66,7 @@ const RIGHT_ALIGNED_COLUMNS = new Set([
 const COLGROUP_WITH_ISSUER: Record<string, string> = {
   issuer_name: "w-[16.5%] xl:w-[15%]",
   title: "w-[17%] xl:w-[15.5%]",
-  placement_date: "hidden xl:table-cell xl:w-[8%]",
+  placement_date: "hidden xl:table-column xl:w-[8%]",
   coupon: "w-[10%] xl:w-[9%]",
   yield_net_percent: "w-[10%] xl:w-[9%]",
   spread_to_benchmark_bps: "w-[13.5%] xl:w-[12.5%]",
@@ -77,7 +77,7 @@ const COLGROUP_WITH_ISSUER: Record<string, string> = {
 
 const COLGROUP_WITHOUT_ISSUER: Record<string, string> = {
   title: "w-[30%] xl:w-[27%]",
-  placement_date: "hidden xl:table-cell xl:w-[10%]",
+  placement_date: "hidden xl:table-column xl:w-[10%]",
   coupon: "w-[13%] xl:w-[12%]",
   yield_net_percent: "w-[12%] xl:w-[11%]",
   spread_to_benchmark_bps: "w-[14%] xl:w-[12%]",
@@ -364,7 +364,7 @@ function buildColumns(hideIssuerColumn: boolean) {
                 </span>
               ) : issue.days_to_maturity !== null && issue.days_to_maturity !== undefined ? (
                 <span
-                  className="tabular whitespace-nowrap text-[11px] leading-4 text-muted"
+                  className="tabular truncate text-[11px] leading-4 text-muted"
                   title={
                     hasVolume
                       ? `${new Intl.NumberFormat("ru-RU").format(issue.days_to_maturity)} дн. до погашения · Объём: ${volume}`

@@ -235,53 +235,53 @@ export function FinancialsTable({
                   key={item.year}
                   className="align-top transition-colors hover:bg-surface-hover/50"
                 >
-                  <td className="tabular px-3 py-2 font-semibold text-foreground">{item.year}</td>
+                  <td className="tabular px-2.5 py-2 font-semibold text-foreground">{item.year}</td>
                   <td
-                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    className="tabular whitespace-nowrap px-2 py-2 text-right text-foreground"
                     title={item.revenue == null ? "Строка не раскрыта в БФО" : undefined}
                   >
                     {formatMoney(item.revenue)}
                   </td>
                   <td
-                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    className="tabular whitespace-nowrap px-2 py-2 text-right text-foreground"
                     title={item.net_profit == null ? "Строка не раскрыта в БФО" : undefined}
                   >
                     {formatMoney(item.net_profit)}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-2 py-2 text-right">
                     <div
                       className="tabular whitespace-nowrap text-foreground"
                       title={item.total_debt == null ? "Строка не раскрыта в БФО" : undefined}
                     >
                       {formatMoney(item.total_debt)}
                     </div>
-                    <div className="tabular whitespace-nowrap text-[11px] text-muted">
+                    <div className="tabular whitespace-nowrap text-[10.5px] text-muted">
                       кратк. {formatMoney(item.short_term_debt)} · долгоср.{" "}
                       {formatMoney(item.long_term_debt)}
                     </div>
                   </td>
                   <td
-                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    className="tabular whitespace-nowrap px-2 py-2 text-right text-foreground"
                     title={item.equity == null ? "Строка не раскрыта в БФО" : undefined}
                   >
                     {formatMoney(item.equity)}
                   </td>
                   <td
-                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    className="tabular whitespace-nowrap px-2 py-2 text-right text-foreground"
                     title={item.cash == null ? "Строка не раскрыта в БФО" : undefined}
                   >
                     {formatMoney(item.cash)}
                   </td>
                   <td
-                    className="tabular whitespace-nowrap px-3 py-2 text-right text-foreground"
+                    className="tabular whitespace-nowrap px-2 py-2 text-right text-foreground"
                     title={item.total_assets == null ? "Строка не раскрыта в БФО" : undefined}
                   >
                     {formatMoney(item.total_assets)}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-muted">
+                  <td className="whitespace-nowrap px-2 py-2 text-muted">
                     {financialSourceLabel(item.source)}
                   </td>
-                  <td className="tabular whitespace-nowrap px-3 py-2 text-right text-muted">
+                  <td className="tabular whitespace-nowrap px-2.5 py-2 text-right text-muted">
                     {formatDateTime(item.fetched_at)}
                   </td>
                 </tr>
