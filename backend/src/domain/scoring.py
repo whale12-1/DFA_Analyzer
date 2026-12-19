@@ -1375,6 +1375,14 @@ def _spiral_factors(
                 )
             )
         elif len(meaningful_groups) >= SPIRAL_COMBO_SIGNALS:
+            group_labels = {
+                "dfa_volume": "объём ЦФА",
+                "funding_cost": "стоимость фондирования",
+                "refinancing_pattern": "график рефинансирования",
+            }
+            readable_groups = ", ".join(
+                group_labels.get(group, group) for group in sorted(meaningful_groups)
+            )
             factors.append(
                 RiskFactor(
                     code="debt_spiral_combination",
@@ -1382,7 +1390,7 @@ def _spiral_factors(
                     title="Сочетание сигналов долговой спирали",
                     detail=(
                         f"{len(meaningful_groups)} независимых группы признаков одновременно "
-                        f"({', '.join(sorted(meaningful_groups))}): "
+                        f"({readable_groups}): "
                         + "; ".join(signal.title.lower() for signal in spiral.signals)
                     ),
                 )
