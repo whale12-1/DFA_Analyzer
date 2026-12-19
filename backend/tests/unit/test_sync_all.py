@@ -12,12 +12,14 @@ from domain.types import AnnouncementSourceKind, SyncStatus
 from extraction.service import ExtractionReport
 from ingestion.aggregators.cfarf import CfarfSnapshot, ReconcileReport
 from ingestion.announcements import SourceReport, SyncUpcomingReport
+from ingestion.cbr_banks import BankSyncReport
 from ingestion.girbo import GirboSyncReport
 from ingestion.runs import SyncStepResult
 from scripts import sync_all
 from scripts.extract_pdfs import ExtractPdfsReport
 from scripts.recompute import RecomputeReport
 from scripts.sync_all import DbStats, _extract_cfarf, _run_stage, run_sync_all
+from scripts.sync_arbitration import ArbitrationSyncReport
 from scripts.sync_cfarf import CfarfSyncReport
 from scripts.sync_issuers import SyncIssuersReport
 from scripts.sync_market import SyncMarketReport
@@ -181,6 +183,20 @@ def _patch_all_stages(
         order.append("girbo")
         return SyncIssuersReport(steps=(), girbo=GirboSyncReport(), risks=None)
 
+    async def fake_cbr_banks(**_kwargs: Any) -> tuple[BankSyncReport, SyncStepResult]:
+        order.append("cbr_banks")
+        return (
+            BankSyncReport(),
+            SyncStepResult(source="cbr_banks", status=SyncStatus.SUCCESS, records_processed=0),
+        )
+
+    async def fake_arbitration(**_kwargs: Any) -> tuple[ArbitrationSyncReport, SyncStepResult]:
+        order.append("arbitration")
+        return (
+            ArbitrationSyncReport(),
+            SyncStepResult(source="arbitration", status=SyncStatus.SUCCESS, records_processed=0),
+        )
+
     async def fake_ratings(**_kwargs: Any) -> SyncRatingsReport:
         order.append("ratings")
         return SyncRatingsReport(steps=(), ratings=(), risks=None)
@@ -239,6 +255,8 @@ def _patch_all_stages(
     monkeypatch.setattr(sync_all, "_run_upcoming_stage", fake_upcoming)
     monkeypatch.setattr(sync_all, "run_extract_pdfs", fake_extract)
     monkeypatch.setattr(sync_all, "run_sync_issuers", fake_issuers)
+    monkeypatch.setattr(sync_all, "run_sync_bank_financials", fake_cbr_banks)
+    monkeypatch.setattr(sync_all, "run_sync_arbitration", fake_arbitration)
     monkeypatch.setattr(sync_all, "run_sync_ratings", fake_ratings)
     monkeypatch.setattr(sync_all, "run_sync_market", fake_market)
     monkeypatch.setattr(sync_all, "run_recompute", fake_recompute)
@@ -259,6 +277,8 @@ async def test_run_sync_all_places_cfarf_after_ois_and_before_extraction(
         "upcoming",
         "pdf_extraction",
         "girbo",
+        "cbr_banks",
+        "arbitration",
         "ratings",
         "market",
         "recompute",
@@ -278,6 +298,8 @@ async def test_run_sync_all_supports_skip_cfarf_and_isolates_cfarf_failure(
         "upcoming",
         "pdf_extraction",
         "girbo",
+        "cbr_banks",
+        "arbitration",
         "ratings",
         "market",
         "recompute",
@@ -308,6 +330,8 @@ async def test_run_sync_all_supports_skip_cfarf_and_isolates_cfarf_failure(
         "upcoming",
         "pdf_extraction",
         "girbo",
+        "cbr_banks",
+        "arbitration",
         "ratings",
         "market",
         "recompute",

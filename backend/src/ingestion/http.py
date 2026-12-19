@@ -15,10 +15,12 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import ssl
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Self
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import certifi
 import httpx
@@ -30,6 +32,41 @@ logger = structlog.get_logger(__name__)
 
 #: Коды, при которых имеет смысл повторить запрос.
 RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+#: Имена query-параметров, значения которых запрещено писать в логи и ошибки.
+_SENSITIVE_QUERY_KEYS = frozenset({"key", "api_key", "apikey", "token", "access_token", "secret"})
+_SENSITIVE_QUERY_RE = re.compile(
+    r"([?&](?:key|api_key|apikey|token|access_token|secret)=)[^&\s'\"]+",
+    re.IGNORECASE,
+)
+
+
+def redact_url(url: str) -> str:
+    """Скрыть значения секретных query-параметров (``key``, ``token`` и т.д.) в URL."""
+    if not url or "=" not in url:
+        return url
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    changed = False
+    redacted_pairs: list[tuple[str, str]] = []
+    for name, value in pairs:
+        if name.casefold() in _SENSITIVE_QUERY_KEYS:
+            redacted_pairs.append((name, "***"))
+            changed = True
+        else:
+            redacted_pairs.append((name, value))
+    if not changed:
+        return url
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(redacted_pairs), parts.fragment)
+    )
+
+
+def _redact_text(text: str) -> str:
+    """Скрыть секретные query-параметры в произвольном тексте ошибки."""
+    return _SENSITIVE_QUERY_RE.sub(r"\1***", text)
 
 
 class MarketHttpError(RuntimeError):
@@ -202,6 +239,7 @@ class MarketHttpClient:
     ) -> httpx.Response:
         last_error: Exception | None = None
         last_response: httpx.Response | None = None
+        safe_url = redact_url(url)
         for attempt in range(1, self._settings.max_retries + 1):
             try:
                 response = await self._client.request(
@@ -215,32 +253,32 @@ class MarketHttpClient:
                 last_error = exc
                 logger.warning(
                     "market_http_transport_error",
-                    url=url,
+                    url=safe_url,
                     attempt=attempt,
                     max_attempts=self._settings.max_retries,
                     error=type(exc).__name__,
-                    detail=str(exc),
+                    detail=_redact_text(str(exc)),
                 )
             else:
                 last_response = response
                 if response.status_code not in RETRYABLE_STATUS_CODES:
                     if raise_for_status and response.is_error:
-                        msg = f"{method} {url} -> HTTP {response.status_code}"
+                        msg = f"{method} {safe_url} -> HTTP {response.status_code}"
                         raise MarketHttpError(msg)
                     logger.debug(
                         "market_http_ok",
-                        url=url,
+                        url=safe_url,
                         status=response.status_code,
                         attempt=attempt,
                         bytes=len(response.content),
                     )
                     return response
                 last_error = MarketHttpError(
-                    f"{method} {url} -> HTTP {response.status_code} (retryable)"
+                    f"{method} {safe_url} -> HTTP {response.status_code} (retryable)"
                 )
                 logger.warning(
                     "market_http_retryable_status",
-                    url=url,
+                    url=safe_url,
                     attempt=attempt,
                     status=response.status_code,
                 )
@@ -254,6 +292,7 @@ class MarketHttpClient:
             return last_response
 
         msg = (
-            f"{method} {url}: не удалось получить ответ после {self._settings.max_retries} попыток"
+            f"{method} {safe_url}: не удалось получить ответ после "
+            f"{self._settings.max_retries} попыток"
         )
         raise MarketHttpError(msg) from last_error

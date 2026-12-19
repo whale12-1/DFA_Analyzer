@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 import httpx
+import pytest
 
 from domain.arbitration import (
     BankCapitalSnapshot,
@@ -22,7 +23,8 @@ from ingestion.fedresurs import (
     is_debtor_intention_message,
     parse_company_search_guid,
 )
-from ingestion.http import HttpSettings, MarketHttpClient
+from ingestion.http import HttpSettings, MarketHttpClient, MarketHttpError, redact_url
+from scripts.sync_arbitration import issuer_priority_tier
 
 TODAY = date(2026, 12, 18)
 
@@ -201,18 +203,44 @@ def test_fedresurs_rejects_creditor_role_false_positive() -> None:
 
 
 async def test_checko_client_aggregates_and_skips_without_key() -> None:
-    assert parse_legal_cases_aggregate({"data": {"ЗапВсего": 12, "ОбщСуммИск": 15450000.5}}) == (
-        parse_legal_cases_aggregate({"ЗапВсего": "12", "ОбщСуммИск": "15450000.50"})
+    assert parse_legal_cases_aggregate(
+        {
+            "company": {"ИНН": "7700000001"},
+            "data": {"ЗапВсего": 12, "ОбщСуммИск": 15450000.500004, "Записи": []},
+            "meta": {"status": "ok", "today_request_count": 7, "balance": 0.0},
+        }
+    ) == parse_legal_cases_aggregate(
+        {
+            "ЗапВсего": "12",
+            "ОбщСуммИск": "15450000.50",
+            "meta": {"status": "ok", "today_request_count": 7},
+        }
     )
     calls = 0
+    bankruptcy_roles: list[str | None] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
         assert request.url.params.get("key") == "SECRET"
         if request.url.params.get("type") == "Б":
-            return httpx.Response(200, json={"data": {"ЗапВсего": 0, "ОбщСуммИск": 0}})
-        return httpx.Response(200, json={"data": {"ЗапВсего": 4, "ОбщСуммИск": 25000000.0}})
+            bankruptcy_roles.append(request.url.params.get("role"))
+            return httpx.Response(
+                200,
+                json={
+                    "company": {"ИНН": "7707083893"},
+                    "data": {"ЗапВсего": 0, "ОбщСуммИск": 0.0, "Записи": []},
+                    "meta": {"status": "ok", "today_request_count": calls, "balance": 0.0},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "company": {"ИНН": "7707083893"},
+                "data": {"ЗапВсего": 4, "ОбщСуммИск": 25000000.000002, "Записи": []},
+                "meta": {"status": "ok", "today_request_count": calls, "balance": 0.0},
+            },
+        )
 
     transport = httpx.MockTransport(handler)
     async with MarketHttpClient(HttpSettings(max_retries=1), transport=transport) as http:
@@ -232,4 +260,73 @@ async def test_checko_client_aggregates_and_skips_without_key() -> None:
         assert res.def_count_90d == 4
         assert res.def_sum_90d == Decimal("25000000.00")
         assert res.bankruptcy_cases_active == 0
+        assert bankruptcy_roles == ["defendant"]
+        assert with_key.server_today_request_count == 5
         assert with_key.remaining_budget == 85
+
+
+async def test_checko_meta_error_and_server_budget_cap() -> None:
+    def error_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"data": {}, "meta": {"status": "error", "message": "limit exceeded"}},
+        )
+
+    async with MarketHttpClient(
+        HttpSettings(max_retries=1), transport=httpx.MockTransport(error_handler)
+    ) as http:
+        client = CheckoClient(http, api_key="SECRET", daily_budget=90, pause_seconds=0.0)
+        assert await client.fetch_issuer_litigation(inn="7707083893", as_of=TODAY) is None
+        assert client.requests_used == 1
+
+    def high_count_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {"ЗапВсего": 0, "ОбщСуммИск": 0.0},
+                "meta": {"status": "ok", "today_request_count": 88, "balance": 0.0},
+            },
+        )
+
+    async with MarketHttpClient(
+        HttpSettings(max_retries=1), transport=httpx.MockTransport(high_count_handler)
+    ) as http:
+        client = CheckoClient(http, api_key="SECRET", daily_budget=90, pause_seconds=0.0)
+        # Серверный счётчик 88 -> остаток 2 < 4 -> обрыв после 1 пробного запроса.
+        assert await client.fetch_issuer_litigation(inn="7707083893", as_of=TODAY) is None
+        assert client.requests_used == 1
+        assert client.remaining_budget == 2
+        assert await client.fetch_issuer_litigation(inn="7707083893", as_of=TODAY) is None
+        assert client.requests_used == 1
+
+
+async def test_market_http_redacts_api_keys_in_errors() -> None:
+    raw = "https://api.checko.ru/v2/legal-cases?key=TOPSECRET123&inn=7707083893&role=defendant"
+    redacted = redact_url(raw)
+    assert "TOPSECRET123" not in redacted
+    assert "key=%2A%2A%2A" in redacted or "key=***" in redacted
+    assert "inn=7707083893" in redacted
+
+    def unauthorized(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="denied")
+
+    async with MarketHttpClient(
+        HttpSettings(max_retries=1), transport=httpx.MockTransport(unauthorized)
+    ) as http:
+        with pytest.raises(MarketHttpError) as exc_info:
+            await http.get_text(raw)
+        assert "TOPSECRET123" not in str(exc_info.value)
+
+
+def test_sync_arbitration_priority_tiers() -> None:
+    active_non_ig = issuer_priority_tier(
+        kind=IssuerKind.CORPORATE, active_issues=2, has_investment_grade=False
+    )
+    active_ig = issuer_priority_tier(
+        kind=IssuerKind.CORPORATE, active_issues=2, has_investment_grade=True
+    )
+    inactive_non_ig = issuer_priority_tier(
+        kind=IssuerKind.CORPORATE, active_issues=0, has_investment_grade=False
+    )
+    bank = issuer_priority_tier(kind=IssuerKind.BANK, active_issues=50, has_investment_grade=False)
+    assert active_non_ig < active_ig < inactive_non_ig < bank

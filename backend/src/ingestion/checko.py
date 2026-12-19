@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
-from urllib.parse import urlencode
 
 import structlog
 
@@ -38,6 +37,7 @@ class LegalCasesAggregate:
 
     total_count: int
     total_sum: Decimal
+    today_request_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,14 +81,37 @@ def _to_int(value: Any) -> int:
 
 
 def parse_legal_cases_aggregate(payload: Any) -> LegalCasesAggregate:
-    """Извлечь ``ЗапВсего`` и ``ОбщСуммИск`` из ответа Checko (в ``data`` или корне)."""
+    """Извлечь ``ЗапВсего``, ``ОбщСуммИск`` и счётчик запросов из ответа Checko."""
     if not isinstance(payload, Mapping):
         return LegalCasesAggregate(total_count=0, total_sum=ZERO)
+    meta = payload.get("meta")
+    today_count: int | None = None
+    if isinstance(meta, Mapping):
+        raw_today = meta.get("today_request_count")
+        if isinstance(raw_today, int) and not isinstance(raw_today, bool) and raw_today >= 0:
+            today_count = raw_today
     data = payload.get("data")
     container = data if isinstance(data, Mapping) else payload
     count = _to_int(container.get("ЗапВсего"))
     total = _to_decimal(container.get("ОбщСуммИск"))
-    return LegalCasesAggregate(total_count=count, total_sum=total)
+    return LegalCasesAggregate(
+        total_count=count,
+        total_sum=total,
+        today_request_count=today_count,
+    )
+
+
+def _check_meta_ok(payload: Any) -> None:
+    """Проверить ``meta.status`` в ответе Checko API v2."""
+    if not isinstance(payload, Mapping):
+        msg = "Checko API v2 returned non-object payload"
+        raise ValueError(msg)
+    meta = payload.get("meta")
+    if isinstance(meta, Mapping):
+        status = meta.get("status")
+        if status is not None and status != "ok":
+            msg = f"Checko API v2 meta.status={status!r}"
+            raise MarketHttpError(msg)
 
 
 class CheckoClient:
@@ -106,6 +129,7 @@ class CheckoClient:
         self._api_key = (api_key or "").strip() or None
         self._budget = max(0, daily_budget)
         self._used = 0
+        self._server_today_count: int | None = None
         self._pause_seconds = max(0.0, pause_seconds)
 
     @property
@@ -114,9 +138,15 @@ class CheckoClient:
         return self._api_key is not None
 
     @property
+    def server_today_request_count(self) -> int | None:
+        """Суточный счётчик запросов на стороне Checko (``meta.today_request_count``)."""
+        return self._server_today_count
+
+    @property
     def remaining_budget(self) -> int:
-        """Остаток суточного бюджета запросов в текущем прогоне."""
-        return max(0, self._budget - self._used)
+        """Остаток суточного бюджета запросов с учётом локального и серверного счётчиков."""
+        effective_used = max(self._used, self._server_today_count or 0)
+        return max(0, self._budget - effective_used)
 
     @property
     def requests_used(self) -> int:
@@ -128,11 +158,17 @@ class CheckoClient:
         if self._pause_seconds > 0:
             await asyncio.sleep(self._pause_seconds)
         full_params = {"key": self._api_key, "limit": "1", **params}
-        url = f"{CHECKO_LEGAL_CASES_URL}?{urlencode(full_params)}"
-        text = await self._client.get_text(url)
+        text = await self._client.get_text(CHECKO_LEGAL_CASES_URL, params=full_params)
         self._used += 1
         payload = json.loads(text)
-        return parse_legal_cases_aggregate(payload), payload
+        _check_meta_ok(payload)
+        agg = parse_legal_cases_aggregate(payload)
+        if agg.today_request_count is not None:
+            self._server_today_count = max(
+                self._server_today_count or 0,
+                agg.today_request_count,
+            )
+        return agg, payload
 
     async def fetch_issuer_litigation(
         self,
@@ -161,6 +197,16 @@ class CheckoClient:
         used_before = self._used
         try:
             agg_90, p90 = await self._query_cases({**base, "date_from": d_90, "date_to": today_s})
+            # Если серверный счётчик meta.today_request_count уже исчерпал бюджет,
+            # обрываем срез после первого ответа, не дожигая оставшиеся 4 запроса.
+            if self.remaining_budget < 4:
+                logger.info(
+                    "checko_budget_exhausted_mid_issuer",
+                    inn=inn,
+                    server_today_request_count=self._server_today_count,
+                    budget=self._budget,
+                )
+                return None
             agg_180, p180 = await self._query_cases(
                 {**base, "date_from": d_180, "date_to": today_s}
             )
@@ -168,7 +214,10 @@ class CheckoClient:
                 {**base, "date_from": d_base_start, "date_to": d_base_end}
             )
             agg_active, pactive = await self._query_cases({**base, "active": "true"})
-            agg_bankr, pbankr = await self._query_cases({"inn": inn, "type": "Б", "active": "true"})
+            # Без role=defendant кредиторы в чужих банкротствах дают ложный стоп-фактор.
+            agg_bankr, pbankr = await self._query_cases(
+                {"inn": inn, "role": "defendant", "type": "Б", "active": "true"}
+            )
         except (MarketHttpError, ValueError) as exc:
             logger.warning("checko_lookup_failed", inn=inn, error=type(exc).__name__)
             return None

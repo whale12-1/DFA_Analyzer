@@ -252,20 +252,17 @@ async def _load_latest_bank_metrics(session: AsyncSession) -> dict[str, IssuerBa
 async def _load_latest_litigation(
     session: AsyncSession,
 ) -> dict[str, IssuerLitigationSnapshot]:
-    latest = (
-        select(
-            IssuerLitigationSnapshot.issuer_inn,
-            func.max(IssuerLitigationSnapshot.id).label("max_id"),
-        )
-        .group_by(IssuerLitigationSnapshot.issuer_inn)
-        .subquery()
-    )
     rows = await session.scalars(
-        select(IssuerLitigationSnapshot).join(
-            latest, IssuerLitigationSnapshot.id == latest.c.max_id
+        select(IssuerLitigationSnapshot).order_by(
+            IssuerLitigationSnapshot.as_of_date.desc(),
+            IssuerLitigationSnapshot.id.desc(),
         )
     )
-    return {row.issuer_inn: row for row in rows}
+    latest: dict[str, IssuerLitigationSnapshot] = {}
+    for row in rows:
+        if row.issuer_inn not in latest:
+            latest[row.issuer_inn] = row
+    return latest
 
 
 async def recompute_risks(

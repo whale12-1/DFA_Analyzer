@@ -14,7 +14,7 @@ def configure_logging(settings: Settings) -> None:
     """Сконфигурировать structlog + стандартный logging один раз при старте."""
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
-    for noisy_logger in ("uvicorn.access", "sqlalchemy.engine.Engine"):
+    for noisy_logger in ("uvicorn.access", "sqlalchemy.engine.Engine", "httpx", "httpcore"):
         logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
     renderer: structlog.types.Processor = (
