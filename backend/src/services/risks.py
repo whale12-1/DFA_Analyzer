@@ -35,7 +35,7 @@ from domain.debt_spiral import DfaIssueSnapshot
 from domain.ratings import IssuerRatingSnapshot
 from domain.ratios import FinancialYear
 from domain.scoring import IssuerProfile, IssuerRiskScoring, score_issuer
-from domain.types import RiskLevel
+from domain.types import ExtractionStatus, RiskLevel
 
 logger = structlog.get_logger(__name__)
 
@@ -101,6 +101,10 @@ def issue_snapshot(issue: DfaIssue) -> DfaIssueSnapshot:
         coupon_rate=issue.coupon_rate,
         floater_spread=issue.floater_spread,
         coupon_type=issue.coupon_type,
+        is_verified=(
+            issue.extraction_status is ExtractionStatus.COMPLETE
+            and not issue.external_id.startswith("CFARF-")
+        ),
     )
 
 
@@ -200,6 +204,30 @@ async def load_issuers_for_risk(session: AsyncSession) -> list[Issuer]:
         selectinload(Issuer.ratings),
     )
     return list((await session.scalars(statement)).unique().all())
+
+
+async def load_issuer_bank_metrics(
+    session: AsyncSession, inn: str
+) -> tuple[IssuerBankMetrics, ...]:
+    """Все срезы банковской отчётности ЦБ РФ по ИНН (от новых к старым)."""
+    rows = await session.scalars(
+        select(IssuerBankMetrics)
+        .where(IssuerBankMetrics.issuer_inn == inn)
+        .order_by(IssuerBankMetrics.report_date.desc())
+    )
+    return tuple(rows.all())
+
+
+async def load_issuer_latest_litigation(
+    session: AsyncSession, inn: str
+) -> IssuerLitigationSnapshot | None:
+    """Последний снимок арбитража/Федресурса по ИНН."""
+    return await session.scalar(
+        select(IssuerLitigationSnapshot)
+        .where(IssuerLitigationSnapshot.issuer_inn == inn)
+        .order_by(IssuerLitigationSnapshot.as_of_date.desc(), IssuerLitigationSnapshot.id.desc())
+        .limit(1)
+    )
 
 
 async def _load_latest_bank_metrics(session: AsyncSession) -> dict[str, IssuerBankMetrics]:

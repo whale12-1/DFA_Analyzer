@@ -96,5 +96,7 @@ async def get_market_meta(session: SessionDep) -> MarketMetaResponse:
         ),
         issuers_with_financials_count=overview.issuers_with_financials_total,
         issuers_with_ratings_count=overview.issuers_with_ratings_total,
+        issuers_with_bank_metrics_count=overview.issuers_with_bank_metrics_total,
+        issuers_with_litigation_count=overview.issuers_with_litigation_total,
         generated_at=utc_now(),
     )

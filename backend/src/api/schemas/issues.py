@@ -48,6 +48,13 @@ class IssueListItem(ApiModel):
     risk_level: RiskLevel | None = Field(
         default=None, description="Уровень риска эмитента; null — эмитент ещё не связан по ИНН"
     )
+    risk_data_status: str | None = Field(
+        default=None,
+        description=(
+            "Достаточность данных о риске: assessed / data_insufficient / unknown / "
+            "missing_inn / missing_metrics"
+        ),
+    )
     coupon_type: CouponType | None = Field(
         default=None, description="Тип купона; null — параметры только в PDF решения"
     )
@@ -273,6 +280,13 @@ class IssueCardResponse(ApiModel):
         description="Актуальный действующий рейтинг эмитента (АКРА / Эксперт РА)",
     )
     risk_level: RiskLevel | None
+    risk_data_status: str | None = Field(
+        default=None,
+        description=(
+            "Достаточность данных о риске: assessed / data_insufficient / unknown / "
+            "missing_inn / missing_metrics"
+        ),
+    )
     coupon_type: CouponType | None
     nominal: str | None
     issue_volume: str | None

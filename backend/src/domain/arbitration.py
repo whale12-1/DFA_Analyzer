@@ -133,6 +133,8 @@ def _bankruptcy_signals(
     snapshot: LitigationSnapshot,
     *,
     reference_date: date,
+    has_investment_grade: bool = False,
+    is_healthy_bank: bool = False,
 ) -> list[ArbitrationSignal]:
     signals: list[ArbitrationSignal] = []
     if snapshot.fedresurs_is_bankrupt:
@@ -172,18 +174,53 @@ def _bankruptcy_signals(
     if last_date is not None:
         age_days = max(0, (reference_date - last_date).days)
         if age_days <= INTENTION_HIGH_DAYS:
-            signals.append(
-                ArbitrationSignal(
-                    code="bankruptcy_intention_recent",
-                    severity=RiskSeverity.HIGH,
-                    title="Свежее уведомление о намерении банкротить эмитента",
-                    detail=(
-                        f"в Федресурсе опубликовано намерение кредитора от "
-                        f"{last_date.isoformat()} ({age_days} дн. назад)"
-                    ),
-                    params={"date": last_date.isoformat(), "age_days": age_days},
-                )
+            single_unconfirmed = (
+                not snapshot.fedresurs_is_bankrupt
+                and (snapshot.bankruptcy_cases_active or 0) == 0
+                and snapshot.fedresurs_debtor_intentions_90d <= 1
+                and (has_investment_grade or is_healthy_bank)
             )
+            if single_unconfirmed:
+                basis = (
+                    "устойчивый банк по нормативам ЦБ РФ"
+                    if is_healthy_bank
+                    else "инвестиционный рейтинг"
+                )
+                signals.append(
+                    ArbitrationSignal(
+                        code="bankruptcy_intention_recent",
+                        severity=RiskSeverity.MEDIUM,
+                        title="Одиночное уведомление о намерении банкротить эмитента",
+                        detail=(
+                            "в Федресурсе опубликовано одиночное намерение кредитора от "
+                            f"{last_date.isoformat()} ({age_days} дн. назад); процедура "
+                            "банкротства и активные дела не выявлены, уровень ограничен "
+                            f"до среднего ({basis})"
+                        ),
+                        params={
+                            "date": last_date.isoformat(),
+                            "age_days": age_days,
+                            "intentions_90d": snapshot.fedresurs_debtor_intentions_90d,
+                        },
+                    )
+                )
+            else:
+                signals.append(
+                    ArbitrationSignal(
+                        code="bankruptcy_intention_recent",
+                        severity=RiskSeverity.HIGH,
+                        title="Свежее уведомление о намерении банкротить эмитента",
+                        detail=(
+                            f"в Федресурсе опубликовано намерение кредитора от "
+                            f"{last_date.isoformat()} ({age_days} дн. назад)"
+                        ),
+                        params={
+                            "date": last_date.isoformat(),
+                            "age_days": age_days,
+                            "intentions_90d": snapshot.fedresurs_debtor_intentions_90d,
+                        },
+                    )
+                )
         elif age_days <= INTENTION_MEDIUM_DAYS:
             signals.append(
                 ArbitrationSignal(
@@ -413,11 +450,18 @@ def evaluate_arbitration_risk(
     revenue: Decimal | None = None,
     equity: Decimal | None = None,
     bank_metrics: BankCapitalSnapshot | None = None,
+    has_investment_grade: bool = False,
+    is_healthy_bank: bool = False,
 ) -> list[ArbitrationSignal]:
     """Оценить арбитражные и банкротные сигналы эмитента."""
     if snapshot is None:
         return []
-    signals = _bankruptcy_signals(snapshot, reference_date=reference_date)
+    signals = _bankruptcy_signals(
+        snapshot,
+        reference_date=reference_date,
+        has_investment_grade=has_investment_grade,
+        is_healthy_bank=is_healthy_bank,
+    )
     if kind is IssuerKind.BANK:
         signals.extend(_bank_lawsuit_signals(snapshot, bank_metrics=bank_metrics))
     else:

@@ -373,6 +373,27 @@ def _check_coupon_rate(terms: ExtractedIssueTerms, notes: list[ExtractionNote]) 
     return value
 
 
+#: Допустимая цена размещения в % от номинала (защита от ошибок единиц вроде 909%).
+MAX_PLACEMENT_PRICE_PERCENT = Decimal("200")
+
+
+def _check_placement_price(terms: ExtractedIssueTerms, notes: list[ExtractionNote]) -> None:
+    """Проверить адекватность цены размещения (0 < price <= 200%)."""
+    price = terms.placement_price_percent
+    if price is None:
+        return
+    if price <= ZERO or price > MAX_PLACEMENT_PRICE_PERCENT:
+        notes.append(
+            ExtractionNote(
+                code="placement_price_out_of_range",
+                message=(
+                    f"Цена размещения вне разумного диапазона (0; {MAX_PLACEMENT_PRICE_PERCENT}%]: "
+                    f"{price}%."
+                ),
+            )
+        )
+
+
 #: Коды замечаний, которые означают противоречие в данных (нужна ручная проверка).
 CONFLICT_CODES = frozenset(
     {
@@ -380,6 +401,7 @@ CONFLICT_CODES = frozenset(
         "invalid_ogrn",
         "volume_mismatch",
         "coupon_rate_out_of_range",
+        "placement_price_out_of_range",
         "dates_order",
         "coupon_dates_out_of_range",
         "quantity_out_of_range",
@@ -419,6 +441,7 @@ def validate_extracted_terms(terms: ExtractedIssueTerms) -> ExtractionVerdict:
     ogrn = _check_ogrn(terms, notes)
     nominal, volume = _check_volume(terms, notes)
     rate = _check_coupon_rate(terms, notes)
+    _check_placement_price(terms, notes)
     placement, maturity, payment_dates = _check_dates(terms, notes)
 
     if terms.quantity is not None and not 0 < terms.quantity <= MAX_QUANTITY:

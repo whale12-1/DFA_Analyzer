@@ -10,8 +10,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from api.middleware import RequestContextMiddleware
@@ -102,6 +103,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["X-Request-ID"],
     )
     application.add_middleware(RequestContextMiddleware)
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        """Вернуть JSON 500 через CORSMiddleware, чтобы браузер не терял заголовки CORS."""
+        logger.exception("unhandled_api_error", path=request.url.path, error=str(exc))
+        origin = request.headers.get("origin")
+        headers: dict[str, str] = {}
+        if origin and (origin in app_settings.cors_origins or "*" in app_settings.cors_origins):
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Access-Control-Allow-Credentials"] = "true"
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Внутренняя ошибка сервера"},
+            headers=headers,
+        )
 
     application.include_router(health.router)
     application.include_router(issues.router, prefix=app_settings.api_prefix)

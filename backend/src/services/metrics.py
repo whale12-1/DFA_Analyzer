@@ -71,6 +71,7 @@ from domain.tax import NDFL_BASE_RATE, NDFL_PROGRESSIVE_RATE, net_position_flat
 from domain.types import (
     CouponType,
     ExtractionStatus,
+    FlowType,
     InstrumentKind,
     KeyRateSource,
     MetricsSkipReason,
@@ -375,6 +376,20 @@ def evaluate_issue_metrics(
         or not issue.cashflows
     ):
         return _log_skip(issue, MetricsSkipReason.INCOMPLETE_DATA)
+    if issue.maturity_date <= issue.placement_date:
+        return _log_skip(issue, MetricsSkipReason.NEEDS_REVIEW)
+    if issue.placement_price_percent is not None and (
+        issue.placement_price_percent <= ZERO or issue.placement_price_percent > Decimal("200")
+    ):
+        return _log_skip(issue, MetricsSkipReason.NEEDS_REVIEW)
+    redemption_sum = sum(
+        (cf.amount for cf in issue.cashflows if cf.flow_type is FlowType.REDEMPTION),
+        ZERO,
+    )
+    if redemption_sum > ZERO:
+        ratio = redemption_sum / issue.nominal
+        if ratio > Decimal("2") or ratio < Decimal("0.5"):
+            return _log_skip(issue, MetricsSkipReason.NEEDS_REVIEW)
     try:
         values = compute_issue_metrics(issue, bonds=bonds, context=context)
     except DOMAIN_METRICS_ERRORS as exc:

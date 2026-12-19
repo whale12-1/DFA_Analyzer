@@ -9,8 +9,10 @@ from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.time import moscow_today
+from db.models.bank_metrics import IssuerBankMetrics
 from db.models.issue import DfaIssue
 from db.models.issuer import Issuer, IssuerFinancial
+from db.models.litigation import IssuerLitigationSnapshot
 from db.models.moex import MoexBond
 from db.models.rates import CbrKeyRate, OfzYieldCurve
 from db.models.rating import IssuerRating
@@ -43,6 +45,8 @@ class MarketOverview:
     ratings_raexpert_run: SyncRun | None = None
     issuers_with_financials_total: int = 0
     issuers_with_ratings_total: int = 0
+    issuers_with_bank_metrics_total: int = 0
+    issuers_with_litigation_total: int = 0
 
 
 async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
@@ -179,6 +183,12 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         )
         or 0
     )
+    issuers_with_bank_metrics_total = (
+        await session.scalar(select(func.count(distinct(IssuerBankMetrics.issuer_inn)))) or 0
+    )
+    issuers_with_litigation_total = (
+        await session.scalar(select(func.count(distinct(IssuerLitigationSnapshot.issuer_inn)))) or 0
+    )
 
     return MarketOverview(
         key_rate=key_rate,
@@ -202,4 +212,6 @@ async def fetch_market_overview(session: AsyncSession) -> MarketOverview:
         ratings_raexpert_run=ratings_raexpert_run,
         issuers_with_financials_total=issuers_with_financials_total,
         issuers_with_ratings_total=issuers_with_ratings_total,
+        issuers_with_bank_metrics_total=issuers_with_bank_metrics_total,
+        issuers_with_litigation_total=issuers_with_litigation_total,
     )

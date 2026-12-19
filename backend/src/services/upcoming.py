@@ -353,6 +353,12 @@ async def _load_announcement_items(session: AsyncSession, *, now: datetime) -> l
 
     items: list[UpcomingItem] = []
     for row in rows:
+        if (
+            row.stage is AnnouncementStage.OPEN_BOOK
+            and row.book_end_at is not None
+            and row.book_end_at <= now
+        ):
+            continue
         anchor = row.book_start_at if row.stage is AnnouncementStage.SCHEDULED else row.book_end_at
         days_left, hours_left = time_left(anchor, now=now)
         issuer = issuers.get(row.matched_issuer_id) if row.matched_issuer_id else None

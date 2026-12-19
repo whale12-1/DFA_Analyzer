@@ -1216,6 +1216,22 @@ def _strong_debt_coverage(ratios: FinancialRatios) -> bool:
     )
 
 
+#: Минимальный запас норматива Н1.0 для устойчивого банка (норматив ЦБ 8% + буфер).
+BANK_HEALTHY_N1_0_MIN = Decimal("10.0")
+
+
+def _is_healthy_bank(profile: IssuerProfile, kind: IssuerKind) -> bool:
+    """Банк с подтверждённым капиталом ЦБ РФ и комфортным нормативом Н1.0."""
+    if kind is not IssuerKind.BANK or profile.bank_metrics is None:
+        return False
+    bm = profile.bank_metrics
+    return (
+        bm.effective_capital is not None
+        and bm.n1_0 is not None
+        and bm.n1_0 >= BANK_HEALTHY_N1_0_MIN
+    )
+
+
 def _routine_funding_basis(
     profile: IssuerProfile,
     ratios: FinancialRatios,
@@ -1227,6 +1243,7 @@ def _routine_funding_basis(
     Возвращает ``(вид, пояснение)`` или ``None``:
 
     * ``spv`` — структура фондирования: серийные выпуски её бизнес-модель;
+    * ``bank_cbr`` — устойчивый банк по нормативам ЦБ РФ (Н1.0 >= 10%, капитал ф.123/806);
     * ``rating`` — действующий инвестиционный рейтинг (``BBB-`` и выше);
     * ``coverage`` — проценты и краткосрочный долг покрываются с запасом;
     * ``scale`` — крупный бизнес (выручка от 10 млрд ₽) с умеренной нагрузкой
@@ -1241,6 +1258,13 @@ def _routine_funding_basis(
     investment = _investment_rating_code(profile)
     if investment is not None:
         return "rating", f"у эмитента инвестиционный рейтинг {investment}"
+    if _is_healthy_bank(profile, kind) and profile.bank_metrics is not None:
+        bm = profile.bank_metrics
+        return (
+            "bank_cbr",
+            f"банк с нормативом Н1.0 {bm.n1_0:.2f}% и капиталом "
+            f"{format_rub(bm.effective_capital or ZERO)} (отчётность ЦБ РФ)",
+        )
     if _strong_debt_coverage(ratios):
         return "coverage", "покрытие процентов и краткосрочного долга в норме"
     latest = ratios.latest
@@ -1603,13 +1627,26 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
         if bm.total_assets_f806 is not None:
             parts.append(f"активы {format_rub(bm.total_assets_f806)}")
         if parts:
+            bm_params: dict[str, object] = {"report_date": bm.report_date.isoformat()}
+            if bm.n1_0 is not None:
+                bm_params["n1_0"] = str(bm.n1_0)
+            if bm.n1_1 is not None:
+                bm_params["n1_1"] = str(bm.n1_1)
+            if bm.n1_2 is not None:
+                bm_params["n1_2"] = str(bm.n1_2)
+            if bm.capital_f123 is not None:
+                bm_params["capital_f123"] = str(bm.capital_f123)
+            if bm.total_assets_f806 is not None:
+                bm_params["total_assets_f806"] = str(bm.total_assets_f806)
+            if bm.net_profit_f807 is not None:
+                bm_params["net_profit_f807"] = str(bm.net_profit_f807)
             factors.append(
                 RiskFactor(
                     code="bank_cbr_metrics",
                     severity=RiskSeverity.INFO,
                     title=f"Отчётность ЦБ РФ на {bm.report_date.isoformat()}",
                     detail=", ".join(parts),
-                    params={"report_date": bm.report_date.isoformat()},
+                    params=bm_params,
                 )
             )
     if profile.litigation is not None:
@@ -1620,6 +1657,8 @@ def score_issuer(profile: IssuerProfile) -> IssuerRiskScoring:
             revenue=latest.revenue if latest is not None else None,
             equity=latest.equity if latest is not None else None,
             bank_metrics=profile.bank_metrics,
+            has_investment_grade=_investment_rating_code(profile) is not None,
+            is_healthy_bank=_is_healthy_bank(profile, kind),
         ):
             factors.append(
                 RiskFactor(

@@ -87,4 +87,10 @@ class MarketMetaResponse(ApiModel):
     issuers_with_ratings_count: int = Field(
         default=0, description="Сколько эмитентов имеют действующий рейтинг агентств"
     )
+    issuers_with_bank_metrics_count: int = Field(
+        default=0, description="Сколько банков имеют загруженные нормативы ЦБ РФ"
+    )
+    issuers_with_litigation_count: int = Field(
+        default=0, description="Сколько эмитентов имеют снимок арбитража / Федресурса"
+    )
     generated_at: datetime

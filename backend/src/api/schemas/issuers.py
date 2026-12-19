@@ -9,6 +9,7 @@ from pydantic import Field
 
 from api.schemas.common import ApiModel
 from api.schemas.issues import IssueListItem
+from domain.issuer_kind import IssuerKind
 from domain.types import LiquidityTier, RatingQuality, RiskLevel, RiskSeverity
 
 
@@ -183,6 +184,67 @@ class MoexBondItem(ApiModel):
     )
 
 
+class IssuerBankMetricsSchema(ApiModel):
+    """Срез банковской отчётности и нормативов ЦБ РФ (ф.123 / 806 / 807)."""
+
+    report_date: date = Field(description="Отчётная дата среза ЦБ РФ")
+    reg_number: int = Field(description="Регистрационный номер КО в Банке России")
+    capital_f123: str | None = Field(default=None, description="Капитал (форма 123), ₽")
+    total_assets_f806: str | None = Field(default=None, description="Всего активов (форма 806), ₽")
+    total_liabilities_f806: str | None = Field(
+        default=None, description="Всего обязательств (форма 806), ₽"
+    )
+    equity_f806: str | None = Field(
+        default=None, description="Источники собственных средств (форма 806), ₽"
+    )
+    net_profit_f807: str | None = Field(
+        default=None, description="Прибыль (убыток) за период (форма 807), ₽"
+    )
+    n1_0: str | None = Field(default=None, description="Норматив достаточности капитала Н1.0, %")
+    n1_1: str | None = Field(default=None, description="Норматив базового капитала Н1.1, %")
+    n1_2: str | None = Field(default=None, description="Норматив основного капитала Н1.2, %")
+    source: str = Field(default="cbr_soap", description="Источник данных: cbr_soap")
+    fetched_at: datetime | None = Field(default=None, description="Момент загрузки (UTC)")
+
+
+class IssuerLitigationSnapshotSchema(ApiModel):
+    """Снимок арбитражных исков (ответчик) и банкротных сигналов Федресурса."""
+
+    as_of_date: date = Field(description="Дата среза агрегатов (МСК)")
+    fetched_at: datetime = Field(description="Момент получения данных (UTC)")
+    source: str = Field(description="Источник: fedresurs / checko / merged")
+    def_count_90d: int | None = Field(default=None, description="Дел (ответчик) за 90 дней")
+    def_sum_90d: str | None = Field(default=None, description="Сумма исков (ответчик) за 90 дн., ₽")
+    def_count_180d: int | None = Field(default=None, description="Дел (ответчик) за 180 дней")
+    def_sum_180d: str | None = Field(default=None, description="Сумма исков за 180 дн., ₽")
+    def_count_prev_365d: int | None = Field(
+        default=None, description="Базовая линия: дел за 365 дн."
+    )
+    def_sum_prev_365d: str | None = Field(
+        default=None, description="Базовая линия: сумма за 365 дн., ₽"
+    )
+    def_active_count: int | None = Field(default=None, description="Активные незавершённые дела")
+    def_active_sum: str | None = Field(default=None, description="Сумма активных исков, ₽")
+    material_threshold_used: str | None = Field(
+        default=None, description="Порог существенности одного иска (для банков), ₽"
+    )
+    bankruptcy_cases_active: int | None = Field(
+        default=None, description="Активные банкротные дела (тип Б)"
+    )
+    fedresurs_status_code: str | None = Field(
+        default=None, description="Код статуса юрлица в Федресурсе / ЕГРЮЛ"
+    )
+    fedresurs_is_bankrupt: bool = Field(
+        default=False, description="В процедуре банкротства / признан банкротом"
+    )
+    fedresurs_debtor_intentions_90d: int = Field(
+        default=0, description="Уведомлений кредиторов о намерении банкротить за 90 дн."
+    )
+    fedresurs_last_debtor_intention_date: date | None = Field(
+        default=None, description="Дата последнего намерения кредитора против эмитента"
+    )
+
+
 class IssuerCardResponse(ApiModel):
     """Полная карточка эмитента."""
 
@@ -209,6 +271,22 @@ class IssuerCardResponse(ApiModel):
         ),
     )
     risk_level: RiskLevel = Field(description="Уровень риска из БД (результат пайплайна)")
+    issuer_kind: IssuerKind | None = Field(
+        default=None,
+        description="Тип эмитента: bank / spv / leasing / corporate",
+    )
+    risk_data_status: str | None = Field(
+        default=None,
+        description="Достаточность данных о риске: assessed / data_insufficient / unknown",
+    )
+    bank_metrics: list[IssuerBankMetricsSchema] = Field(
+        default_factory=list,
+        description="Срезы банковской отчётности и нормативов ЦБ РФ (от новых к старым)",
+    )
+    litigation_snapshot: IssuerLitigationSnapshotSchema | None = Field(
+        default=None,
+        description="Последний снимок арбитражных дел и банкротных сигналов Федресурса",
+    )
     risk_factors: list[RiskFactor] = Field(
         description="Структурированные факторы риска: code, severity, title, detail"
     )

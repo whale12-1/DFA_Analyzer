@@ -59,6 +59,7 @@ class DfaIssueSnapshot:
     coupon_rate: Decimal | None = None
     floater_spread: Decimal | None = None
     coupon_type: CouponType | None = None
+    is_verified: bool = True
 
     @property
     def is_fixed_rate(self) -> bool:
@@ -317,9 +318,16 @@ def _funding_growth(
 
 
 def _funding_cost_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal | None:
-    """Ставка (или спред к КС) нового выпуска выросла на ≥ 200 б.п."""
+    """Ставка (или спред к КС) нового выпуска выросла на ≥ 200 б.п.
+
+    Учитываются только подтверждённые выпуски (``is_verified=True``), чтобы
+    непроверенные строки агрегаторов и ``needs_extraction`` не давали ложный
+    сигнал роста стоимости фондирования.
+    """
     fixed_group = [
-        issue for issue in issues if issue.is_fixed_rate and issue.placement_date is not None
+        issue
+        for issue in issues
+        if issue.is_verified and issue.is_fixed_rate and issue.placement_date is not None
     ]
     fixed_signal = _funding_growth(
         fixed_group,
@@ -331,7 +339,8 @@ def _funding_cost_signal(issues: Sequence[DfaIssueSnapshot]) -> DebtSpiralSignal
     floater_group = [
         issue
         for issue in issues
-        if issue.is_floater
+        if issue.is_verified
+        and issue.is_floater
         and issue.floater_spread is not None
         and issue.placement_date is not None
     ]

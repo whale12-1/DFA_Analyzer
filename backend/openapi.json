@@ -318,7 +318,9 @@
                 "spread_to_moex_bps",
                 "placement_date",
                 "maturity_date",
-                "risk_level"
+                "risk_level",
+                "issuer_name",
+                "title"
               ],
               "type": "string",
               "description": "Поле сортировки",
@@ -2334,6 +2336,18 @@
               }
             ]
           },
+          "risk_data_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Data Status",
+            "description": "Достаточность данных о риске: assessed / data_insufficient / unknown / missing_inn / missing_metrics"
+          },
           "coupon_type": {
             "anyOf": [
               {
@@ -2737,6 +2751,18 @@
               }
             ],
             "description": "Уровень риска эмитента; null — эмитент ещё не связан по ИНН"
+          },
+          "risk_data_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Data Status",
+            "description": "Достаточность данных о риске: assessed / data_insufficient / unknown / missing_inn / missing_metrics"
           },
           "coupon_type": {
             "anyOf": [
@@ -4184,6 +4210,144 @@
         "title": "IssuerAuditSourceItem",
         "description": "Сохранённый исходный отчёт эмитента (контур Raw)."
       },
+      "IssuerBankMetricsSchema": {
+        "properties": {
+          "report_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Report Date",
+            "description": "Отчётная дата среза ЦБ РФ"
+          },
+          "reg_number": {
+            "type": "integer",
+            "title": "Reg Number",
+            "description": "Регистрационный номер КО в Банке России"
+          },
+          "capital_f123": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital F123",
+            "description": "Капитал (форма 123), ₽"
+          },
+          "total_assets_f806": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Assets F806",
+            "description": "Всего активов (форма 806), ₽"
+          },
+          "total_liabilities_f806": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Liabilities F806",
+            "description": "Всего обязательств (форма 806), ₽"
+          },
+          "equity_f806": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity F806",
+            "description": "Источники собственных средств (форма 806), ₽"
+          },
+          "net_profit_f807": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit F807",
+            "description": "Прибыль (убыток) за период (форма 807), ₽"
+          },
+          "n1_0": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N1 0",
+            "description": "Норматив достаточности капитала Н1.0, %"
+          },
+          "n1_1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N1 1",
+            "description": "Норматив базового капитала Н1.1, %"
+          },
+          "n1_2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N1 2",
+            "description": "Норматив основного капитала Н1.2, %"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Источник данных: cbr_soap",
+            "default": "cbr_soap"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "Момент загрузки (UTC)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "report_date",
+          "reg_number"
+        ],
+        "title": "IssuerBankMetricsSchema",
+        "description": "Срез банковской отчётности и нормативов ЦБ РФ (ф.123 / 806 / 807)."
+      },
       "IssuerCardResponse": {
         "properties": {
           "issuer_id": {
@@ -4256,6 +4420,48 @@
           "risk_level": {
             "$ref": "#/components/schemas/RiskLevel",
             "description": "Уровень риска из БД (результат пайплайна)"
+          },
+          "issuer_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuerKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Тип эмитента: bank / spv / leasing / corporate"
+          },
+          "risk_data_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Data Status",
+            "description": "Достаточность данных о риске: assessed / data_insufficient / unknown"
+          },
+          "bank_metrics": {
+            "items": {
+              "$ref": "#/components/schemas/IssuerBankMetricsSchema"
+            },
+            "type": "array",
+            "title": "Bank Metrics",
+            "description": "Срезы банковской отчётности и нормативов ЦБ РФ (от новых к старым)"
+          },
+          "litigation_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssuerLitigationSnapshotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Последний снимок арбитражных дел и банкротных сигналов Федресурса"
           },
           "risk_factors": {
             "items": {
@@ -4990,6 +5196,204 @@
         "title": "IssuerFinancialRatiosSchema",
         "description": "Коэффициенты по последнему раскрытому году и динамика год к году."
       },
+      "IssuerKind": {
+        "type": "string",
+        "enum": [
+          "bank",
+          "spv",
+          "leasing",
+          "corporate"
+        ],
+        "title": "IssuerKind",
+        "description": "Тип эмитента для выбора применимых порогов скоринга."
+      },
+      "IssuerLitigationSnapshotSchema": {
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "title": "As Of Date",
+            "description": "Дата среза агрегатов (МСК)"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At",
+            "description": "Момент получения данных (UTC)"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Источник: fedresurs / checko / merged"
+          },
+          "def_count_90d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Count 90D",
+            "description": "Дел (ответчик) за 90 дней"
+          },
+          "def_sum_90d": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Sum 90D",
+            "description": "Сумма исков (ответчик) за 90 дн., ₽"
+          },
+          "def_count_180d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Count 180D",
+            "description": "Дел (ответчик) за 180 дней"
+          },
+          "def_sum_180d": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Sum 180D",
+            "description": "Сумма исков за 180 дн., ₽"
+          },
+          "def_count_prev_365d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Count Prev 365D",
+            "description": "Базовая линия: дел за 365 дн."
+          },
+          "def_sum_prev_365d": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Sum Prev 365D",
+            "description": "Базовая линия: сумма за 365 дн., ₽"
+          },
+          "def_active_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Active Count",
+            "description": "Активные незавершённые дела"
+          },
+          "def_active_sum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def Active Sum",
+            "description": "Сумма активных исков, ₽"
+          },
+          "material_threshold_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Threshold Used",
+            "description": "Порог существенности одного иска (для банков), ₽"
+          },
+          "bankruptcy_cases_active": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bankruptcy Cases Active",
+            "description": "Активные банкротные дела (тип Б)"
+          },
+          "fedresurs_status_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fedresurs Status Code",
+            "description": "Код статуса юрлица в Федресурсе / ЕГРЮЛ"
+          },
+          "fedresurs_is_bankrupt": {
+            "type": "boolean",
+            "title": "Fedresurs Is Bankrupt",
+            "description": "В процедуре банкротства / признан банкротом",
+            "default": false
+          },
+          "fedresurs_debtor_intentions_90d": {
+            "type": "integer",
+            "title": "Fedresurs Debtor Intentions 90D",
+            "description": "Уведомлений кредиторов о намерении банкротить за 90 дн.",
+            "default": 0
+          },
+          "fedresurs_last_debtor_intention_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fedresurs Last Debtor Intention Date",
+            "description": "Дата последнего намерения кредитора против эмитента"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "as_of_date",
+          "fetched_at",
+          "source"
+        ],
+        "title": "IssuerLitigationSnapshotSchema",
+        "description": "Снимок арбитражных исков (ответчик) и банкротных сигналов Федресурса."
+      },
       "IssuerOption": {
         "properties": {
           "inn": {
@@ -5377,6 +5781,18 @@
             "type": "integer",
             "title": "Issuers With Ratings Count",
             "description": "Сколько эмитентов имеют действующий рейтинг агентств",
+            "default": 0
+          },
+          "issuers_with_bank_metrics_count": {
+            "type": "integer",
+            "title": "Issuers With Bank Metrics Count",
+            "description": "Сколько банков имеют загруженные нормативы ЦБ РФ",
+            "default": 0
+          },
+          "issuers_with_litigation_count": {
+            "type": "integer",
+            "title": "Issuers With Litigation Count",
+            "description": "Сколько эмитентов имеют снимок арбитража / Федресурса",
             "default": 0
           },
           "generated_at": {

@@ -30,6 +30,8 @@ SortField = Literal[
     "placement_date",
     "maturity_date",
     "risk_level",
+    "issuer_name",
+    "title",
 ]
 SortOrder = Literal["asc", "desc"]
 #: Источник данных скринера: всё, только живые ОИС или только демо-seed.
@@ -48,6 +50,8 @@ SORT_FIELDS: tuple[SortField, ...] = (
     "placement_date",
     "maturity_date",
     "risk_level",
+    "issuer_name",
+    "title",
 )
 DEFAULT_SORT: SortField = "net_xirr_13"
 
@@ -285,15 +289,18 @@ def _apply_filters[*SelectTs](stmt: Select[*SelectTs], filters: IssueFilters) ->
             )
         )
     if filters.search:
-        pattern = f"%{filters.search.strip().lower()}%"
+        raw = filters.search.strip()
+        escaped = raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped.lower()}%"
+        inn_pattern = f"%{escaped}%"
         stmt = stmt.where(
             or_(
-                func.lower(Issuer.name).like(pattern),
-                func.lower(Issuer.short_name).like(pattern),
-                func.lower(DfaIssue.issuer_name).like(pattern),
-                func.lower(DfaIssue.title).like(pattern),
-                func.lower(DfaIssue.external_id).like(pattern),
-                Issuer.inn.like(f"%{filters.search.strip()}%"),
+                func.lower(Issuer.name).like(pattern, escape="\\"),
+                func.lower(Issuer.short_name).like(pattern, escape="\\"),
+                func.lower(DfaIssue.issuer_name).like(pattern, escape="\\"),
+                func.lower(DfaIssue.title).like(pattern, escape="\\"),
+                func.lower(DfaIssue.external_id).like(pattern, escape="\\"),
+                Issuer.inn.like(inn_pattern, escape="\\"),
             )
         )
     return stmt
@@ -313,6 +320,10 @@ def sort_expression(sort_by: SortField) -> Any:
         return DfaIssue.placement_date
     if sort_by == "maturity_date":
         return DfaIssue.maturity_date
+    if sort_by == "issuer_name":
+        return func.lower(func.coalesce(Issuer.short_name, Issuer.name, DfaIssue.issuer_name))
+    if sort_by == "title":
+        return func.lower(func.coalesce(DfaIssue.external_id, DfaIssue.title))
     return RISK_SEVERITY
 
 
@@ -370,7 +381,14 @@ async def fetch_filter_options(
 ) -> tuple[list[str], list[tuple[str, str, RiskLevel]]]:
     """Справочники для панели фильтров: список ОИС и эмитентов."""
     ois_names = list(
-        (await session.scalars(select(DfaIssue.ois_name).distinct().order_by(DfaIssue.ois_name)))
+        (
+            await session.scalars(
+                select(DfaIssue.ois_name)
+                .where(DfaIssue.is_demo.is_(False))
+                .distinct()
+                .order_by(DfaIssue.ois_name)
+            )
+        )
         .unique()
         .all()
     )

@@ -35,9 +35,11 @@ from api.schemas.dossier import (
 from api.schemas.issuers import (
     DebtSpiralSchema,
     DebtSpiralSignalSchema,
+    IssuerBankMetricsSchema,
     IssuerCardResponse,
     IssuerFinancialItem,
     IssuerFinancialRatiosSchema,
+    IssuerLitigationSnapshotSchema,
     IssuerRatingItem,
     MoexBondItem,
     RiskAssessmentSchema,
@@ -65,7 +67,9 @@ from api.schemas.upcoming import (
     UpcomingSourceStatusSchema,
 )
 from core.time import moscow_today
+from db.models.bank_metrics import IssuerBankMetrics
 from db.models.issuer import Issuer, IssuerFinancial
+from db.models.litigation import IssuerLitigationSnapshot
 from db.models.metrics import IssueMetrics
 from db.models.moex import MoexBond
 from db.models.rating import IssuerRating
@@ -141,6 +145,7 @@ def issue_list_item(row: IssueRow) -> IssueListItem:
         issuer_credit_rating=issuer.credit_rating if issuer is not None else None,
         issuer_rating=issuer_rating_code(issuer),
         risk_level=issuer.risk_level if issuer is not None else None,
+        risk_data_status=row.risk_data_status,
         coupon_type=issue.coupon_type,
         nominal=money_to_str(issue.nominal),
         issue_volume=money_to_str(issue.issue_volume),
@@ -253,6 +258,7 @@ def issue_card_response(row: IssueRow) -> IssueCardResponse:
         issuer_credit_rating=issuer.credit_rating if issuer is not None else None,
         issuer_rating=issuer_rating_code(issuer),
         risk_level=issuer.risk_level if issuer is not None else None,
+        risk_data_status=row.risk_data_status,
         coupon_type=issue.coupon_type,
         nominal=money_to_str(issue.nominal),
         issue_volume=money_to_str(issue.issue_volume),
@@ -393,6 +399,51 @@ def moex_bond_item(bond: MoexBond, benchmarks: dict[str, tuple[str, ...]]) -> Mo
     )
 
 
+def bank_metrics_item(row: IssuerBankMetrics) -> IssuerBankMetricsSchema:
+    """ORM-строка банковских форм ЦБ РФ → схема API (Decimal → строки)."""
+    return IssuerBankMetricsSchema(
+        report_date=row.report_date,
+        reg_number=row.reg_number,
+        capital_f123=money_to_str(row.capital_f123),
+        total_assets_f806=money_to_str(row.total_assets_f806),
+        total_liabilities_f806=money_to_str(row.total_liabilities_f806),
+        equity_f806=money_to_str(row.equity_f806),
+        net_profit_f807=money_to_str(row.net_profit_f807),
+        n1_0=percent_to_str(row.n1_0),
+        n1_1=percent_to_str(row.n1_1),
+        n1_2=percent_to_str(row.n1_2),
+        source=row.source,
+        fetched_at=row.fetched_at,
+    )
+
+
+def litigation_snapshot_schema(
+    row: IssuerLitigationSnapshot | None,
+) -> IssuerLitigationSnapshotSchema | None:
+    """ORM-строка снимка арбитража/Федресурса → схема API."""
+    if row is None:
+        return None
+    return IssuerLitigationSnapshotSchema(
+        as_of_date=row.as_of_date,
+        fetched_at=row.fetched_at,
+        source=row.source,
+        def_count_90d=row.def_count_90d,
+        def_sum_90d=money_to_str(row.def_sum_90d),
+        def_count_180d=row.def_count_180d,
+        def_sum_180d=money_to_str(row.def_sum_180d),
+        def_count_prev_365d=row.def_count_prev_365d,
+        def_sum_prev_365d=money_to_str(row.def_sum_prev_365d),
+        def_active_count=row.def_active_count,
+        def_active_sum=money_to_str(row.def_active_sum),
+        material_threshold_used=money_to_str(row.material_threshold_used),
+        bankruptcy_cases_active=row.bankruptcy_cases_active,
+        fedresurs_status_code=row.fedresurs_status_code,
+        fedresurs_is_bankrupt=row.fedresurs_is_bankrupt,
+        fedresurs_debtor_intentions_90d=row.fedresurs_debtor_intentions_90d,
+        fedresurs_last_debtor_intention_date=row.fedresurs_last_debtor_intention_date,
+    )
+
+
 def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
     """Полная карточка эмитента с объяснимым риском, коэффициентами и спиралью."""
     issuer = data.issuer
@@ -409,6 +460,10 @@ def issuer_card_response(data: IssuerCardData) -> IssuerCardResponse:
         ratings=[issuer_rating_item(item) for item in issuer.ratings],
         best_rating=issuer_rating_code(issuer),
         risk_level=scoring.level,
+        issuer_kind=scoring.issuer_kind,
+        risk_data_status=data.risk_data_status,
+        bank_metrics=[bank_metrics_item(row) for row in data.bank_metrics],
+        litigation_snapshot=litigation_snapshot_schema(data.litigation_snapshot),
         risk_factors=[risk_factor_item(factor) for factor in scoring.factors],
         risk_reasons=reason_texts,
         risk_assessment=RiskAssessmentSchema(

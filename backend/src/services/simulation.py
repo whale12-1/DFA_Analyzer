@@ -194,9 +194,22 @@ async def simulate_issue(
         raise SimulationUnavailableError(
             "promised_yield_missing",
             (
-                "У выпуска нет материализованной доходности (issue_metrics.gross_xirr): "
-                "пересчитайте метрики (dev.ps1 recompute)"
+                "У выпуска нет материализованной доходности: параметры ещё не "
+                "рассчитаны или требуют проверки данных"
             ),
+        )
+    if metrics.gross_xirr < Decimal("0"):
+        raise SimulationUnavailableError(
+            "invalid_promised_yield",
+            (
+                f"Отрицательная расчётная доходность ({metrics.gross_xirr:.2f}%) — "
+                "требуется проверка номинала, цены размещения и графика выплат"
+            ),
+        )
+    if issue.nominal is not None and issue.nominal <= Decimal("0"):
+        raise SimulationUnavailableError(
+            "invalid_nominal",
+            "Некорректный номинал выпуска (<= 0 ₽) — симуляция недоступна",
         )
 
     key_rate = await _current_key_rate(session)
@@ -217,33 +230,41 @@ async def simulate_issue(
     has_call_option = _has_call_option(issue)
     coupon_type = issue.coupon_type or CouponType.FIXED
 
-    result = run_monte_carlo(
-        SimulationInput(
-            promised_xirr_pct=metrics.gross_xirr,
-            nominal=issue.nominal or DEFAULT_NOMINAL,
-            maturity_years=days_to_maturity / DAYS_IN_YEAR,
-            coupon_type=coupon_type,
-            floater_spread_pct=issue.floater_spread if coupon_type is CouponType.FLOATER else None,
-            key_rate_pct=key_rate_pct,
-            rating_grade=None if conservative is None else conservative.grade,
-            rating_label=None if conservative is None else conservative.rating,
-            has_negative_outlook=negative_outlook,
-            debt_to_equity=ratios.debt_to_equity,
-            debt_to_revenue=ratios.debt_to_revenue,
-            cash_to_short_term_debt=ratios.cash_to_short_term_debt,
-            net_margin=ratios.net_margin,
-            negative_equity=ratios.negative_equity,
-            revenue_yoy_pct=ratios.revenue_yoy_percent,
-            market_gspread_bps=(
-                issue.issuer.moex_bond_gspread_bps if issue.issuer is not None else None
-            ),
-            has_collateral=has_collateral,
-            has_call_option=has_call_option,
-            key_rate_shift_bps=key_rate_shift_bps,
-            revenue_shock_pct=revenue_shock_pct,
-            n_simulations=n_simulations,
+    try:
+        result = run_monte_carlo(
+            SimulationInput(
+                promised_xirr_pct=metrics.gross_xirr,
+                nominal=issue.nominal or DEFAULT_NOMINAL,
+                maturity_years=days_to_maturity / DAYS_IN_YEAR,
+                coupon_type=coupon_type,
+                floater_spread_pct=(
+                    issue.floater_spread if coupon_type is CouponType.FLOATER else None
+                ),
+                key_rate_pct=key_rate_pct,
+                rating_grade=None if conservative is None else conservative.grade,
+                rating_label=None if conservative is None else conservative.rating,
+                has_negative_outlook=negative_outlook,
+                debt_to_equity=ratios.debt_to_equity,
+                debt_to_revenue=ratios.debt_to_revenue,
+                cash_to_short_term_debt=ratios.cash_to_short_term_debt,
+                net_margin=ratios.net_margin,
+                negative_equity=ratios.negative_equity,
+                revenue_yoy_pct=ratios.revenue_yoy_percent,
+                market_gspread_bps=(
+                    issue.issuer.moex_bond_gspread_bps if issue.issuer is not None else None
+                ),
+                has_collateral=has_collateral,
+                has_call_option=has_call_option,
+                key_rate_shift_bps=key_rate_shift_bps,
+                revenue_shock_pct=revenue_shock_pct,
+                n_simulations=n_simulations,
+            )
         )
-    )
+    except ValueError as exc:
+        raise SimulationUnavailableError(
+            "invalid_simulation_input",
+            f"Параметры выпуска некорректны для симуляции: {exc}",
+        ) from exc
 
     return IssueSimulation(
         issue=issue,

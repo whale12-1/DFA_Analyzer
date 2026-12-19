@@ -71,7 +71,12 @@ from extraction.reader import PdfReader, PdfReaderError
 from ingestion.company_profile import PublicCompanyProfile, WikipediaCompanyProfileClient
 from services.market_risk import bond_candidate
 from services.metrics import load_market_context
-from services.risks import financial_year, issuer_profile
+from services.risks import (
+    financial_year,
+    issuer_profile,
+    load_issuer_bank_metrics,
+    load_issuer_latest_litigation,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -701,7 +706,16 @@ async def build_issuer_dossier(
     if issuer is None:
         return None
     today = as_of or moscow_today()
-    scoring = score_issuer(issuer_profile(issuer, reference_date=today))
+    bank_metrics = await load_issuer_bank_metrics(session, issuer.inn)
+    litigation = await load_issuer_latest_litigation(session, issuer.inn)
+    scoring = score_issuer(
+        issuer_profile(
+            issuer,
+            reference_date=today,
+            bank_metrics=bank_metrics[0] if bank_metrics else None,
+            litigation=litigation,
+        )
+    )
 
     issues_sorted = sorted(
         issuer.issues, key=lambda item: (item.maturity_date is None, item.maturity_date or date.min)
