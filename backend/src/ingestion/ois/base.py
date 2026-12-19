@@ -161,6 +161,8 @@ class BaseOisConnector(abc.ABC):
     request_pause_seconds: ClassVar[float] = 0.2
     #: Коннектор понимает отсечку по дате `--since` (иначе параметр не передаётся).
     supports_since: ClassVar[bool] = False
+    #: Коннектор понимает `--include-closed` (добор погашенных/закрытых выпусков).
+    supports_include_closed: ClassVar[bool] = False
 
     def __init__(
         self,

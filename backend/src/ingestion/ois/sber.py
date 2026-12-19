@@ -92,8 +92,13 @@ ISSUE_PAGE_URL: Final = f"{SBER_SITE}/dfa/view/{{contract_id}}"
 #: его decision-эндпоинт отвечает 400 ``SCIDS_BCH_0002``).
 DEFAULT_TEMPLATE_IDS: Final[tuple[str, ...]] = ("AddressedICO",)
 #: Статусы регулярного сбора: размещается, создан, размещён. ``FAILED`` по
-#: умолчанию не собираем; ``BURNED`` (погашенные) можно запросить явно.
+#: умолчанию не собираем.
 DEFAULT_STATUSES: Final[tuple[str, ...]] = ("OPEN", "CREATED", "RELEASED")
+#: Закрытые/погашенные статусы долгового ``AddressedICO`` (включаются флагом
+#: ``--include-closed``).
+CLOSED_STATUSES: Final[tuple[str, ...]] = ("FINISHED", "BURNED")
+#: Все долговые статусы (регулярные + закрытые/погашенные).
+ALL_DEBT_STATUSES: Final[tuple[str, ...]] = (*DEFAULT_STATUSES, *CLOSED_STATUSES)
 
 #: Статус Сбера → нормализованный статус проекта (`RawOisIssue.status`).
 SBER_STATUS_MAP: Final[Mapping[str, str]] = MappingProxyType(
@@ -528,6 +533,7 @@ class SberConnector(BaseOisConnector):
     slug: ClassVar[str] = "sber"
     request_pause_seconds: ClassVar[float] = 0.3
     supports_since: ClassVar[bool] = True
+    supports_include_closed: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -537,25 +543,30 @@ class SberConnector(BaseOisConnector):
         statuses: Sequence[str] | None = None,
         template_ids: Sequence[str] | None = None,
         since: date | None = None,
+        include_closed: bool = False,
     ) -> None:
         """Создать коннектор.
 
         :param statuses: статусы площадки для сбора (по умолчанию
-            :data:`DEFAULT_STATUSES`; например ``("OPEN", "CREATED", "RELEASED",
-            "BURNED")``).
+            :data:`DEFAULT_STATUSES`; при ``include_closed=True`` и
+            ``statuses=None`` используется :data:`ALL_DEBT_STATUSES`).
         :param template_ids: шаблоны выпусков (по умолчанию ``AddressedICO``).
         :param since: нижняя граница отсечки «свежих» выпусков (``None`` — без
-            ограничения). Для ``RELEASED`` (каталог отсортирован по дате начала
-            размещения по убыванию) пагинация останавливается, как только
-            ``subscriptionStartDate < since``; выпуски ``CREATED``/``OPEN``
-            забираются целиком независимо от отсечки.
+            ограничения). Для ``RELEASED``/``FINISHED``/``BURNED`` (каталог
+            отсортирован по дате начала размещения по убыванию) пагинация
+            останавливается, как только ``subscriptionStartDate < since``;
+            выпуски ``CREATED``/``OPEN`` забираются целиком независимо от отсечки.
+        :param include_closed: включить исторические статусы ``FINISHED`` и
+            ``BURNED`` для долгового шаблона ``AddressedICO`` (недолговые
+            шаблоны вроде ``IndexTrade`` по умолчанию не включаются).
         """
         super().__init__(
             client=client,
             request_pause_seconds=request_pause_seconds,
             since=since,
         )
-        chosen = tuple(status.strip().upper() for status in (statuses or DEFAULT_STATUSES))
+        default_statuses = ALL_DEBT_STATUSES if include_closed else DEFAULT_STATUSES
+        chosen = tuple(status.strip().upper() for status in (statuses or default_statuses))
         self._statuses = tuple(dict.fromkeys(status for status in chosen if status))
         templates = tuple(template.strip() for template in (template_ids or DEFAULT_TEMPLATE_IDS))
         self._template_ids = tuple(dict.fromkeys(item for item in templates if item))
@@ -615,7 +626,11 @@ class SberConnector(BaseOisConnector):
         записи тоже старше отсечки. ``CREATED``/``OPEN`` забираются целиком.
         """
         page_size = page_size_for(limit)
-        apply_since = self._since is not None and status.strip().upper() == "RELEASED"
+        apply_since = self._since is not None and status.strip().upper() in {
+            "RELEASED",
+            "FINISHED",
+            "BURNED",
+        }
         page = 0
         pages_fetched = 0
         while True:

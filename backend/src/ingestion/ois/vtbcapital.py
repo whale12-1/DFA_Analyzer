@@ -6,11 +6,9 @@
 требования и подписи `.sig`. Это отдельный оператор со своими сериями (`VTBF*`,
 `VTBFI*`, `DP*`, `VTB*`), а не дубли Банка ВТБ.
 
-Порядок выбора документа одного решения: прямой `.pdf` → `.zip` (PDF
-распаковывается через `ingestion/archive.py`). Архивы `.rar` коннектор не
-распаковывает (нет зависимости `rarfile`/`unrar`): такие решения **пропускаются
-осознанно** и считаются в `raw_payload.documents_skipped`, чтобы пропажа была
-видна в Raw, а не выглядела как «площадка отдала меньше документов».
+Порядок выбора документа одного решения: прямой `.pdf` → `.zip` → `.rar`
+(PDF распаковывается через `ingestion/archive.py`, для `.rar` используется
+встроенная Windows `archiveint.dll` / libarchive).
 
 Дата в подписи ссылки — дата решения; она сохраняется как ``placement_date``
 (других дат страница не публикует), номинал/ставка/ИНН не выдумываются: выпуски
@@ -119,7 +117,7 @@ def unsupported_documents(
     for link in extract_document_links(html, base_url):
         if link.is_signature or not is_decision_link(link):
             continue
-        if document_kind(link) is None:
+        if document_kind(link, allow_rar=True) is None:
             names.append(unquote(link.url).rsplit("/", 1)[-1])
     return tuple(names)
 
@@ -138,7 +136,7 @@ def group_documents(
     for link in extract_document_links(html, base_url):
         if link.is_signature or not is_decision_link(link):
             continue
-        kind = document_kind(link)
+        kind = document_kind(link, allow_rar=True)
         if kind is None:
             continue
         caption = clean_caption(link.text)

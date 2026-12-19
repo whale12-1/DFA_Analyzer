@@ -109,6 +109,7 @@ async def run_sync_ois(
     sources: Sequence[str] = (),
     since: date | None = None,
     limits: Mapping[str, int] | None = None,
+    include_closed: bool = False,
 ) -> SyncOisReport:
     """Полный прогон: каталоги ОИС, PDF, связывание ИНН и пересчёт метрик.
 
@@ -123,6 +124,8 @@ async def run_sync_ois(
     :param limits: точечные лимиты по слагам (например, ``{"gazprombank": 10}``):
         переопределяют общий ``limit`` для выбранных площадок (нужно `sync_all`
         для ``--gpb-limit`` / ``--full-gpb``).
+    :param include_closed: для площадок с поддержкой (``sber``) дополнительно
+        собирать погашенные/закрытые долговые выпуски (``FINISHED``/``BURNED``).
     :raises ValueError: запрошена неизвестная площадка.
     """
     app_settings = settings or get_settings()
@@ -175,17 +178,15 @@ async def run_sync_ois(
     try:
         async with client:
             for connector_type in connector_types:
+                kwargs: dict[str, object] = {
+                    "client": client,
+                    "request_pause_seconds": app_settings.ois_request_pause_seconds,
+                }
                 if connector_type.supports_since:
-                    connector = connector_type(
-                        client=client,
-                        request_pause_seconds=app_settings.ois_request_pause_seconds,
-                        since=since,
-                    )
-                else:
-                    connector = connector_type(
-                        client=client,
-                        request_pause_seconds=app_settings.ois_request_pause_seconds,
-                    )
+                    kwargs["since"] = since
+                if connector_type.supports_include_closed:
+                    kwargs["include_closed"] = include_closed
+                connector = connector_type(**kwargs)  # type: ignore[arg-type]
                 connector_limit = (
                     limits[connector_type.slug]
                     if limits is not None and connector_type.slug in limits
@@ -227,6 +228,7 @@ async def run_sync_ois(
         ok=report.ok,
         limit=limit,
         since=since.isoformat() if since is not None else None,
+        include_closed=include_closed,
     )
     return report
 
@@ -269,13 +271,26 @@ def main() -> None:
             "старше неё. Остальные площадки параметр игнорируют"
         ),
     )
+    parser.add_argument(
+        "--include-closed",
+        action="store_true",
+        help=(
+            "Дополнительно забирать закрытые/погашенные долговые выпуски "
+            "(для sber: FINISHED/BURNED шаблона AddressedICO)"
+        ),
+    )
     args = parser.parse_args()
     sources: tuple[str, ...] = tuple(
         part.strip() for part in str(args.source).split(",") if part.strip()
     )
     try:
         report = asyncio.run(
-            run_sync_ois(limit=max(0, args.limit), sources=sources, since=args.since)
+            run_sync_ois(
+                limit=max(0, args.limit),
+                sources=sources,
+                since=args.since,
+                include_closed=bool(args.include_closed),
+            )
         )
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc

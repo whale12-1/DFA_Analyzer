@@ -1,7 +1,7 @@
 """Интеграционные тесты коннекторов 3Г-2: Raw, PDF, идемпотентность, изоляция.
 
 Три площадки Tier 1 реестра ЦБ РФ — «Банк Уралсиб» (прямые PDF), «ВТБ Капитал
-Трейдинг» (PDF + `.zip`, `.rar` пропускается) и «Лайтхаус» (PDF + `.zip`).
+Трейдинг» (PDF + `.zip` + `.rar`) и «Лайтхаус» (PDF + `.zip`).
 Проверяется главное для шага: документ доезжает до выпуска (`document_raw_id`
 заполнен, статус ``needs_extraction``), повторный прогон ничего не перекачивает,
 дублей в `dfa_issues`/`raw_documents` нет, а битый документ одной площадки не
@@ -17,6 +17,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import cast
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -162,36 +163,41 @@ async def test_uralsib_sync_is_idempotent_and_isolates_errors(
     assert html.raw_payload["source_url"] == "https://www.uralsib.ru/investicii/cfa"
 
 
-async def test_vtbcapital_sync_uses_pdf_and_zip_and_skips_rar(
+async def test_vtbcapital_sync_uses_pdf_zip_and_rar(
     db_session: AsyncSession,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ВТБ Капитал Трейдинг: PDF и `.zip` доезжают, решения в `.rar` не пишутся."""
+    """ВТБ Капитал Трейдинг: PDF, `.zip` и `.rar` доезжают до Raw."""
     storage = LocalFileStorage(tmp_path)
     client = StubClient(
         page=_page("vtbcapital_dfa_page.html"),
         archive=_decision_archive("Решение о выпуске ЦФА VTB11.pdf"),
+    )
+    monkeypatch.setattr(
+        "ingestion.ois.documents.extract_pdf_from_rar",
+        lambda _data: ("decision_from_rar.pdf", PDF_BYTES),
     )
     connector = _connector(VtbCapitalConnector, client)
 
     first = await _sync(connector, db_session, storage, limit=15)
     second = await _sync(connector, db_session, storage, limit=15)
 
-    assert first.issues_fetched == 3  # VTB11 (zip), VTBFI9 и VTBFI8 (pdf)
-    assert first.documents_stored == 3
+    assert first.issues_fetched == 5  # DP10/VTBF6 (rar), VTB11 (zip), VTBFI9/VTBFI8 (pdf)
+    assert first.documents_stored == 5
     assert second.documents_stored == 0
-    assert second.documents_reused == 3
+    assert second.documents_reused == 5
 
     issues = (await db_session.scalars(select(DfaIssue).order_by(DfaIssue.external_id))).all()
-    assert [issue.external_id for issue in issues] == ["VTB11", "VTBFI8", "VTBFI9"]
+    assert [issue.external_id for issue in issues] == ["DP10", "VTB11", "VTBF6", "VTBFI8", "VTBFI9"]
     assert all(issue.ois_name == "ВТБ Капитал Трейдинг" for issue in issues)
     assert all(issue.document_raw_id is not None for issue in issues)
     assert all(issue.extraction_status is ExtractionStatus.NEEDS_EXTRACTION for issue in issues)
 
     pdfs = await _pdf_documents(db_session)
-    assert len(pdfs) == 3
-    # Только VTB11 пришёл архивом.
+    assert len(pdfs) == 5
     assert sum(1 for document in pdfs if document.raw_payload.get("unpacked_from_zip")) == 1
+    assert sum(1 for document in pdfs if document.raw_payload.get("unpacked_from_rar")) == 2
     for document in pdfs:
         assert (await storage.read(document.storage_path)).startswith(b"%PDF-")
 
@@ -199,9 +205,8 @@ async def test_vtbcapital_sync_uses_pdf_and_zip_and_skips_rar(
         select(RawDocument).where(RawDocument.content_type == "text/html")
     )
     assert html is not None
-    # `.rar` не распаковывается, но пропуск виден в Raw.
-    assert html.raw_payload["documents_skipped"] == 2
-    assert all(name.endswith(".rar") for name in html.raw_payload["documents_skipped_names"])
+    assert html.raw_payload["documents_skipped"] == 0
+    assert html.raw_payload["documents_skipped_names"] == []
 
 
 async def test_lighthouse_sync_pairs_headings_with_documents(

@@ -6,8 +6,8 @@
 Наблюдение (декабрь 2026): 200 ссылок — 153 `.zip`, 19 `.pdf`, 11 `.docx`,
 1 `.sign`; коды решений вида `SPD100000120` / `SPH100000002`.
 
-Порядок выбора документа одного решения: прямой `.pdf` → `.zip` (PDF
-распаковывается через `ingestion.archive`); `.docx`/`.sig`/`.7z` пропускаются.
+Порядок выбора документа одного решения: прямой `.pdf` → `.zip` → `.docx`
+(архивы распаковываются через `ingestion.archive`); `.sig`/`.7z` пропускаются.
 Страница скачивается **один раз** за прогон, снимок HTML сохраняется в
 `raw_documents` (файл в `FileStorage`, SHA-256 от HTML).
 
@@ -95,7 +95,7 @@ def group_decision_documents(
     for link in extract_document_links(html, base_url):
         if link.is_signature:
             continue
-        kind = document_kind(link)
+        kind = document_kind(link, allow_docx=True)
         if kind is None:
             continue
         decoded = unquote(link.url)

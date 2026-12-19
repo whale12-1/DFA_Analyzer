@@ -527,3 +527,38 @@ async def test_fetch_document_without_since_still_downloads_matured() -> None:
     # Без отсечки поведение прежнее: документ запрашивается (здесь — недоступен).
     assert result is None
     assert client.decision_calls == 1
+
+
+async def test_fetch_catalog_include_closed_fetches_finished_and_burned_only_addressed_ico() -> (
+    None
+):
+    pages: dict[str, list[dict[str, Any]]] = {
+        "OPEN": [{"data": [_catalog_item("C-OPEN", status="OPEN")], "metadata": {"totalPages": 1}}],
+        "CREATED": [{"data": [], "metadata": {"totalPages": 1}}],
+        "RELEASED": [{"data": [], "metadata": {"totalPages": 1}}],
+        "FINISHED": [
+            {
+                "data": [
+                    _catalog_item("C-FIN-NEW", status="FINISHED", start="2026-09-01T00:00:00Z"),
+                    _catalog_item("C-FIN-OLD", status="FINISHED", start="2025-01-01T00:00:00Z"),
+                ],
+                "metadata": {"totalPages": 1},
+            }
+        ],
+        "BURNED": [
+            {
+                "data": [_catalog_item("C-BURN", status="BURNED", start="2026-08-01T00:00:00Z")],
+                "metadata": {"totalPages": 1},
+            }
+        ],
+    }
+    client = StubClient(pages=pages)
+    connector = _connector(client, include_closed=True, since=date(2026, 6, 1))
+
+    catalog = await connector.fetch_catalog(limit=0)
+
+    requested_statuses = [call["status"] for call in client.list_calls]
+    assert requested_statuses == ["OPEN", "CREATED", "RELEASED", "FINISHED", "BURNED"]
+    assert all(call["templateIds"] == "AddressedICO" for call in client.list_calls)
+    assert [issue.external_id for issue in catalog.issues] == ["C-OPEN", "C-FIN-NEW", "C-BURN"]
+    assert catalog.payload["statuses"] == ["OPEN", "CREATED", "RELEASED", "FINISHED", "BURNED"]

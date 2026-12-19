@@ -41,15 +41,19 @@ def _page() -> str:
     return (FIXTURES / "vtbcapital_dfa_page.html").read_text(encoding="utf-8")
 
 
-def test_parse_catalog_keeps_pdf_and_zip_decisions(connector: VtbCapitalConnector) -> None:
+def test_parse_catalog_keeps_pdf_zip_and_rar_decisions(connector: VtbCapitalConnector) -> None:
     issues = connector.parse_catalog(_page())
 
     assert [issue.external_id for issue in issues] == [
+        "VTBF6",  # 07.12.2026 — .rar решения теперь поддерживаются
+        "DP10",  # 24.09.2026 — .rar
         "VTB11",  # 19.05.2025 — единственный .zip решения
         "VTBFI9",  # прямые PDF
         "VTBFI8",
     ]
     by_id = {issue.external_id: issue for issue in issues}
+    assert unquote(by_id["VTBF6"].pdf_url or "").endswith(".rar")
+    assert by_id["VTBF6"].payload["document_kind"] == "rar"
     assert unquote(by_id["VTB11"].pdf_url or "").endswith(".zip")
     assert by_id["VTB11"].payload["document_kind"] == "zip"
     assert by_id["VTBFI9"].payload["document_kind"] == "pdf"
@@ -62,16 +66,12 @@ def test_parse_catalog_keeps_pdf_and_zip_decisions(connector: VtbCapitalConnecto
     assert by_id["VTBFI9"].issuer_inn is None
 
 
-def test_rar_decisions_are_reported_as_skipped(connector: VtbCapitalConnector) -> None:
+def test_rar_decisions_are_no_longer_skipped(connector: VtbCapitalConnector) -> None:
     skipped = unsupported_documents(_page())
     issues = connector.parse_catalog(_page())
 
-    assert sorted(skipped) == [
-        "Reshenie-o-vypuske-TSFA-DP10-ot-24.09.2026-OOO-VTB-TSIFROVYE-PRODUKTY.rar",
-        "Reshenie-o-vypuske-TSFA-VTBF6-ot-07.12.2026.rar",
-    ]
-    assert "VTBF6" not in {issue.external_id for issue in issues}
-    assert "DP10" not in {issue.external_id for issue in issues}
+    assert skipped == ()
+    assert {"VTBF6", "DP10"}.issubset({issue.external_id for issue in issues})
 
 
 def test_rules_and_signatures_are_not_issues(connector: VtbCapitalConnector) -> None:
@@ -104,9 +104,10 @@ def test_clean_caption_drops_service_tail() -> None:
     assert clean_caption(caption) == ("Решение о выпуске ЦФА VTBF6 от 07.12.2026 ООО ВТБ Факторинг")
 
 
-def test_duplicate_code_prefers_pdf_over_archive() -> None:
+def test_duplicate_code_prefers_pdf_over_archive_and_rar() -> None:
     page = """
     <html><body>
+      <a href="/u/reshenie-o-vypuske-tsfa-dp11.rar">Решение о выпуске ЦФА DP11 от 01.02.2026</a>
       <a href="/u/reshenie-o-vypuske-tsfa-dp11.zip">Решение о выпуске ЦФА DP11 от 01.02.2026</a>
       <a href="/u/reshenie-o-vypuske-tsfa-dp11.pdf">Решение о выпуске ЦФА DP11 от 01.02.2026</a>
     </body></html>

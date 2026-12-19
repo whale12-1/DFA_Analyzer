@@ -113,3 +113,23 @@ def test_spb_issue_requires_extraction(connector: SpbExchangeConnector) -> None:
     assert normalized.cashflows == ()
     assert normalized.coupon_type is None
     assert normalized.maturity_date is None
+
+
+def test_docx_decision_is_included_while_onboarding_docx_is_ignored() -> None:
+    page = """
+    <html><body>
+      <a href="/static/Onboarding/anketa.docx">Перечень документов</a>
+      <a href="/static/decisions/SPD100000999.docx">Решение о выпуске от 28.08.2026 SPD100000999</a>
+      <a href="/static/decisions/SPD100000998.docx">Решение о выпуске от 27.08.2026 SPD100000998</a>
+      <a href="/static/decisions/SPD100000998.pdf">Решение о выпуске от 27.08.2026 SPD100000998</a>
+    </body></html>
+    """
+
+    documents = group_decision_documents(page, SPB_OIS_SITE)
+    by_code = {doc.code: doc for doc in documents}
+
+    assert set(by_code) == {"SPD100000999", "SPD100000998"}
+    assert by_code["SPD100000999"].kind == "docx"
+    assert by_code["SPD100000999"].file_name == "SPD100000999.docx"
+    # Если есть и PDF, и DOCX одного выпуска — PDF побеждает.
+    assert by_code["SPD100000998"].kind == "pdf"

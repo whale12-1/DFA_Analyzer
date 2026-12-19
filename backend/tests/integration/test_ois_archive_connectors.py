@@ -15,6 +15,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import cast
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,9 +23,12 @@ from core.storage import LocalFileStorage
 from db.models import DfaIssue, RawDocument
 from domain.types import ExtractionStatus
 from ingestion.http import MarketHttpClient
+from ingestion.ois.base import RawOisIssue
+from ingestion.ois.documents import ArchiveDocumentConnector
 from ingestion.ois.spbexchange import SpbExchangeConnector
 from ingestion.ois.sync import sync_ois_connector
 from ingestion.ois.vtb import VtbConnector
+from ingestion.raw import DOCX_CONTENT_TYPE, PDF_CONTENT_TYPE
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 PDF_BYTES = (FIXTURES / "minimal.pdf").read_bytes()
@@ -192,3 +196,101 @@ async def test_spb_broken_document_does_not_break_sync(
         "SPH100000002": False,
     }
     assert all(issue.extraction_status is ExtractionStatus.NEEDS_EXTRACTION for issue in issues)
+
+
+def _minimal_docx_bytes() -> bytes:
+    """Минимальный валидный DOCX (`word/document.xml`)."""
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>Решение о выпуске ЦФА</w:t></w:r></w:p></w:body></w:document>"
+    ).encode()
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", xml)
+    return buffer.getvalue()
+
+
+def _zip_with_docx(docx_data: bytes) -> bytes:
+    """ZIP-архив с DOCX и подписью `.sig` (формат `Спитзмар.zip` на МРЦ)."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("Спитзмар_Решение.docx", docx_data)
+        archive.writestr("Спитзмар_Решение.docx.sig", b"signature")
+    return buffer.getvalue()
+
+
+async def test_archive_connector_handles_direct_docx_zip_docx_and_rar(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docx_bytes = _minimal_docx_bytes()
+    zip_docx_bytes = _zip_with_docx(docx_bytes)
+    fake_rar_bytes = b"Rar!\x1a\x07\x01\x00FAKE_RAR_PAYLOAD"
+
+    payloads = {
+        "https://img.cfahub.ru/files/emission/99714/IssueDecision_ETALONFINANS_9.docx": docx_bytes,
+        "https://mrz.ru/upload/cfa/Spitzmar.zip": zip_docx_bytes,
+        "https://www.vtbcapital.ru/upload/VTBF6.rar": fake_rar_bytes,
+    }
+
+    class MapClient:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def get_bytes(self, url: str, **_: object) -> bytes:
+            self.calls.append(url)
+            return payloads[url]
+
+    def _fake_extract_rar(data: bytes) -> tuple[str, bytes]:
+        assert data == fake_rar_bytes
+        return "VTBF6.pdf", PDF_BYTES
+
+    monkeypatch.setattr("ingestion.ois.documents.extract_pdf_from_rar", _fake_extract_rar)
+
+    client = MapClient()
+    storage = LocalFileStorage(tmp_path)
+    connector = SpbExchangeConnector(
+        client=cast(MarketHttpClient, client),
+        request_pause_seconds=0.0,
+    )
+    assert isinstance(connector, ArchiveDocumentConnector)
+
+    direct_issue = RawOisIssue(
+        ois_name="ЦФА Хаб",
+        external_id="99714/IssueDecision_ETALONFINANS_9.docx",
+        title="Эталон-Финанс",
+        pdf_url="https://img.cfahub.ru/files/emission/99714/IssueDecision_ETALONFINANS_9.docx",
+    )
+    zip_docx_issue = RawOisIssue(
+        ois_name="МРЦ",
+        external_id="MRZ-SPITZMAR",
+        title="Спитзмар",
+        pdf_url="https://mrz.ru/upload/cfa/Spitzmar.zip",
+    )
+    rar_issue = RawOisIssue(
+        ois_name="ВТБ Капитал Трейдинг",
+        external_id="VTBF6",
+        title="VTBF6",
+        pdf_url="https://www.vtbcapital.ru/upload/VTBF6.rar",
+    )
+
+    ref_direct = await connector.fetch_document(db_session, storage, issue=direct_issue)
+    ref_direct_again = await connector.fetch_document(db_session, storage, issue=direct_issue)
+    ref_zip_docx = await connector.fetch_document(db_session, storage, issue=zip_docx_issue)
+    ref_rar = await connector.fetch_document(db_session, storage, issue=rar_issue)
+
+    assert ref_direct is not None and ref_direct.reused is False
+    assert ref_direct_again is not None and ref_direct_again.reused is True
+    assert ref_direct_again.raw_document_id == ref_direct.raw_document_id
+    assert ref_zip_docx is not None and ref_zip_docx.reused is False
+    assert ref_rar is not None and ref_rar.reused is False
+    assert len(client.calls) == 3  # повторный direct_docx переиспользован
+
+    docs = {doc.external_id: doc for doc in (await db_session.scalars(select(RawDocument))).all()}
+    assert docs[direct_issue.external_id].content_type == DOCX_CONTENT_TYPE
+    assert docs[zip_docx_issue.external_id].content_type == DOCX_CONTENT_TYPE
+    assert docs[zip_docx_issue.external_id].raw_payload["unpacked_from_zip"] is True
+    assert docs[rar_issue.external_id].content_type == PDF_CONTENT_TYPE
+    assert docs[rar_issue.external_id].raw_payload["unpacked_from_rar"] is True
